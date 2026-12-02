@@ -103,11 +103,11 @@ Resolve conflicts with context. For every conflict, decide whether the file is:
 
 Do not mechanically choose `ours` or `theirs` across the tree.
 
-After resolving the merge, align both fork module parents to the actual Oak
+After resolving the merge, align the fork module parent to the actual Oak
 parent version, update `oak-parent`'s `oak.upstream.revision` to the verified
-Apache SHA, and review the Somarc module versions. Their `${oak.version}`
-dependencies must resolve to the inherited reactor; consensus-to-IPFS must
-resolve to the Somarc version. Verify the resulting runtime manifests.
+Apache SHA, and review the Somarc module version. Its `${oak.version}`
+dependencies must resolve to the inherited reactor. Verify the resulting runtime
+manifests.
 
 After validation, push the sync branch and open a pull request into Somarc
 `trunk`:

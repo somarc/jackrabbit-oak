@@ -95,7 +95,6 @@ The downstream delta must remain intentional and reviewable. The default
 fork-owned surface is:
 
 - `oak-segment-consensus/`
-- `oak-blob-cloud-ipfs/`
 - required integration changes in `oak-segment-tar/`
 - required root build, packaging, CI, release, and operational documentation
 
@@ -164,7 +163,7 @@ release must identify:
 - artifact and container digests when published
 - upgrade and rollback expectations
 
-The fork-owned consensus and IPFS modules use `2.7.0-somarc-SNAPSHOT`; their
+The fork-owned consensus module uses `2.7.0-somarc-SNAPSHOT`; its
 Oak dependencies use the parent's `2.7-SNAPSHOT` version. The inherited reactor
 is not renumbered. Bundle/standalone manifests identify Somarc and record the
 upstream SHA, supplied source SHA, and dirty state. Unstamped values are explicit

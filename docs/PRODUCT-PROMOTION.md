@@ -48,6 +48,15 @@ historical prototype findings were not silently promoted into current evidence.
 Deferred `oak-auth-web3`, `oak-segment-agentic`, and prototype oak-run commands
 remain excluded. Their historical commits do not make them part of the product.
 
+**Scope change (2026-11-08):** `oak-blob-cloud-ipfs` was removed from the reactor
+and from the product. Binaries are stored through Oak's own S3 (Amazon S3,
+Cloudflare R2) and Azure Blob data stores. IPFS rows and evidence in this record
+describe the 2026-09-20 promotion and are kept as history.
+
+**Scope change (2026-12-02):** validators on one host can share Oak's file data
+store (`oak.blob.backend=file`) instead of a bucket, for mock and single-host
+Sepolia runs.
+
 ### Shared Oak adaptations
 
 | Surface | Downstream reason |

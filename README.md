@@ -15,8 +15,8 @@ merges into the Somarc product line.
 - [`oak-segment-consensus`](oak-segment-consensus/README.md): a standalone validator
   that orders repository commands through Aeron Cluster and applies them to local
   Oak Segment/TAR stores.
-- [`oak-blob-cloud-ipfs`](oak-blob-cloud-ipfs/README.md): the optional IPFS-backed
-  binary storage integration.
+- Binary storage through Oak's own file (validators on one host), S3 (Amazon S3,
+  Cloudflare R2) and Azure Blob data stores; IPFS support was removed.
 - Required Segment Tar, build, and packaging adaptations, kept explicit and small.
 
 The product's permanent status is separate from capability maturity. Local
