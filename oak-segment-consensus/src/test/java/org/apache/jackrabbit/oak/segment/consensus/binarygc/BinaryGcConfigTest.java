@@ -16,7 +16,6 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.binarygc;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendConfig;
 import org.junit.After;
 import org.junit.Test;
 
@@ -30,8 +29,7 @@ import static org.junit.Assert.assertTrue;
 public class BinaryGcConfigTest {
 
     private static final List<String> PROPERTIES = List.of(BinaryGcConfig.ENABLED, BinaryGcConfig.INTERVAL_MS,
-        BinaryGcConfig.GRACE_MS, BinaryGcConfig.DELETE_DELAY_MS, "ipfs.cluster.endpoint",
-        "ipfs.cluster.unpin-on-delete");
+        BinaryGcConfig.GRACE_MS, BinaryGcConfig.DELETE_DELAY_MS);
 
     @After
     public void clear() {
@@ -69,16 +67,5 @@ public class BinaryGcConfigTest {
         System.setProperty(BinaryGcConfig.INTERVAL_MS, "10");
         System.setProperty(BinaryGcConfig.GRACE_MS, "-1");
         assertThrows(IllegalArgumentException.class, BinaryGcConfig::fromRuntime);
-    }
-
-    @Test
-    public void clusterUnpinIsOffByDefaultAndNeedsAnIpfsCluster() {
-        assertFalse(StorageBackendConfig.ipfsClusterUnpinOnDeleteFromRuntime());
-        System.setProperty("ipfs.cluster.unpin-on-delete", "true");
-        assertFalse("no IPFS Cluster, nothing to unpin", StorageBackendConfig.ipfsClusterUnpinOnDeleteFromRuntime());
-        System.setProperty("ipfs.cluster.endpoint", "http://cluster:9094");
-        assertTrue(StorageBackendConfig.ipfsClusterUnpinOnDeleteFromRuntime());
-        System.setProperty("ipfs.cluster.unpin-on-delete", "maybe");
-        assertThrows(IllegalStateException.class, StorageBackendConfig::ipfsClusterUnpinOnDeleteFromRuntime);
     }
 }

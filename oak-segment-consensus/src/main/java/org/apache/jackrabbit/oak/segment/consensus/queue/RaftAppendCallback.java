@@ -32,7 +32,7 @@ public interface RaftAppendCallback {
      */
     boolean tryAppendProposalWithId(String proposalId, String walletAddress, String path, String contentType,
                                     String message, String signature, String blobId, String mimeType,
-                                    String ipfsCid, MutationAuditMetadata auditMetadata);
+                                    MutationAuditMetadata auditMetadata);
 
     /**
      * Append a verified delete proposal.
@@ -56,7 +56,7 @@ public interface RaftAppendCallback {
                 ? tryAppendDeleteProposalWithId(p.getProposalId(), p.getWalletAddress(), p.getPath(),
                     p.getSignature(), p.toAuditMetadata())
                 : tryAppendProposalWithId(p.getProposalId(), p.getWalletAddress(), p.getPath(), p.getContentType(),
-                    p.getMessage(), p.getSignature(), p.getBlobId(), p.getMimeType(), p.getIpfsCid(),
+                    p.getMessage(), p.getSignature(), p.getBlobId(), p.getMimeType(),
                     p.toAuditMetadata());
             if (offered) {
                 sent++;

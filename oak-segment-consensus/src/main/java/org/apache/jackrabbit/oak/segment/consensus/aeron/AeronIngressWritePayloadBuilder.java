@@ -32,10 +32,9 @@ final class AeronIngressWritePayloadBuilder {
                                            String message,
                                            String signature,
                                            Integer term,
-                                           String ipfsCid,
                                            MutationAuditMetadata auditMetadata) {
         return buildWriteProposalWithBinary(walletAddress, path, contentType, message, signature, term,
-            null, null, ipfsCid, auditMetadata);
+            null, null, auditMetadata);
     }
 
     AeronEncodedMessage buildWriteProposalWithBinary(String walletAddress,
@@ -46,7 +45,6 @@ final class AeronIngressWritePayloadBuilder {
                                                      Integer term,
                                                      String blobId,
                                                      String mimeType,
-                                                     String ipfsCid,
                                                      MutationAuditMetadata auditMetadata) {
         StringBuilder json = new StringBuilder();
         json.append("{");
@@ -55,7 +53,6 @@ final class AeronIngressWritePayloadBuilder {
             json.append(",\"term\":").append(term.intValue());
         }
         appendBinary(json, blobId, mimeType);
-        appendOptional(json, "ipfsCid", ipfsCid);
         appendAuditMetadata(
             json,
             auditMetadata != null ? auditMetadata.withOperation(MutationAuditMetadata.Operation.WRITE) : null
@@ -104,7 +101,6 @@ final class AeronIngressWritePayloadBuilder {
             appendWriteFields(json, proposal.getWalletAddress(), proposal.getPath(), proposal.getContentType(),
                 proposal.getMessage(), proposal.getSignature());
             appendBinary(json, proposal.getBlobId(), proposal.getMimeType());
-            appendOptional(json, "ipfsCid", proposal.getIpfsCid());
 
             appendAuditMetadata(json, proposal.toAuditMetadata());
 

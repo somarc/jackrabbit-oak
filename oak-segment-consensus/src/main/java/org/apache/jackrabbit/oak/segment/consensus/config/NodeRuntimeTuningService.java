@@ -63,8 +63,7 @@ public final class NodeRuntimeTuningService {
         putIfBooleanLiteral(overrides, "consensus.enabled", config.consensus_enabled());
         putIfText(overrides, "consensus.mode", config.consensus_mode());
         putIfText(overrides, "wallet.keystore.path", config.wallet_keystore_path());
-        putIfText(overrides, "blobstore.type", config.blobstore_type());
-        putIfText(overrides, "ipfs.api.endpoint", config.ipfs_api_endpoint());
+        putIfText(overrides, "oak.blob.backend", config.blob_backend());
         putIfPositive(overrides, "http.port", config.http_port());
         putIfText(overrides, "aeron.dir.name", config.aeron_dir_name());
         putIfText(overrides, "aeron.cluster.hostnames", config.aeron_cluster_hostnames());

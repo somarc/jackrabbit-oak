@@ -429,7 +429,7 @@ public class AeronConsensusEngineTest {
             @Override
             public void applyReplicatedWrite(String walletAddress, String path, String contentType, String message,
                                              String signature, String blobId, String mimeType,
-                                             String ipfsCid, org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata auditMetadata) {
+                                             org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata auditMetadata) {
                 applied.add(path + "@" + auditMetadata.getAppliedLogPosition());
             }
         });
@@ -439,9 +439,9 @@ public class AeronConsensusEngineTest {
         when(cluster.context().clusterDir()).thenReturn(clusterDirWithTerms(0L));
         engine.onStart(cluster, null);
         AeronEncodedMessage replayed = new AeronIngressWritePayloadBuilder()
-            .buildWriteProposal("0xabc", "/oak-chain/a/b/c/old", "page", "m", "sig", null, null, writeAudit("p-old"));
+            .buildWriteProposal("0xabc", "/oak-chain/a/b/c/old", "page", "m", "sig", null, writeAudit("p-old"));
         AeronEncodedMessage fresh = new AeronIngressWritePayloadBuilder()
-            .buildWriteProposal("0xabc", "/oak-chain/a/b/c/new", "page", "m", "sig", null, null, writeAudit("p-new"));
+            .buildWriteProposal("0xabc", "/oak-chain/a/b/c/new", "page", "m", "sig", null, writeAudit("p-new"));
 
         engine.onSessionMessage(mock(ClientSession.class), 1L, replayed.buffer, 0, replayed.totalLength, headerAt(512L));
         engine.onSessionMessage(mock(ClientSession.class), 2L, fresh.buffer, 0, fresh.totalLength, headerAt(640L));
@@ -457,7 +457,7 @@ public class AeronConsensusEngineTest {
             @Override
             public void applyReplicatedWrite(String walletAddress, String path, String contentType, String message,
                                              String signature, String blobId, String mimeType,
-                                             String ipfsCid, org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata auditMetadata) {
+                                             org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata auditMetadata) {
                 applies.incrementAndGet();
                 throw new RuntimeException("Failed to apply replicated write",
                     new java.io.IOException("No space left on device"));
@@ -465,7 +465,7 @@ public class AeronConsensusEngineTest {
         });
         setField(engine, "cluster", mock(Cluster.class));
         AeronEncodedMessage write = new AeronIngressWritePayloadBuilder()
-            .buildWriteProposal("0xabc", "/oak-chain/a/b/c/doc", "page", "m", "sig", null, null, writeAudit("p-1"));
+            .buildWriteProposal("0xabc", "/oak-chain/a/b/c/doc", "page", "m", "sig", null, writeAudit("p-1"));
 
         try {
             engine.onSessionMessage(mock(ClientSession.class), 1L, write.buffer, 0, write.totalLength, headerAt(640L));
@@ -1134,7 +1134,6 @@ public class AeronConsensusEngineTest {
             "page",
             "{\"title\":\"Oak\"}",
             "sig-2",
-            "cid-1",
             "proposal-3"
         ));
 
@@ -1142,7 +1141,7 @@ public class AeronConsensusEngineTest {
         assertEquals(SimpleMessageHeader.TEMPLATE_ID_WRITE_PROPOSAL, offer.templateId);
         assertTrue(offer.json.contains("\"walletAddress\":\"0xabc\""));
         assertTrue(offer.json.contains("\"path\":\"/content/write\""));
-        assertTrue(offer.json.contains("\"ipfsCid\":\"cid-1\""));
+        assertFalse(offer.json.contains("\"ipfsCid\""));
         assertTrue(offer.json.contains("\"proposalId\":\"proposal-3\""));
         assertTrue(offer.json.contains("\"term\":9"));
     }
@@ -1161,7 +1160,6 @@ public class AeronConsensusEngineTest {
             "sig-3",
             "blob-99",
             "image/png",
-            "cid-2",
             writeAudit("proposal-4")
         ));
 
@@ -1169,7 +1167,7 @@ public class AeronConsensusEngineTest {
         assertEquals(SimpleMessageHeader.TEMPLATE_ID_WRITE_PROPOSAL, offer.templateId);
         assertTrue(offer.json.contains("\"blobId\":\"blob-99\""));
         assertTrue(offer.json.contains("\"mimeType\":\"image/png\""));
-        assertTrue(offer.json.contains("\"ipfsCid\":\"cid-2\""));
+        assertFalse(offer.json.contains("\"ipfsCid\""));
         assertTrue(offer.json.contains("\"proposalId\":\"proposal-4\""));
         assertTrue(offer.json.contains("\"term\":11"));
     }
@@ -1206,7 +1204,6 @@ public class AeronConsensusEngineTest {
             "page",
             "{\"title\":\"Oak\"}",
             "sig-2",
-            "cid-1",
             "proposal-3"
         ));
 
@@ -1225,7 +1222,7 @@ public class AeronConsensusEngineTest {
             (AeronInternalClusterClientConnector) getField(engine, "internalClusterClientConnector");
 
         assertFalse(sendWrite(engine, 
-            "0xabc", "/content/write", "page", "{}", "sig-2", null, "proposal-bp"));
+            "0xabc", "/content/write", "page", "{}", "sig-2", "proposal-bp"));
 
         Thread.sleep(50L);
         verify(client, never()).close();
@@ -1272,17 +1269,17 @@ public class AeronConsensusEngineTest {
         second.setSignature("sig-b");
         second.setBlobId("blob-6");
         second.setMimeType("image/jpeg");
-        second.setIpfsCid("cid-6");
 
         assertEquals(2, engine.sendWriteBatchThroughIngress(List.of(first, second)));
 
         CapturedOffer offer = captureOffer(client);
         assertEquals(SimpleMessageHeader.TEMPLATE_ID_WRITE_BATCH, offer.templateId);
         assertTrue(offer.json.contains("\"proposalId\":\"proposal-5\""));
+        assertFalse(offer.json.contains("\"intentToken\""));
         assertTrue(offer.json.contains("\"proposalId\":\"proposal-6\""));
         assertTrue(offer.json.contains("\"blobId\":\"blob-6\""));
         assertTrue(offer.json.contains("\"mimeType\":\"image/jpeg\""));
-        assertTrue(offer.json.contains("\"ipfsCid\":\"cid-6\""));
+        assertFalse(offer.json.contains("\"ipfsCid\""));
         assertTrue(offer.json.contains("\"term\":13"));
     }
 
@@ -1441,7 +1438,7 @@ public class AeronConsensusEngineTest {
             @Override
             public void applyWrite(String walletAddress, String path, String contentType, String message,
                                    String signature, String blobId, String mimeType,
-                                   String ipfsCid, MutationAuditMetadata auditMetadata) {
+                                   MutationAuditMetadata auditMetadata) {
                 applied.add(auditMetadata.getProposalId());
             }
         });
@@ -1464,7 +1461,7 @@ public class AeronConsensusEngineTest {
                     1, java.util.concurrent.TimeUnit.MILLISECONDS, 1);
             } else {
                 AeronEncodedMessage encoded = builder.buildWriteProposal(
-                    "0xabc", "/oak-chain/" + entry, "page", entry, "sig", term, null, writeAudit(entry));
+                    "0xabc", "/oak-chain/" + entry, "page", entry, "sig", term, writeAudit(entry));
                 dispatcher.dispatch(step * 100L, encoded.buffer, 0, encoded.totalLength);
             }
         }
@@ -1725,10 +1722,9 @@ public class AeronConsensusEngineTest {
     }
 
     private static boolean sendWrite(AeronConsensusEngine engine, String walletAddress, String path,
-                                     String contentType, String message, String signature, String ipfsCid,
+                                     String contentType, String message, String signature,
                                      String proposalId) {
-        return engine.sendWriteThroughIngress(walletAddress, path, contentType, message, signature, null, null,
-            ipfsCid, writeAudit(proposalId));
+        return engine.sendWriteThroughIngress(walletAddress, path, contentType, message, signature, null, null, writeAudit(proposalId));
     }
 
     private static MutationAuditMetadata deleteAudit(String proposalId) {

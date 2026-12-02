@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -61,7 +62,7 @@ public class BinaryGcStartupTest {
         Map<String, Object> status = context.binaryGcStatus.get();
         assertEquals(true, status.get("enabled"));
         assertEquals(86_400_000L, status.get("intervalMs"));
-        assertEquals(false, status.get("unpinOnDelete"));
+        assertFalse(status.containsKey("unpinOnDelete"));
         resources.getValue().close();
     }
 

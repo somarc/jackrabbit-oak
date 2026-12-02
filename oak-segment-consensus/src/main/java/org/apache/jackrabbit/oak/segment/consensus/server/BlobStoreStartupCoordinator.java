@@ -24,8 +24,10 @@ import com.azure.storage.blob.BlobContainerClient;
 import com.azure.storage.blob.BlobServiceClient;
 import com.azure.storage.blob.BlobServiceClientBuilder;
 import org.apache.jackrabbit.oak.blob.cloud.azure.blobstorage.AzureDataStore;
+import org.apache.jackrabbit.oak.blob.cloud.s3.S3Constants;
 import org.apache.jackrabbit.oak.blob.cloud.s3.S3DataStore;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
+import org.apache.jackrabbit.oak.plugins.blob.datastore.OakFileDataStore;
 import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendConfig;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.slf4j.Logger;
@@ -35,37 +37,35 @@ final class BlobStoreStartupCoordinator {
 
     private static final Logger log = LoggerFactory.getLogger(BlobStoreStartupCoordinator.class);
 
-    StartupResult initialize(File storeDir,
-                             StorageBackendConfig config,
-                             GlobalStoreServerComponentFactory componentFactory) throws IOException {
+    StartupResult initialize(File storeDir, StorageBackendConfig config) throws IOException {
         switch (config.getBlobBackend()) {
-            case IPFS:
-                return initializeIpfs(storeDir, config, componentFactory);
+            case FILE:
+                return initializeFile(storeDir, config);
             case AZURE:
-                return initializeAzure(config);
+                return initializeAzure(storeDir, config);
             case AWS:
-                return initializeAws(config);
+                return initializeAws(storeDir, config);
             default:
                 throw new IOException("Unknown blob backend: " + config.getBlobBackend());
         }
     }
 
-    private StartupResult initializeIpfs(File storeDir,
-                                          StorageBackendConfig config,
-                                          GlobalStoreServerComponentFactory componentFactory)
-            throws IOException {
-        String endpoint = config.getBlobIpfsEndpoint();
-        log.info("📦 Configuring IPFS BlobStore (endpoint={})...", endpoint);
+    private StartupResult initializeFile(File storeDir, StorageBackendConfig config) throws IOException {
+        log.info("📦 Configuring file BlobStore (path={})...", config.getBlobFilePath());
         try {
-            BlobStore blobStore = componentFactory.createIpfsBlobStore(config, storeDir);
-            log.info("✅ Blob store: IPFS ({})", endpoint);
-            return new StartupResult("ipfs", blobStore);
+            OakFileDataStore dataStore = new OakFileDataStore();
+            dataStore.setPath(config.getBlobFilePath());
+            dataStore.init(storeDir.getAbsolutePath());
+
+            BlobStore blobStore = new DataStoreBlobStore(dataStore);
+            log.info("✅ Blob store: file (path={})", config.getBlobFilePath());
+            return new StartupResult("file", blobStore);
         } catch (Exception e) {
-            throw new IOException("IPFS BlobStore initialization failed: " + e.getMessage(), e);
+            throw new IOException("File BlobStore initialization failed: " + e.getMessage(), e);
         }
     }
 
-    private StartupResult initializeAzure(StorageBackendConfig config) throws IOException {
+    private StartupResult initializeAzure(File storeDir, StorageBackendConfig config) throws IOException {
         log.info("📦 Configuring Azure BlobStore (container={})...", config.getBlobAzureContainer());
         try {
             BlobServiceClient serviceClient = new BlobServiceClientBuilder()
@@ -83,7 +83,7 @@ final class BlobStoreStartupCoordinator {
             props.setProperty("connectionString", config.getBlobAzureConnectionString());
             props.setProperty("containerName", config.getBlobAzureContainer());
             dataStore.setProperties(props);
-            dataStore.init(null);
+            dataStore.init(storeDir.getAbsolutePath());
 
             BlobStore blobStore = new DataStoreBlobStore(dataStore);
             log.info("✅ Blob store: Azure Blob (container={})", config.getBlobAzureContainer());
@@ -93,31 +93,44 @@ final class BlobStoreStartupCoordinator {
         }
     }
 
-    private StartupResult initializeAws(StorageBackendConfig config) throws IOException {
-        log.info("📦 Configuring S3 BlobStore (bucket={})...", config.getBlobAwsBucket());
+    private StartupResult initializeAws(File storeDir, StorageBackendConfig config) throws IOException {
+        log.info("📦 Configuring S3 BlobStore (bucket={}, endpoint={})...", config.getBlobAwsBucket(),
+            config.hasBlobAwsEndpointOverride() ? config.getBlobAwsEndpoint() : "aws");
         try {
-            String endpointOverride = config.hasBlobAwsEndpointOverride()
-                ? config.getBlobAwsEndpoint() : null;
-
             S3DataStore dataStore = new S3DataStore();
-            Properties props = new Properties();
-            props.setProperty("s3Bucket", config.getBlobAwsBucket());
-            props.setProperty("s3Region", config.getBlobAwsRegion());
-            if (endpointOverride != null) {
-                props.setProperty("s3EndPoint", endpointOverride);
-                props.setProperty("s3pathStyleAccess", "true");
-                props.setProperty("accessKey", "test");
-                props.setProperty("secretKey", "test");
-            }
-            dataStore.setProperties(props);
-            dataStore.init(null);
+            dataStore.setProperties(s3DataStoreProperties(config));
+            dataStore.init(storeDir.getAbsolutePath());
 
             BlobStore blobStore = new DataStoreBlobStore(dataStore);
-            log.info("✅ Blob store: AWS S3 (bucket={})", config.getBlobAwsBucket());
+            log.info("✅ Blob store: S3 (bucket={})", config.getBlobAwsBucket());
             return new StartupResult("aws", blobStore);
         } catch (Exception e) {
             throw new IOException("S3 BlobStore initialization failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * S3 DataStore properties. The client settings are the defaults of Oak's {@code aws.properties}, which the
+     * S3 client requires. A custom endpoint (Cloudflare R2, other S3-compatible stores) uses path-style access;
+     * credentials come from the configured key pair or, when unset, the AWS SDK default chain.
+     */
+    static Properties s3DataStoreProperties(StorageBackendConfig config) {
+        Properties props = new Properties();
+        props.setProperty(S3Constants.S3_CONN_TIMEOUT, "120000");
+        props.setProperty(S3Constants.S3_SOCK_TIMEOUT, "120000");
+        props.setProperty(S3Constants.S3_MAX_CONNS, "20");
+        props.setProperty(S3Constants.S3_MAX_ERR_RETRY, "10");
+        props.setProperty(S3Constants.S3_BUCKET, config.getBlobAwsBucket());
+        props.setProperty(S3Constants.S3_REGION, config.getBlobAwsRegion());
+        if (config.hasBlobAwsEndpointOverride()) {
+            props.setProperty(S3Constants.S3_END_POINT, config.getBlobAwsEndpoint());
+            props.setProperty(S3Constants.PATH_STYLE_ACCESS, "true");
+        }
+        if (config.getBlobAwsAccessKeyId() != null) {
+            props.setProperty(S3Constants.ACCESS_KEY, config.getBlobAwsAccessKeyId());
+            props.setProperty(S3Constants.SECRET_KEY, config.getBlobAwsSecretAccessKey());
+        }
+        return props;
     }
 
     record StartupResult(String blobStoreType, BlobStore blobStore) {

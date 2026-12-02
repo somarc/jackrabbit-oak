@@ -60,9 +60,8 @@ public class ServerContext {
     public volatile String selfUrl;
     public volatile ProposalQueueManagerOptimized proposalQueueManager;
     public volatile org.apache.jackrabbit.oak.segment.consensus.evm.EvmBridge evmBridge;
-    public volatile String blobStoreType = "default"; // file, ipfs, s3, azure
+    public volatile String blobStoreType = "default"; // file, aws (S3, Cloudflare R2) or azure
     public volatile org.apache.jackrabbit.oak.spi.blob.BlobStore blobStore; // For eager binary uploads
-    public volatile org.apache.jackrabbit.oak.segment.http.server.binary.CidMappingService cidMappingService; // Oak ↔ IPFS CID mapping
     public volatile String validatorWalletAddress = "0x0000000000000000000000000000000000000000"; // This node's Ethereum address
     public volatile String clusterWalletAddress = "0x0000000000000000000000000000000000000000"; // Cluster payment wallet (ADR 046)
     public volatile EventBroadcaster eventBroadcaster; // SSE event broadcasting (ADR 036)
@@ -88,28 +87,9 @@ public class ServerContext {
         return segment != null ? segment.get().toFederationMap() : null;
     }
     
-    /**
-     * @return the IPFS DataStore behind {@link #blobStore}, or {@code null}
-     *         when binaries are not stored in IPFS
-     */
-    public org.apache.jackrabbit.oak.blob.cloud.ipfs.IPFSDataStore ipfsDataStore() {
-        org.apache.jackrabbit.oak.spi.blob.BlobStore store = blobStore;
-        return store instanceof org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore
-            && ((org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore) store).getDataStore()
-                instanceof org.apache.jackrabbit.oak.blob.cloud.ipfs.IPFSDataStore
-            ? (org.apache.jackrabbit.oak.blob.cloud.ipfs.IPFSDataStore)
-                ((org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore) store).getDataStore()
-            : null;
-    }
-
     // API-level metrics (rejections before reaching queue)
     public final java.util.concurrent.atomic.AtomicLong apiRejectedRequests = new java.util.concurrent.atomic.AtomicLong(0);
     public final java.util.concurrent.atomic.AtomicLong apiAcceptedRequests = new java.util.concurrent.atomic.AtomicLong(0);
-    public final java.util.concurrent.atomic.AtomicLong apiIpfsPolicyRejectAmbiguousSource = new java.util.concurrent.atomic.AtomicLong(0);
-    public final java.util.concurrent.atomic.AtomicLong apiIpfsPolicyRejectNonEnterpriseCid = new java.util.concurrent.atomic.AtomicLong(0);
-    public final java.util.concurrent.atomic.AtomicLong apiIpfsPolicyRejectUnknownCid = new java.util.concurrent.atomic.AtomicLong(0);
-    public final java.util.concurrent.atomic.AtomicLong apiIpfsPolicyRejectCidServiceUnavailable = new java.util.concurrent.atomic.AtomicLong(0);
-    public final java.util.concurrent.atomic.AtomicLong apiIpfsPolicyAcceptedEnterpriseCid = new java.util.concurrent.atomic.AtomicLong(0);
     
     // Shared state
     public final Map<String, ClientRegistration> registeredClients;

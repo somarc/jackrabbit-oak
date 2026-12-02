@@ -28,19 +28,17 @@ import java.util.TreeMap;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** Binary index stamps written at replicated apply, and the binary reference a mapped client CID now stores. */
+/** Binary index entries and stamps written at replicated apply. */
 public class BinaryIndexStampTest {
 
     private static final String WALLET = "0x1234567890abcdef1234567890abcdef12345678";
     private static final String ROOT = "/oak-chain/aa/bb/cc/" + WALLET + "/Acme/content/";
     private static final String BLOB = "ab".repeat(32);
-    private static final String CID = "Qm" + "a".repeat(44);
 
     @Test
     public void stampsAreTheSameOnEveryMemberApplyingTheSameEntries() {
@@ -48,10 +46,10 @@ public class BinaryIndexStampTest {
         MemoryNodeStore second = new MemoryNodeStore();
         for (MemoryNodeStore member : new MemoryNodeStore[] {first, second}) {
             WriteApplicationService service = service(member);
-            write(service, "doc-1", BLOB + "#40000", CID, 100, 1_000L);
-            write(service, "doc-2", BLOB + "#40000", CID, 200, 2_000L);
-            // A later write that only names the CID (as older builds and unmapped CIDs do) is no binary reference
-            write(service, "doc-3", null, CID, 300, 3_000L);
+            write(service, "doc-1", BLOB + "#40000", 100, 1_000L);
+            write(service, "doc-2", BLOB + "#40000", 200, 2_000L);
+            // A text-only write is no binary reference
+            write(service, "doc-3", null, 300, 3_000L);
         }
 
         assertEquals(entries(first), entries(second));
@@ -61,45 +59,43 @@ public class BinaryIndexStampTest {
     }
 
     @Test
-    public void aMappedClientCidStoresABinaryReferenceAndOldPayloadsStayStrings() {
+    public void aStoredBinaryIsAReferencedBinaryWithoutAnyCid() {
         MemoryNodeStore member = new MemoryNodeStore();
         WriteApplicationService service = service(member);
-        write(service, "upload", BLOB + "#40000", CID, 100, 1_000L);
+        write(service, "upload", BLOB + "#40000", 100, 1_000L);
 
-        // New ingress: the client's ipfsCid maps to a blob id, which the proposal carries with the CID
-        write(service, "by-cid", BLOB + "#40000", CID, 200, 2_000L);
-        NodeState byCid = content(member, "by-cid");
-        assertEquals(Type.BINARY, byCid.getProperty("jcr:data").getType());
-        assertEquals(BLOB + "#40000", byCid.getProperty("jcr:blobId").getValue(Type.STRING));
-        assertEquals(CID, byCid.getProperty("ipfsCid").getValue(Type.STRING));
-        assertEquals(Map.of(BLOB, "200@2000"), entries(member));
+        NodeState upload = content(member, "upload");
+        assertEquals(Type.BINARY, upload.getProperty("jcr:data").getType());
+        assertEquals(BLOB + "#40000", upload.getProperty("jcr:blobId").getValue(Type.STRING));
+        assertEquals("validator", upload.getProperty("oak:binaryStorageMode").getValue(Type.STRING));
+        assertFalse(upload.hasProperty("ipfsCid"));
+        assertFalse(upload.hasProperty("ipfsGateway"));
+        assertEquals(Map.of(BLOB, "100@1000"), entries(member));
 
-        // A log entry written before the change carries only the CID and replays exactly as before
-        write(service, "legacy", null, CID, 300, 3_000L);
-        NodeState legacy = content(member, "legacy");
-        assertFalse(legacy.hasProperty("jcr:data"));
-        assertEquals("client", legacy.getProperty("oak:binaryStorageMode").getValue(Type.STRING));
-        assertEquals(CID, legacy.getProperty("ipfsCid").getValue(Type.STRING));
-        assertEquals(Map.of(BLOB, "200@2000"), entries(member));
+        write(service, "text", null, 200, 2_000L);
+        NodeState text = content(member, "text");
+        assertFalse(text.hasProperty("jcr:data"));
+        assertFalse(text.hasProperty("oak:binaryStorageMode"));
+        assertEquals(Map.of(BLOB, "100@1000"), entries(member));
     }
 
     @Test
-    public void aBinaryWriteWithoutACidStampsAnExistingEntryButCreatesNone() {
+    public void everyBinaryWriteRegistersItsEntryAndInlineIdsAreSkipped() {
         MemoryNodeStore member = new MemoryNodeStore();
         WriteApplicationService service = service(member);
-        write(service, "no-cid", BLOB + "#40000", null, 100, 1_000L);
-        assertTrue(entries(member).isEmpty());
+        write(service, "first", BLOB + "#40000", 100, 1_000L);
+        assertEquals(Map.of(BLOB, "100@1000"), entries(member));
 
-        write(service, "upload", BLOB + "#40000", CID, 200, 2_000L);
-        write(service, "no-cid-again", BLOB + "#40000", null, 300, 3_000L);
+        write(service, "inline", "0x0102030405", 200, 2_000L);
+        write(service, "again", BLOB + "#40000", 300, 3_000L);
         assertEquals(Map.of(BLOB, "300@3000"), entries(member));
-        assertNull(new ReplicatedBinaryIndex(member).resolve("cd".repeat(32)));
+        assertTrue(ReplicatedBinaryIndex.contains(member.getRoot(), BLOB));
+        assertFalse(ReplicatedBinaryIndex.contains(member.getRoot(), "cd".repeat(32)));
     }
 
-    private static void write(WriteApplicationService service, String name, String blobId, String cid,
-                              long position, long time) {
+    private static void write(WriteApplicationService service, String name, String blobId, long position, long time) {
         service.applyWriteWithAuditMetadata(WALLET, ROOT + name, "file", "m", "0xsig", blobId,
-            "image/png", cid, MutationAuditMetadata.write(null, null, "p-" + name, null, null, null, null)
+            "image/png", MutationAuditMetadata.write(null, null, "p-" + name, null, null, null, null)
                 .withAppliedAt(time).withAppliedLogPosition(new AppliedLogPosition(position, 0, 1)));
     }
 

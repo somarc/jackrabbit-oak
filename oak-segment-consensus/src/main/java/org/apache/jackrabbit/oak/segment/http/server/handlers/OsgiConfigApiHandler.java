@@ -304,13 +304,7 @@ public class OsgiConfigApiHandler {
         schema.add(schemaEntry("nodeRuntimeTuning.consensus_enabled", "boolean", false, "startup-only", "guarded", "Enable consensus startup", "consensus.enabled"));
         schema.add(schemaEntry("nodeRuntimeTuning.consensus_mode", "string", "aeron", "startup-only", "guarded", "Consensus mode selector", "consensus.mode"));
         schema.add(schemaEntry("nodeRuntimeTuning.wallet_keystore_path_configured", "boolean", false, "startup-only", "guarded", "Whether node wallet keystore path is configured", "wallet.keystore.path"));
-        schema.add(schemaEntry("nodeRuntimeTuning.blobstore_type", "string", "", "startup-only", "guarded", "BlobStore backend type", "blobstore.type|BLOBSTORE_TYPE"));
-        schema.add(schemaEntry("nodeRuntimeTuning.ipfs_api_endpoint_configured", "boolean", false, "startup-only", "guarded", "Whether IPFS API endpoint is configured", "ipfs.api.endpoint|IPFS_API_ENDPOINT"));
-        schema.add(schemaEntry("nodeRuntimeTuning.ipfs_api_authorization_configured", "boolean", false, "startup-only", "guarded", "Whether an Authorization header is configured for the IPFS API (the value is never reported)", "ipfs.api.authorization|IPFS_API_AUTHORIZATION"));
-        schema.add(schemaEntry("nodeRuntimeTuning.ipfs_cluster_configured", "boolean", false, "startup-only", "guarded", "Whether binary writes are replicated through IPFS Cluster before they are acknowledged", "ipfs.cluster.endpoint|IPFS_CLUSTER_ENDPOINT"));
-        schema.add(schemaEntry("nodeRuntimeTuning.ipfs_encryption_configured", "boolean", false, "startup-only", "guarded", "Whether binaries are encrypted before they reach IPFS (the keys are never reported)", "ipfs.encryption.keys|IPFS_ENCRYPTION_KEYS"));
         schema.add(schemaEntry("nodeRuntimeTuning.blob_url_signing_configured", "boolean", false, "startup-only", "guarded", "Whether signed, expiring blob download URLs can be issued and verified (the keys are never reported)", "oak.blob.url.keys|OAK_BLOB_URL_KEYS"));
-        schema.add(schemaEntry("nodeRuntimeTuning.ipfs_network_policy", "string", "warn", "startup-only", "guarded", "How startup treats an IPFS node that may expose content outside a private network: off, warn or private", "ipfs.network.policy|IPFS_NETWORK_POLICY"));
         schema.add(schemaEntry("nodeRuntimeTuning.http_port", "int", 0, "startup-only", "safe", "Optional plain HTTP port when TLS is enabled", "http.port"));
         schema.add(schemaEntry("nodeRuntimeTuning.aeron_dir_name_configured", "boolean", false, "startup-only", "expert-only", "Whether a custom Aeron directory is configured", "aeron.dir.name"));
         schema.add(schemaEntry("nodeRuntimeTuning.aeron_cluster_hostnames_configured", "boolean", false, "startup-only", "expert-only", "Whether explicit Aeron hostnames are configured", "aeron.cluster.hostnames"));
@@ -318,7 +312,7 @@ public class OsgiConfigApiHandler {
         schema.add(schemaEntry("nodeRuntimeTuning.consensus_safety_enabled", "boolean", true, "startup-only", "expert-only", "Genesis v2 consensus safety; the Aeron service refuses to start when false", "oak.consensus.safety.enabled"));
         schema.add(schemaEntry("nodeRuntimeTuning.http_bind_host", "string", "", "startup-only", "guarded", "HTTP bind address (empty listens on all interfaces)", "http.bind.host"));
         schema.add(schemaEntry("nodeRuntimeTuning.segment_backend", "string", "local", "startup-only", "guarded", "Segment store backend (local, azure, aws)", "oak.segment.backend|OAK_SEGMENT_BACKEND"));
-        schema.add(schemaEntry("nodeRuntimeTuning.blob_backend", "string", "ipfs", "startup-only", "guarded", "Blob store backend (ipfs, azure, aws); legacy blobstore.type is the fallback", "oak.blob.backend|OAK_BLOB_BACKEND"));
+        schema.add(schemaEntry("nodeRuntimeTuning.blob_backend", "string", "", "startup-only", "guarded", "Blob store backend, required: file (one host), aws (Amazon S3, Cloudflare R2, S3-compatible) or azure", "oak.blob.backend|OAK_BLOB_BACKEND"));
         schema.add(schemaEntry("nodeRuntimeTuning.sharding_enabled", "boolean", false, "startup-only", "guarded", "Path-prefix sharding across clusters", "oak.sharding.enabled"));
         schema.add(schemaEntry("nodeRuntimeTuning.wallet_passphrase_configured", "boolean", false, "startup-only", "guarded", "Whether the validator wallet key is encrypted with a passphrase", "validator.wallet.passphrase|VALIDATOR_WALLET_PASSPHRASE"));
 
@@ -369,20 +363,8 @@ public class OsgiConfigApiHandler {
         values.put("consensus_mode", readString("consensus.mode", "aeron"));
         values.put("wallet_keystore_path_configured",
             RuntimeConfigValueResolver.hasConfiguredValue("wallet.keystore.path"));
-        values.put("blobstore_type",
-            RuntimeConfigValueResolver.readString("blobstore.type", "BLOBSTORE_TYPE", ""));
-        values.put("ipfs_api_endpoint_configured",
-            RuntimeConfigValueResolver.hasConfiguredValue("ipfs.api.endpoint", "IPFS_API_ENDPOINT"));
-        values.put("ipfs_api_authorization_configured",
-            RuntimeConfigValueResolver.hasConfiguredValue("ipfs.api.authorization", "IPFS_API_AUTHORIZATION"));
-        values.put("ipfs_cluster_configured", RuntimeConfigValueResolver.hasText(
-            RuntimeConfigValueResolver.readString("ipfs.cluster.endpoint", "IPFS_CLUSTER_ENDPOINT", null)));
-        values.put("ipfs_network_policy",
-            RuntimeConfigValueResolver.readString("ipfs.network.policy", "IPFS_NETWORK_POLICY", "warn").trim());
         values.put("blob_url_signing_configured", RuntimeConfigValueResolver.hasText(
             RuntimeConfigValueResolver.readString("oak.blob.url.keys", "OAK_BLOB_URL_KEYS", null)));
-        values.put("ipfs_encryption_configured", RuntimeConfigValueResolver.hasText(
-            RuntimeConfigValueResolver.readString("ipfs.encryption.keys", "IPFS_ENCRYPTION_KEYS", null)));
         values.put("http_port", readInt("http.port", 0));
         values.put("aeron_dir_name_configured",
             RuntimeConfigValueResolver.hasConfiguredValue("aeron.dir.name"));
@@ -400,6 +382,14 @@ public class OsgiConfigApiHandler {
     }
 
     private static void putStorageBackends(Map<String, Object> values) {
+        if (!RuntimeConfigValueResolver.hasText(
+                RuntimeConfigValueResolver.readString("oak.blob.backend", "OAK_BLOB_BACKEND", null))) {
+            // Unconfigured rather than invalid: startup refuses to run until a blob backend is set.
+            values.put("segment_backend", RuntimeConfigValueResolver.readString(
+                "oak.segment.backend", "OAK_SEGMENT_BACKEND", "local").trim().toLowerCase(Locale.ROOT));
+            values.put("blob_backend", "");
+            return;
+        }
         try {
             StorageBackendConfig storage = StorageBackendConfig.load();
             values.put("segment_backend", storage.getSegmentBackend().name().toLowerCase(Locale.ROOT));

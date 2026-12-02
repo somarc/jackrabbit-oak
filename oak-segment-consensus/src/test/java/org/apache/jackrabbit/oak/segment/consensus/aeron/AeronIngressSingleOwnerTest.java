@@ -93,7 +93,7 @@ public class AeronIngressSingleOwnerTest {
                     go.await();
                     for (int i = 0; !stop.get(); i++) {
                         if (sendWrite(engine, "0xabc", "/content/" + sender + "/" + i,
-                                "page", "m", "sig", null, "p-" + sender + "-" + i)) {
+                                "page", "m", "sig", "p-" + sender + "-" + i)) {
                             sent.incrementAndGet();
                         }
                         LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
@@ -164,7 +164,7 @@ public class AeronIngressSingleOwnerTest {
         AeronConsensusEngine engine = newEngine(connector);
         setField(engine, "idleStrategy", agentIdleStrategy);
         try {
-            assertTrue(sendWrite(engine, "0xabc", "/content/a", "page", "m", "sig", null, "p-1"));
+            assertTrue(sendWrite(engine, "0xabc", "/content/a", "page", "m", "sig", "p-1"));
         } finally {
             engine.onTerminate(mock(Cluster.class));
         }
@@ -274,9 +274,8 @@ public class AeronIngressSingleOwnerTest {
     }
 
     private static boolean sendWrite(AeronConsensusEngine engine, String walletAddress, String path,
-                                     String contentType, String message, String signature, String ipfsCid,
+                                     String contentType, String message, String signature,
                                      String proposalId) {
-        return engine.sendWriteThroughIngress(walletAddress, path, contentType, message, signature, null, null,
-            ipfsCid, MutationAuditMetadata.write(null, null, proposalId, null, null, null, null));
+        return engine.sendWriteThroughIngress(walletAddress, path, contentType, message, signature, null, null, MutationAuditMetadata.write(null, null, proposalId, null, null, null, null));
     }
 }

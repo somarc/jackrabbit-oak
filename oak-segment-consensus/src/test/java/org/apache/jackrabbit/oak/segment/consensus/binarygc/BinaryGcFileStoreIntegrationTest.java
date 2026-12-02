@@ -98,8 +98,8 @@ public class BinaryGcFileStoreIntegrationTest {
             mock(FileStoreFlushService.class));
         String deletedBlob = upload(1);
         String liveBlob = upload(2);
-        write(writes, "deleted", deletedBlob, "Qm" + "a".repeat(44), 100, 1_000L);
-        write(writes, "live", liveBlob, "Qm" + "b".repeat(44), 200, 2_000L);
+        write(writes, "deleted", deletedBlob, 100, 1_000L);
+        write(writes, "live", liveBlob, 200, 2_000L);
         String deleted = ReplicatedBinaryIndex.identifier(deletedBlob);
         String live = ReplicatedBinaryIndex.identifier(liveBlob);
 
@@ -108,7 +108,7 @@ public class BinaryGcFileStoreIntegrationTest {
         new AppliedLogPosition(300, 0, 1).writeTo(root);
         nodeStore.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
 
-        BinaryGcStatus status = new BinaryGcStatus(new BinaryGcConfig(true, 1000, 0, 0), false);
+        BinaryGcStatus status = new BinaryGcStatus(new BinaryGcConfig(true, 1000, 0, 0));
         List<String> proposals = new ArrayList<>();
         BinaryGcCoordinator coordinator = new BinaryGcCoordinator(new BinaryGcConfig(true, 1000, 0, 0),
             nodeStore::getRoot,
@@ -186,10 +186,10 @@ public class BinaryGcFileStoreIntegrationTest {
         return blobStore.writeBlob(new ByteArrayInputStream(bytes));
     }
 
-    private static void write(WriteApplicationService writes, String name, String blobId, String cid,
+    private static void write(WriteApplicationService writes, String name, String blobId,
                               long position, long time) {
         writes.applyWriteWithAuditMetadata(WALLET, CONTENT + name, "file", "m", "0xsig", blobId,
-            "application/octet-stream", cid, MutationAuditMetadata.write(null, null, "p-" + name, null, null, null,
+            "application/octet-stream", MutationAuditMetadata.write(null, null, "p-" + name, null, null, null,
                 null).withAppliedAt(time).withAppliedLogPosition(new AppliedLogPosition(position, 0, 1)));
     }
 

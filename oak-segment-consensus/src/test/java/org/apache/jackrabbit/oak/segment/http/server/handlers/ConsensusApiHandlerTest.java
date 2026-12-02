@@ -578,7 +578,6 @@ public class ConsensusApiHandlerTest {
                     "0xsig",
                     null,
                     null,
-                    null,
                     MutationAuditMetadata.write(null, null, "proposal-1", null, null, null, null)
                 );
 
@@ -658,7 +657,6 @@ public class ConsensusApiHandlerTest {
             "0xsig",
             "blob-123#42",
             "image/jpeg",
-            "QmBinaryCid",
             MutationAuditMetadata.write(null, null, null, null, null, null, null)
         );
 
@@ -673,7 +671,7 @@ public class ConsensusApiHandlerTest {
         );
         assertEquals(Type.BINARY, contentNode.getProperty("jcr:data").getType());
         assertEquals("blob-123#42", contentNode.getProperty("jcr:blobId").getValue(Type.STRING));
-        assertEquals("QmBinaryCid", contentNode.getProperty("ipfsCid").getValue(Type.STRING));
+        assertFalse(contentNode.hasProperty("ipfsCid"));
         assertEquals("validator", contentNode.getProperty("oak:binaryStorageMode").getValue(Type.STRING));
     }
 
@@ -697,7 +695,6 @@ public class ConsensusApiHandlerTest {
             "/oak-chain/aa/bb/cc/0x1234567890abcdef1234567890abcdef12345678/Acme/content/doc-1",
             "page",
             "{\"title\":\"Hello\"}",
-            null,
             null,
             null,
             null,

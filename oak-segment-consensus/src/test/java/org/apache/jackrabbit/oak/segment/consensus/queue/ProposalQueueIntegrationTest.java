@@ -88,7 +88,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 appendedProposalId = "captured";
                 raftAppendLatch.countDown();
@@ -368,7 +368,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String proposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String blobId, String mimeType, String ipfsCid,
+                                                   String blobId, String mimeType,
                                                    MutationAuditMetadata auditMetadata) {
                 if (!allowIngress.get()) {
                     rejectedOnce.countDown();
@@ -436,7 +436,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String proposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String blobId, String mimeType, String ipfsCid,
+                                                   String blobId, String mimeType,
                                                    MutationAuditMetadata auditMetadata) {
                 attempts.incrementAndGet();
                 if (!allowIngress.get()) {
@@ -572,7 +572,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 appendedProposalId = "captured";
                 latch.countDown();
@@ -657,7 +657,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 appendedProposalId = "captured";
                 latch.countDown();
@@ -773,7 +773,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 appendedProposalId = "captured";
                 latch.countDown();
@@ -918,7 +918,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 appendedProposalId = "captured";
                 restoredLatch.countDown();
@@ -1048,7 +1048,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 appendedProposalId = "captured";
                 restoredLatch.countDown();
@@ -1124,7 +1124,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 firstResolvedMessage[0] = message;
                 firstLatch.countDown();
@@ -1198,7 +1198,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 restoredMessage[0] = message;
                 restoredLatch.countDown();
@@ -1248,7 +1248,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 int count = appendCount.incrementAndGet();
                 if (count == 2) {
@@ -1323,7 +1323,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String resolvedMessage, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 capturedMessage[0] = resolvedMessage;
                 appendedProposalId = "captured";
@@ -1511,7 +1511,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 latch.countDown();
                 return true;
@@ -1739,7 +1739,7 @@ public class ProposalQueueIntegrationTest {
             @Override
             public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                    String contentType, String message, String signature,
-                                                   String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                                   String unusedBlobId, String unusedMimeType,
                                                    MutationAuditMetadata unusedAudit) {
                 finalizedLatch.countDown();
                 return true;

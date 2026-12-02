@@ -19,7 +19,6 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.CrashHandler;
 import org.apache.jackrabbit.oak.segment.consensus.metrics.ConsensusMetrics;
-import org.apache.jackrabbit.oak.segment.consensus.metrics.IpfsMetricsCollector;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
 import org.slf4j.Logger;
@@ -64,7 +63,7 @@ public class MetricsHandler {
     }
     
     /**
-     * Builds the consensus/replication/validator/ipfsPolicy metrics of the runtime snapshot.
+     * Builds the consensus/replication/validator metrics of the runtime snapshot.
      */
     static Map<String, Object> buildMetricsPayload(AeronConsensusEngine engine, ServerContext context,
                                                    Map<String, ?> registeredClients,
@@ -79,7 +78,6 @@ public class MetricsHandler {
         validator.put("registeredValidators", registeredValidators != null ? registeredValidators.size() : 0);
         validator.put("storePath", storeDirectory != null ? storeDirectory.toString() : "");
         payload.put("validator", validator);
-        payload.put("ipfsPolicy", buildIpfsPolicyMetrics(context));
         return payload;
     }
 
@@ -131,19 +129,6 @@ public class MetricsHandler {
         return replication;
     }
 
-    private static Map<String, Object> buildIpfsPolicyMetrics(ServerContext context) {
-        if (context == null) {
-            return null;
-        }
-        Map<String, Object> policy = new LinkedHashMap<>();
-        policy.put("rejectedAmbiguousSource", context.apiIpfsPolicyRejectAmbiguousSource.get());
-        policy.put("rejectedNonEnterpriseCid", context.apiIpfsPolicyRejectNonEnterpriseCid.get());
-        policy.put("rejectedUnknownCid", context.apiIpfsPolicyRejectUnknownCid.get());
-        policy.put("rejectedCidServiceUnavailable", context.apiIpfsPolicyRejectCidServiceUnavailable.get());
-        policy.put("acceptedEnterpriseCid", context.apiIpfsPolicyAcceptedEnterpriseCid.get());
-        return policy;
-    }
-    
     /**
      * Handle GET /metrics - Prometheus metrics endpoint.
      * 
@@ -170,8 +155,6 @@ public class MetricsHandler {
      * Called before each metrics scrape to reflect current state.
      */
     private void updateDynamicMetrics() {
-        IpfsMetricsCollector.INSTANCE.source(() -> context == null ? null : context.ipfsDataStore());
-
         // Update leader status - check Aeron first, then Leader
         AeronConsensusEngine engine = currentAeronConsensusEngine();
         if (engine != null) {

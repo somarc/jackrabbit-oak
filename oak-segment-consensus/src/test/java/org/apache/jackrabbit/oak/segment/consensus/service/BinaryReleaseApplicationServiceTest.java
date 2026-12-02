@@ -120,11 +120,11 @@ public class BinaryReleaseApplicationServiceTest {
     private static MemoryNodeStore indexed() throws Exception {
         MemoryNodeStore store = new MemoryNodeStore();
         NodeBuilder root = store.getRoot().builder();
-        ReplicatedBinaryIndex.record(root, OLD + "#1", "Qm" + "a".repeat(44));
+        ReplicatedBinaryIndex.record(root, OLD + "#1");
         ReplicatedBinaryIndex.stamp(root, OLD, new AppliedLogPosition(100, 0, 1), 1L);
-        ReplicatedBinaryIndex.record(root, YOUNG + "#1", "Qm" + "b".repeat(44));
+        ReplicatedBinaryIndex.record(root, YOUNG + "#1");
         ReplicatedBinaryIndex.stamp(root, YOUNG, new AppliedLogPosition(500, 0, 1), 5L);
-        ReplicatedBinaryIndex.record(root, LEGACY + "#1", "Qm" + "c".repeat(44));
+        ReplicatedBinaryIndex.record(root, LEGACY + "#1");
         store.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
         return store;
     }

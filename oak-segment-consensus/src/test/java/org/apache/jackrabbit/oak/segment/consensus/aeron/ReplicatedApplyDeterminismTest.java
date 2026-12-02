@@ -70,8 +70,8 @@ public class ReplicatedApplyDeterminismTest {
         MessageDispatcher dispatcher = dispatcherFor(nodeStore);
         AeronIngressWritePayloadBuilder builder = new AeronIngressWritePayloadBuilder();
 
-        dispatch(dispatcher, T1, builder.buildWriteProposal(WALLET, BASE + "doc-1", "page", "one", "sig-1", 7, null, writeAudit("p1")));
-        dispatch(dispatcher, T2, builder.buildWriteProposal(WALLET, BASE + "doc-x", "page", "x", "sig-x", 7, null, writeAudit("px")));
+        dispatch(dispatcher, T1, builder.buildWriteProposal(WALLET, BASE + "doc-1", "page", "one", "sig-1", 7, writeAudit("p1")));
+        dispatch(dispatcher, T2, builder.buildWriteProposal(WALLET, BASE + "doc-x", "page", "x", "sig-x", 7, writeAudit("px")));
         List<QueuedProposal> batch = Arrays.asList(
             ReplicatedCommandRoundTripTest.batchItem("p2", BASE + "doc-2", QueuedProposal.ProposalType.WRITE),
             ReplicatedCommandRoundTripTest.batchItem("p3", BASE + "doc-3", QueuedProposal.ProposalType.WRITE));
@@ -102,9 +102,9 @@ public class ReplicatedApplyDeterminismTest {
             @Override
             public void applyWrite(String walletAddress, String path, String contentType, String message,
                                    String signature, String blobId, String mimeType,
-                                   String ipfsCid, MutationAuditMetadata auditMetadata) {
+                                   MutationAuditMetadata auditMetadata) {
                 writes.applyWriteWithAuditMetadata(walletAddress, path, contentType, message, signature,
-                    blobId, mimeType, ipfsCid, auditMetadata);
+                    blobId, mimeType, auditMetadata);
             }
 
             @Override

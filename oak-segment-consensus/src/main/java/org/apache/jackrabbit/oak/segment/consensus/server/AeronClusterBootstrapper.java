@@ -27,14 +27,12 @@ import org.apache.jackrabbit.oak.segment.consensus.binarygc.BinaryGcConfig;
 import org.apache.jackrabbit.oak.segment.consensus.binarygc.BinaryGcCoordinator;
 import org.apache.jackrabbit.oak.segment.consensus.binarygc.BinaryGcStatus;
 import org.apache.jackrabbit.oak.segment.consensus.binarygc.BinaryRecordDeleter;
-import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendConfig;
 import org.apache.jackrabbit.oak.segment.consensus.federation.FederationConfig;
 import org.apache.jackrabbit.oak.segment.consensus.federation.FederationCoordinator;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.SegmentHttpServer;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
-import org.apache.jackrabbit.oak.segment.http.server.binary.CidMappingService;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.slf4j.Logger;
@@ -201,11 +199,9 @@ public final class AeronClusterBootstrapper {
             log.info("Binary GC disabled: releases are applied, but this member neither proposes nor deletes");
             return;
         }
-        BinaryGcStatus status = new BinaryGcStatus(config, StorageBackendConfig.ipfsClusterUnpinOnDeleteFromRuntime());
-        CidMappingService cids = context.cidMappingService;
+        BinaryGcStatus status = new BinaryGcStatus(config);
         BinaryRecordDeleter deleter = new BinaryRecordDeleter(BinaryRecordDeleter.recordsOf(blobStore),
-            context::authoritativeRoot, status, config.deleteDelayMs(), cids != null ? cids::removeMapping : null,
-            System::currentTimeMillis);
+            context::authoritativeRoot, status, config.deleteDelayMs(), null, System::currentTimeMillis);
         BinaryGcCoordinator coordinator = new BinaryGcCoordinator(config, context::authoritativeRoot,
             collector -> {
                 // References in segments still being written are only visible after a flush.

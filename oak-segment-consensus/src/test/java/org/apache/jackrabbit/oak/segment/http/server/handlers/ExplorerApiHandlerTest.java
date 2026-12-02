@@ -191,7 +191,7 @@ public class ExplorerApiHandlerTest {
         when(blobStore.getInputStream("blob-released"))
             .thenThrow(new IOException(new DataStoreException("Record blob-released does not exist")));
         when(blobStore.getInputStream("blob-broken"))
-            .thenThrow(new IOException("IPFS read failed: Kubo /oak/ipfs/blob-index/YWJj at 10.0.0.5 refused"));
+            .thenThrow(new IOException("S3 read failed: GET https://10.0.0.5/oak-blobs/ab12-34 refused"));
         ExplorerApiHandler handler = new ExplorerApiHandler(new MemoryNodeStore(), blobStore);
 
         StringWriter missingBody = new StringWriter();
@@ -210,7 +210,7 @@ public class ExplorerApiHandlerTest {
         verify(broken).setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
         assertTrue(brokenBody.toString().contains("blob_stream_failed"));
         assertFalse(brokenBody.toString().contains("10.0.0.5"));
-        assertFalse(brokenBody.toString().contains("/oak/ipfs"));
+        assertFalse(brokenBody.toString().contains("oak-blobs"));
     }
 
     @Test

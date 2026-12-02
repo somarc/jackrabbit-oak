@@ -16,8 +16,6 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
-import org.apache.jackrabbit.oak.blob.cloud.ipfs.IPFSDataStore;
-import org.apache.jackrabbit.oak.segment.consensus.config.IpfsGatewayUrls;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
@@ -257,24 +255,7 @@ public class HealthHandler {
         clients.put("registeredValidators", registeredValidators.size());
         payload.put("clients", clients);
 
-        Map<String, Object> blobStorePayload = buildBlobStorePayload(new HashMap<>());
-        IPFSDataStore ipfs = context == null ? null : context.ipfsDataStore();
-        if (ipfs != null) {
-            // Status only on this public route; details are at the guarded /v1/ops/ipfs/health.
-            Map<String, Object> health = ipfs.checkHealth();
-            Map<String, Object> summary = new LinkedHashMap<>();
-            summary.put("status", health.get("status"));
-            summary.put("kubo", health.get("kubo") instanceof Map ? ((Map<?, ?>) health.get("kubo")).get("status") : null);
-            Object ipfsCluster = health.get("cluster");
-            summary.put("cluster", ipfsCluster instanceof Map
-                && Boolean.TRUE.equals(((Map<?, ?>) ipfsCluster).get("configured"))
-                ? ((Map<?, ?>) ipfsCluster).get("status") : "NOT_CONFIGURED");
-            blobStorePayload.put("ipfs", summary);
-            if (!"UP".equals(health.get("status"))) {
-                allHealthy = false;
-            }
-        }
-        payload.put("blobStore", blobStorePayload);
+        payload.put("blobStore", buildBlobStorePayload(new HashMap<>()));
         payload.put("sharding", buildShardingPayload());
         payload.put("federation", buildFederationPayload());
         payload.put("gc", context != null ? context.gcStatusPayload() : null);
@@ -638,21 +619,15 @@ public class HealthHandler {
             blobStore.put("type", blobStoreType);
             if (context.blobStore != null) {
                 blobStore.put("status", "UP");
-                if ("ipfs".equalsIgnoreCase(blobStoreType)) {
-                    blobStore.put("cidMappingAvailable", context.cidMappingService != null);
-                    blobStore.put("ipfsGateway", IpfsGatewayUrls.gatewayBase());
-                    blobStore.put("ipfsLocalGateway", IpfsGatewayUrls.localGatewayBase());
-                } else {
-                    blobStore.put("note", blobStoreType + " storage configured");
-                }
+                blobStore.put("note", blobStoreType + " storage configured");
             } else {
                 blobStore.put("status", "DEGRADED");
                 blobStore.put("error", "BlobStore not initialized");
             }
         } else {
-            blobStore.put("type", "default");
-            blobStore.put("status", "UP");
-            blobStore.put("note", "FileDataStore (embedded)");
+            blobStore.put("type", "none");
+            blobStore.put("status", "DEGRADED");
+            blobStore.put("error", "BlobStore not initialized");
         }
         return blobStore;
     }

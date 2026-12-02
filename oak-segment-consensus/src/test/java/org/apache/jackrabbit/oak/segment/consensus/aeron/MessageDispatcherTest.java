@@ -65,7 +65,7 @@ public class MessageDispatcherTest {
         MessageDispatcher dispatcher = new MessageDispatcher(new MessageDispatcher.WriteCallback() {
             @Override
             public void applyWrite(String wallet, String path, String contentType, String message, String signature,
-                                   String blobId, String mimeType, String ipfsCid, MutationAuditMetadata audit) {
+                                   String blobId, String mimeType, MutationAuditMetadata audit) {
                 calls.add(wallet + "|" + path + "|" + audit.getProposalId());
             }
 
@@ -93,7 +93,7 @@ public class MessageDispatcherTest {
             @Override
             public void applyWrite(String walletAddress, String path, String contentType, String message,
                                    String signature, String blobId, String mimeType,
-                                   String ipfsCid, MutationAuditMetadata auditMetadata) {
+                                   MutationAuditMetadata auditMetadata) {
                 captured.set(auditMetadata);
             }
         });
@@ -130,7 +130,7 @@ public class MessageDispatcherTest {
         MessageDispatcher dispatcher = new MessageDispatcher(new MessageDispatcher.WriteCallback() {
             @Override
             public void applyWrite(String wallet, String path, String contentType, String message, String signature,
-                                   String blobId, String mimeType, String ipfsCid, MutationAuditMetadata audit) {
+                                   String blobId, String mimeType, MutationAuditMetadata audit) {
                 called.set(wallet);
             }
 
@@ -156,7 +156,7 @@ public class MessageDispatcherTest {
         MessageDispatcher dispatcher = new MessageDispatcher(new MessageDispatcher.WriteCallback() {
             @Override
             public void applyWrite(String wallet, String path, String contentType, String message, String signature,
-                                   String blobId, String mimeType, String ipfsCid, MutationAuditMetadata audit) {
+                                   String blobId, String mimeType, MutationAuditMetadata audit) {
                 called.set(wallet + "|" + path);
             }
 
@@ -187,7 +187,7 @@ public class MessageDispatcherTest {
         MessageDispatcher dispatcher = new MessageDispatcher(new MessageDispatcher.WriteCallback() {
             @Override
             public void applyWrite(String wallet, String path, String contentType, String message, String signature,
-                                   String blobId, String mimeType, String ipfsCid, MutationAuditMetadata audit) {
+                                   String blobId, String mimeType, MutationAuditMetadata audit) {
                 calls.add(path);
             }
 
@@ -212,7 +212,7 @@ public class MessageDispatcherTest {
         MessageDispatcher dispatcher = new MessageDispatcher(new MessageDispatcher.WriteCallback() {
             @Override
             public void applyWrite(String wallet, String path, String contentType, String message, String signature,
-                                   String blobId, String mimeType, String ipfsCid, MutationAuditMetadata audit) {
+                                   String blobId, String mimeType, MutationAuditMetadata audit) {
                 calls.add(wallet + "|" + path);
             }
 
@@ -243,7 +243,7 @@ public class MessageDispatcherTest {
         MessageDispatcher withCallback = new MessageDispatcher(new MessageDispatcher.WriteCallback() {
             @Override
             public void applyWrite(String walletAddress, String path, String contentType, String message, String signature,
-                                   String blobId, String mimeType, String ipfsCid, MutationAuditMetadata audit) {
+                                   String blobId, String mimeType, MutationAuditMetadata audit) {
             }
 
             @Override
@@ -260,7 +260,7 @@ public class MessageDispatcherTest {
         MessageDispatcher dispatcher = new MessageDispatcher(new MessageDispatcher.WriteCallback() {
             @Override
             public void applyWrite(String walletAddress, String path, String contentType, String message, String signature,
-                                   String blobId, String mimeType, String ipfsCid, MutationAuditMetadata audit) {
+                                   String blobId, String mimeType, MutationAuditMetadata audit) {
             }
 
             @Override
@@ -317,7 +317,7 @@ public class MessageDispatcherTest {
         MessageDispatcher withCallback = new MessageDispatcher(new MessageDispatcher.WriteCallback() {
             @Override
             public void applyWrite(String walletAddress, String path, String contentType, String message, String signature,
-                                   String blobId, String mimeType, String ipfsCid, MutationAuditMetadata audit) {
+                                   String blobId, String mimeType, MutationAuditMetadata audit) {
             }
 
             @Override
@@ -366,12 +366,12 @@ public class MessageDispatcherTest {
         assertTrue(dispatchAt(dispatcher, SimpleMessageHeader.TEMPLATE_ID_WRITE_PROPOSAL,
             "{\"walletAddress\":\"0xabc\",\"path\":\"/oak-chain/after-gc\"}", 8192L));
         Mockito.verify(writes).applyWrite(eq("0xabc"), eq("/oak-chain/after-gc"), any(), any(), any(), any(),
-            any(), any(), any());
+            any(), any());
     }
 
-    /** Log entries written before the ADR 020 intent token was dropped still apply; the field is ignored. */
+    /** Log entries written before the intent token and IPFS CID were dropped still apply; both fields are ignored. */
     @Test
-    public void writeEntriesCarryingALegacyIntentTokenStillApply() {
+    public void writeEntriesCarryingLegacyBinaryReferencesStillApply() {
         MessageDispatcher.WriteCallback writes = mock(MessageDispatcher.WriteCallback.class);
         MessageDispatcher dispatcher = new MessageDispatcher(writes);
         String write = "{\"walletAddress\":\"0xabc\",\"path\":\"/oak-chain/legacy\",\"contentType\":\"page\","
@@ -381,7 +381,7 @@ public class MessageDispatcherTest {
         assertTrue(dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_WRITE_BATCH, "{\"batch\":[" + write + "]}"));
 
         Mockito.verify(writes, Mockito.times(2)).applyWrite(eq("0xabc"), eq("/oak-chain/legacy"), eq("page"), eq("m"),
-            eq("0xsig"), Mockito.isNull(), Mockito.isNull(), eq("cid-1"), any());
+            eq("0xsig"), Mockito.isNull(), Mockito.isNull(), any());
     }
 
     @Test
@@ -653,7 +653,7 @@ public class MessageDispatcherTest {
             @Override
             public void applyWrite(String walletAddress, String path, String contentType, String message,
                                    String signature, String blobId, String mimeType,
-                                   String ipfsCid, MutationAuditMetadata auditMetadata) {
+                                   MutationAuditMetadata auditMetadata) {
                 throw termination;
             }
 

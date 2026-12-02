@@ -176,7 +176,7 @@ public class BinaryGcCoordinatorTest {
     }
 
     private static BinaryGcStatus status() {
-        return new BinaryGcStatus(new BinaryGcConfig(true, DAY, DAY, 0), false);
+        return new BinaryGcStatus(new BinaryGcConfig(true, DAY, DAY, 0));
     }
 
     @SuppressWarnings("unchecked")
@@ -194,7 +194,7 @@ public class BinaryGcCoordinatorTest {
     private static void entry(NodeBuilder root, String identifier, long refPosition, long refTime) {
         NodeBuilder entry = root.child(":oak-chain-binaries").child(identifier.substring(0, 2))
             .child(identifier.substring(2, 4)).child(identifier);
-        entry.setProperty("cid", "Qm" + "a".repeat(44));
+        entry.setProperty("length", 1L);
         if (refPosition >= 0) {
             entry.setProperty("refPosition", refPosition);
         }

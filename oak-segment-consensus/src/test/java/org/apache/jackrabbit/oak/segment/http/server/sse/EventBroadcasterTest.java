@@ -86,7 +86,7 @@ public class EventBroadcasterTest {
         EventBroadcaster broadcaster = new EventBroadcaster();
         try {
             broadcaster.emitContentWrite("/content/doc-1", "0xwallet", "acme", "hello", "0xsig", "text/plain");
-            broadcaster.emitBinaryUpload("/content/doc-2", "0xwallet", "acme", "img", "QmCid", 42L, "image/png");
+            broadcaster.emitBinaryUpload("/content/doc-2", "0xwallet", "acme", "img", "blob-2#42", 42L, "image/png");
             broadcaster.emitContentDelete("/content/doc-3", "0xwallet", "acme", "0xdead");
 
             List<ContentEvent> recent = broadcaster.getRecentEvents(10);

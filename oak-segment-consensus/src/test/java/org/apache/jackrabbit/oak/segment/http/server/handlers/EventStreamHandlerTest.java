@@ -56,7 +56,7 @@ public class EventStreamHandlerTest {
                 .path("/content/doc-2")
                 .wallet("0xwallet")
                 .organization("acme")
-                .ipfsCid("QmCid")
+                .blobId("ab".repeat(32) + "#42")
                 .build());
             broadcaster.broadcast(ContentEvent.builder()
                 .id("evt-3")
@@ -81,7 +81,7 @@ public class EventStreamHandlerTest {
             assertTrue(body.toString().contains("\"count\":1"));
             assertTrue(body.toString().contains("\"hasMore\":true"));
             assertTrue(body.toString().contains("\"lastId\":\"evt-2\""));
-            assertTrue(body.toString().contains("\"ipfsCid\":\"QmCid\""));
+            assertTrue(body.toString().contains("\"blobId\":\"" + "ab".repeat(32) + "#42\""));
         } finally {
             broadcaster.shutdown();
         }

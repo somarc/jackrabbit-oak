@@ -38,6 +38,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.*;
 
@@ -95,7 +96,7 @@ public class MetricsHandlerTest {
     }
 
     @Test
-    public void testBuildMetricsPayloadIncludesUnhealthyReasonReplicationReasonAndIpfsPolicy() throws Exception {
+    public void testBuildMetricsPayloadIncludesUnhealthyReasonAndReplicationReason() throws Exception {
         AeronConsensusEngine engine = mock(AeronConsensusEngine.class);
         when(engine.getCurrentRole()).thenReturn(ValidatorRole.FOLLOWER);
         when(engine.isLeader()).thenReturn(false);
@@ -119,11 +120,6 @@ public class MetricsHandlerTest {
         when(engine.getReplicationLagStatus()).thenReturn(lagStatus);
 
         ServerContext context = new ServerContext(null, null, Paths.get("/tmp/store"), "http://localhost:8090");
-        context.apiIpfsPolicyRejectAmbiguousSource.set(2);
-        context.apiIpfsPolicyRejectNonEnterpriseCid.set(3);
-        context.apiIpfsPolicyRejectUnknownCid.set(5);
-        context.apiIpfsPolicyRejectCidServiceUnavailable.set(7);
-        context.apiIpfsPolicyAcceptedEnterpriseCid.set(11);
 
         String json = JsonOutputUtil.toJson(MetricsHandler.buildMetricsPayload(
             engine, context, Collections.emptyMap(), Collections.emptyMap(), null));
@@ -131,8 +127,7 @@ public class MetricsHandlerTest {
         assertTrue(json.contains("\"unhealthyReason\":\"leader_unreachable\""));
         assertTrue(json.contains("\"reason\":\"lagging\""));
         assertTrue(json.contains("\"storePath\":\"\""));
-        assertTrue(json.contains("\"acceptedEnterpriseCid\":11"));
-        assertTrue(json.contains("\"rejectedUnknownCid\":5"));
+        assertFalse(json.contains("ipfsPolicy"));
     }
 
     @Test

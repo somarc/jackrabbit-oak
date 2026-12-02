@@ -18,30 +18,39 @@ package org.apache.jackrabbit.oak.segment.consensus.server;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.util.Properties;
+import java.util.Random;
 
+import org.apache.jackrabbit.oak.blob.cloud.s3.S3Constants;
+import org.apache.jackrabbit.oak.blob.cloud.s3.S3DataStore;
 import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendConfig;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
+import org.apache.jackrabbit.oak.spi.blob.data.DataStoreException;
 import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 public class BlobStoreStartupCoordinatorTest {
 
-    // Property keys that StorageBackendConfig reads (via backward-compat alias)
-    private static final String PROP_BLOBSTORE_TYPE = "blobstore.type";
-    private static final String PROP_IPFS_API_ENDPOINT = "ipfs.api.endpoint";
+    private static final String[] PROPS = {
+        "oak.blob.backend",
+        "oak.blob.file.path",
+        "oak.blob.aws.bucket",
+        "oak.blob.aws.region",
+        "oak.blob.aws.endpoint",
+        "oak.blob.aws.access-key-id",
+        "oak.blob.aws.secret-access-key",
+    };
 
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
@@ -50,73 +59,158 @@ public class BlobStoreStartupCoordinatorTest {
 
     @After
     public void tearDown() {
-        System.clearProperty(PROP_BLOBSTORE_TYPE);
-        System.clearProperty(PROP_IPFS_API_ENDPOINT);
-        System.clearProperty("oak.blob.backend");
+        for (String prop : PROPS) {
+            System.clearProperty(prop);
+        }
     }
 
     @Test
     public void testInvalidBlobBackendRejectedAtConfigLoad() {
-        System.setProperty(PROP_BLOBSTORE_TYPE, "file");
+        System.setProperty("oak.blob.backend", "gcs");
 
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException for unknown blob backend");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("file"));
+            assertTrue(e.getMessage().contains("Unknown oak.blob.backend value: \"gcs\""));
         }
     }
 
     @Test
-    public void testInitializeDefaultsToIpfsWhenNoBackendConfigured() throws Exception {
-        // No blobstore.type or oak.blob.backend set — default is ipfs
-        GlobalStoreServerComponentFactory componentFactory = mock(GlobalStoreServerComponentFactory.class);
-        BlobStore blobStore = mock(BlobStore.class);
-        File storeDir = tempFolder.newFolder("segmentstore");
-        when(componentFactory.createIpfsBlobStore(any(StorageBackendConfig.class), any(File.class))).thenReturn(blobStore);
+    public void testFileBackendStoresBinariesInTheConfiguredDirectory() throws Exception {
+        File shared = tempFolder.newFolder("blobs");
+        fileBlob(shared);
 
-        StorageBackendConfig config = StorageBackendConfig.load();
         BlobStoreStartupCoordinator.StartupResult result =
-            coordinator.initialize(storeDir, config, componentFactory);
+            coordinator.initialize(tempFolder.newFolder("store"), StorageBackendConfig.load());
+        String blobId = result.blobStore().writeBlob(new ByteArrayInputStream(randomBytes(8192, 1)));
 
-        assertEquals("ipfs", result.blobStoreType());
-        assertSame(blobStore, result.blobStore());
+        assertEquals("file", result.blobStoreType());
+        assertEquals(8192, result.blobStore().getBlobLength(blobId));
+        assertTrue(java.nio.file.Files.walk(shared.toPath()).anyMatch(java.nio.file.Files::isRegularFile));
     }
 
     @Test
-    public void testInitializeBuildsIpfsBlobStore() throws Exception {
-        System.setProperty(PROP_BLOBSTORE_TYPE, "ipfs");
-        System.setProperty(PROP_IPFS_API_ENDPOINT, "/ip4/10.0.0.7/tcp/5001");
-
-        GlobalStoreServerComponentFactory componentFactory = mock(GlobalStoreServerComponentFactory.class);
-        BlobStore blobStore = mock(BlobStore.class);
-        File storeDir = tempFolder.newFolder("segmentstore");
-        when(componentFactory.createIpfsBlobStore(argThat(c -> "/ip4/10.0.0.7/tcp/5001".equals(c.getBlobIpfsEndpoint())), eq(storeDir))).thenReturn(blobStore);
-
+    public void testValidatorsSharingAFileDirectoryReadEachOthersBinaries() throws Exception {
+        fileBlob(tempFolder.newFolder("cluster-blobs"));
         StorageBackendConfig config = StorageBackendConfig.load();
-        BlobStoreStartupCoordinator.StartupResult result =
-            coordinator.initialize(storeDir, config, componentFactory);
+        BlobStore leader = new BlobStoreStartupCoordinator()
+            .initialize(tempFolder.newFolder("validator-1"), config).blobStore();
+        BlobStore follower = new BlobStoreStartupCoordinator()
+            .initialize(tempFolder.newFolder("validator-2"), config).blobStore();
+        byte[] bytes = randomBytes(8192, 2);
 
-        assertEquals("ipfs", result.blobStoreType());
-        assertSame(blobStore, result.blobStore());
-        verify(componentFactory).createIpfsBlobStore(argThat(c -> "/ip4/10.0.0.7/tcp/5001".equals(c.getBlobIpfsEndpoint())), eq(storeDir));
+        String blobId = leader.writeBlob(new ByteArrayInputStream(bytes));
+
+        try (InputStream in = follower.getInputStream(blobId)) {
+            assertArrayEquals(bytes, in.readAllBytes());
+        }
+        assertEquals("the same bytes get the same blob ID on every member",
+            blobId, follower.writeBlob(new ByteArrayInputStream(bytes)));
+    }
+
+    private static void fileBlob(File directory) {
+        System.setProperty("oak.blob.backend", "file");
+        System.setProperty("oak.blob.file.path", directory.getAbsolutePath());
+    }
+
+    private static byte[] randomBytes(int length, long seed) {
+        byte[] bytes = new byte[length];
+        new Random(seed).nextBytes(bytes);
+        return bytes;
     }
 
     @Test
-    public void testInitializeWrapsIpfsBlobStoreFailure() throws Exception {
-        System.setProperty(PROP_BLOBSTORE_TYPE, "ipfs");
+    public void testAwsPropertiesUseTheSdkCredentialsChainByDefault() {
+        System.setProperty("oak.blob.backend", "aws");
+        System.setProperty("oak.blob.aws.bucket", "oak-blobs");
+        System.setProperty("oak.blob.aws.region", "eu-west-1");
 
-        RuntimeException cause = new RuntimeException("ipfs unavailable");
-        GlobalStoreServerComponentFactory componentFactory = mock(GlobalStoreServerComponentFactory.class);
-        when(componentFactory.createIpfsBlobStore(any(StorageBackendConfig.class), any(File.class))).thenThrow(cause);
+        Properties props = BlobStoreStartupCoordinator.s3DataStoreProperties(StorageBackendConfig.load());
 
-        StorageBackendConfig config = StorageBackendConfig.load();
+        assertEquals("oak-blobs", props.getProperty(S3Constants.S3_BUCKET));
+        assertEquals("eu-west-1", props.getProperty(S3Constants.S3_REGION));
+        assertNull(props.getProperty(S3Constants.S3_END_POINT));
+        assertNull(props.getProperty(S3Constants.PATH_STYLE_ACCESS));
+        assertNull(props.getProperty(S3Constants.ACCESS_KEY));
+        assertNull(props.getProperty(S3Constants.SECRET_KEY));
+    }
+
+    @Test
+    public void testCloudflareR2PropertiesCarryEndpointPathStyleAndConfiguredKeys() {
+        System.setProperty("oak.blob.backend", "aws");
+        System.setProperty("oak.blob.aws.bucket", "oak-dev");
+        System.setProperty("oak.blob.aws.region", "auto");
+        System.setProperty("oak.blob.aws.endpoint", "https://acct.r2.cloudflarestorage.com");
+        System.setProperty("oak.blob.aws.access-key-id", "key-id");
+        System.setProperty("oak.blob.aws.secret-access-key", "secret");
+
+        Properties props = BlobStoreStartupCoordinator.s3DataStoreProperties(StorageBackendConfig.load());
+
+        assertEquals("auto", props.getProperty(S3Constants.S3_REGION));
+        assertEquals("https://acct.r2.cloudflarestorage.com", props.getProperty(S3Constants.S3_END_POINT));
+        assertEquals("true", props.getProperty(S3Constants.PATH_STYLE_ACCESS));
+        assertEquals("key-id", props.getProperty(S3Constants.ACCESS_KEY));
+        assertEquals("secret", props.getProperty(S3Constants.SECRET_KEY));
+    }
+
+    @Test
+    public void testEndpointWithoutKeysNoLongerInjectsTestCredentials() {
+        System.setProperty("oak.blob.backend", "aws");
+        System.setProperty("oak.blob.aws.bucket", "oak-dev");
+        System.setProperty("oak.blob.aws.endpoint", "http://127.0.0.1:4566");
+
+        Properties props = BlobStoreStartupCoordinator.s3DataStoreProperties(StorageBackendConfig.load());
+
+        assertNull(props.getProperty(S3Constants.ACCESS_KEY));
+        assertNull(props.getProperty(S3Constants.SECRET_KEY));
+    }
+
+    @Test
+    public void testS3PropertiesConfigureAClientThatReachesTheEndpoint() throws Exception {
+        System.setProperty("oak.blob.backend", "aws");
+        System.setProperty("oak.blob.aws.bucket", "oak-dev");
+        System.setProperty("oak.blob.aws.endpoint", "http://127.0.0.1:1");
+        System.setProperty("oak.blob.aws.access-key-id", "key-id");
+        System.setProperty("oak.blob.aws.secret-access-key", "secret");
+        Properties props = BlobStoreStartupCoordinator.s3DataStoreProperties(StorageBackendConfig.load());
+        props.setProperty(S3Constants.S3_MAX_ERR_RETRY, "1");
+        File storeDir = tempFolder.newFolder("validator-0");
+        S3DataStore dataStore = new S3DataStore();
+        dataStore.setProperties(props);
+
         try {
-            coordinator.initialize(tempFolder.newFolder("segmentstore-failing"), config, componentFactory);
+            dataStore.init(storeDir.getAbsolutePath());
+            fail("Expected the unreachable endpoint to fail");
+        } catch (DataStoreException e) {
+            // Only the endpoint is missing: no client setting is absent or malformed.
+            StringBuilder chain = new StringBuilder();
+            for (Throwable t = e; t != null; t = t.getCause()) {
+                assertFalse(chain.toString(), t instanceof NumberFormatException || t instanceof NullPointerException);
+                chain.append(t.getClass().getName()).append(": ").append(t.getMessage()).append('\n');
+            }
+            assertTrue(chain.toString(), chain.toString().contains("SdkClientException"));
+        }
+        // The data store cache lives under this validator's store, not under the working directory.
+        assertTrue(new File(storeDir, "repository/datastore").isDirectory());
+    }
+
+    @Test
+    public void testInitializeWrapsS3FailureWithoutLeakingTheSecret() throws Exception {
+        System.setProperty("oak.blob.backend", "aws");
+        System.setProperty("oak.blob.aws.bucket", "oak-dev");
+        System.setProperty("oak.blob.aws.endpoint", "http://[malformed");
+        System.setProperty("oak.blob.aws.access-key-id", "key-id");
+        System.setProperty("oak.blob.aws.secret-access-key", "do-not-log-this-secret");
+        File storeDir = tempFolder.newFolder("validator-1");
+
+        try {
+            coordinator.initialize(storeDir, StorageBackendConfig.load());
             fail("Expected IOException");
         } catch (IOException e) {
-            assertTrue(e.getMessage().startsWith("IPFS BlobStore initialization failed"));
-            assertSame(cause, e.getCause());
+            assertTrue(e.getMessage().startsWith("S3 BlobStore initialization failed"));
+            assertFalse(e.getMessage().contains("do-not-log-this-secret"));
         }
+        assertTrue(new File(storeDir, "repository/datastore").isDirectory());
     }
 }

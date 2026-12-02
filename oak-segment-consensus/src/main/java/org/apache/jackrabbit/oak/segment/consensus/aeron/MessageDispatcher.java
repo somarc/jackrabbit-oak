@@ -67,7 +67,7 @@ public class MessageDispatcher {
     public interface WriteCallback {
         default void applyWrite(String walletAddress, String path, String contentType,
                                 String message, String signature,
-                                String blobId, String mimeType, String ipfsCid,
+                                String blobId, String mimeType,
                                 MutationAuditMetadata auditMetadata) {
             throw new UnsupportedOperationException("Write callback must implement applyWrite");
         }
@@ -416,7 +416,6 @@ public class MessageDispatcher {
         String signature = stringField(json, "signature");
         String blobId = stringField(json, "blobId");
         String mimeType = stringField(json, "mimeType");
-        String ipfsCid = stringField(json, "ipfsCid"); // ADR 016
         MutationAuditMetadata auditMetadata = extractAuditMetadata(
             json,
             MutationAuditMetadata.Operation.WRITE,
@@ -434,7 +433,7 @@ public class MessageDispatcher {
         log.debug("✅ Applying write: wallet={}, path={}", walletAddress, path);
         try {
             requireWriteCallback().applyWrite(walletAddress, path, contentType, message, signature,
-                blobId, mimeType, ipfsCid, auditMetadata);
+                blobId, mimeType, auditMetadata);
         } catch (RuntimeException e) {
             return rejectIfInvalid(e, what);
         }

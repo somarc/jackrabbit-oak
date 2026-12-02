@@ -16,7 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.binarygc;
 
-import org.apache.jackrabbit.oak.blob.cloud.ipfs.IPFSDataStore;
+import org.apache.jackrabbit.oak.plugins.blob.AbstractSharedCachingDataStore;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
 import org.apache.jackrabbit.oak.segment.consensus.service.BinaryReleaseApplicationService;
 import org.apache.jackrabbit.oak.segment.consensus.service.ReplicatedBinaryIndex;
@@ -101,8 +101,10 @@ public final class BinaryRecordDeleter implements Closeable {
             @Override
             public long lastModified(String identifier) throws Exception {
                 DataIdentifier id = new DataIdentifier(identifier);
-                // Probe IPFS quietly: its caching DataStore logs an error for every absent record.
-                if (dataStore instanceof IPFSDataStore && !((IPFSDataStore) dataStore).getBackend().exists(id)) {
+                // Probe the backend quietly: the caching DataStore logs an error for every absent record, and
+                // members sharing a bucket find most released records already deleted by another member.
+                if (dataStore instanceof AbstractSharedCachingDataStore
+                        && !((AbstractSharedCachingDataStore) dataStore).exists(id)) {
                     return -1;
                 }
                 DataRecord record = dataStore.getRecordIfStored(id);

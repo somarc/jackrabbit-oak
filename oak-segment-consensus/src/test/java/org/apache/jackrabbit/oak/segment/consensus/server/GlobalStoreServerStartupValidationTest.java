@@ -28,7 +28,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
@@ -40,7 +39,7 @@ import static org.mockito.Mockito.when;
 
 public class GlobalStoreServerStartupValidationTest {
 
-    private static final String PROP_BLOBSTORE_TYPE = "blobstore.type";
+    private static final String PROP_BLOB_BACKEND = "oak.blob.backend";
     private static final String PROP_CONSENSUS_MODE = "consensus.mode";
     private static final String PROP_BLOCKCHAIN_MODE = "oak.blockchain.mode";
 
@@ -49,7 +48,9 @@ public class GlobalStoreServerStartupValidationTest {
 
     @After
     public void tearDown() {
-        System.clearProperty(PROP_BLOBSTORE_TYPE);
+        for (String prop : new String[] {PROP_BLOB_BACKEND, "oak.blob.aws.bucket", "oak.blob.aws.endpoint"}) {
+            System.clearProperty(prop);
+        }
         System.clearProperty(PROP_CONSENSUS_MODE);
         System.clearProperty(PROP_BLOCKCHAIN_MODE);
         BlockchainConfig.reset();
@@ -85,28 +86,26 @@ public class GlobalStoreServerStartupValidationTest {
 
     @Test
     public void testStartRejectsUnsupportedBlobStoreTypeAfterCreatingStoreDirectory() throws Exception {
-        System.setProperty(PROP_BLOBSTORE_TYPE, "file");
+        System.setProperty(PROP_BLOB_BACKEND, "gcs");
         Path storeDir = tempFolder.getRoot().toPath().resolve("segmentstore-missing");
 
         IllegalStateException error = assertThrows(IllegalStateException.class, () -> newServer(storeDir).start());
 
         assertTrue(Files.isDirectory(storeDir));
-        assertTrue(error.getMessage().contains("Unknown oak.blob.backend value: \"file\""));
-        assertTrue(error.getMessage().contains("Use ipfs, azure, or aws."));
+        assertTrue(error.getMessage().contains("Unknown oak.blob.backend value: \"gcs\""));
+        assertTrue(error.getMessage().contains("Use file, aws (S3, Cloudflare R2) or azure."));
     }
 
     @Test
-    public void testStartWrapsIpfsBlobStoreInitializationFailure() throws Exception {
-        System.setProperty(PROP_BLOBSTORE_TYPE, "ipfs");
-        RuntimeException cause = new RuntimeException("ipfs unavailable");
-        GlobalStoreServer server = newServer(tempFolder.getRoot().toPath().resolve("segmentstore-ipfs"));
-        when(serverFactory(server).createIpfsBlobStore(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-            .thenThrow(cause);
+    public void testStartWrapsS3BlobStoreInitializationFailure() throws Exception {
+        System.setProperty(PROP_BLOB_BACKEND, "aws");
+        System.setProperty("oak.blob.aws.bucket", "oak-blobs");
+        System.setProperty("oak.blob.aws.endpoint", "http://[malformed");
+        GlobalStoreServer server = newServer(tempFolder.getRoot().toPath().resolve("segmentstore-s3"));
 
         IOException error = expectIoFailure(server);
 
-        assertTrue(error.getMessage().contains("IPFS BlobStore initialization failed"));
-        assertSame(cause, error.getCause());
+        assertTrue(error.getMessage().contains("S3 BlobStore initialization failed"));
     }
 
     @Test

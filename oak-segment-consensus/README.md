@@ -6,7 +6,8 @@ The validator runtime for [Oak Chain](https://somarc.github.io/oak-chain-docs/).
 group of validators replicates one Apache Jackrabbit Oak content repository:
 [Aeron Cluster](https://aeron.io/) orders every write, and each validator applies
 the ordered writes to its own Oak Segment (TAR) store. Large binaries are stored
-in IPFS through [`oak-blob-cloud-ipfs`](../oak-blob-cloud-ipfs/README.md).
+in cloud object storage (Amazon S3, Cloudflare R2 or Azure Blob) through Oak's own
+data stores.
 
 It ships as a standalone executable JAR, built with Somarc's downstream
 [Oak distribution](../README.md).
@@ -25,7 +26,7 @@ flowchart LR
   A --> S0["Validator 0<br/>Oak Segment store"]
   A --> S1["Validator 1<br/>Oak Segment store"]
   A --> S2["Validator 2<br/>Oak Segment store"]
-  L -.->|"binaries"| I["IPFS"]
+  L -.->|"binaries"| B["Blob store<br/>S3 / R2 / Azure"]
 ```
 
 - **Ordering, not copying.** Validators replicate commands, not storage files. Every
@@ -48,13 +49,14 @@ flowchart LR
   digest-sealed genesis subtree, and writes are refused until every member has
   verified it.
 - **Binaries are stored before they are ordered.** The leader stores an uploaded
-  binary synchronously and replicates only its blob ID and IPFS CID. If the
-  binary cannot be stored, the write is rejected with `503`
-  `binary_upload_failed` rather than queued without it.
-  Applying the write also records the blob ID and CID in a hidden, replicated
-  index (`/:oak-chain-binaries`), so every validator can resolve the binary
-  whichever IPFS node stored it. Changing what apply writes requires every
-  validator to run the same build.
+  binary synchronously in the cluster's blob store and replicates only its blob
+  ID. If the binary cannot be stored, the write is rejected with `503`
+  `binary_upload_failed` rather than queued without it. All validators of a
+  cluster share one bucket or container, so each resolves the binary by its blob
+  ID; each keeps its own local cache under its store directory. Applying the
+  write also records the blob ID in a hidden, replicated index
+  (`/:oak-chain-binaries`) that [binary GC](#binary-garbage-collection) works
+  from. Changing what apply writes requires every validator to run the same build.
 
 Details: [operation lifecycle](docs/OPERATION-LIFECYCLE.md) and the
 [genesis and write-safety contract](docs/GENESIS-AND-WRITE-SAFETY.md).
@@ -64,8 +66,9 @@ Details: [operation lifecycle](docs/OPERATION-LIFECYCLE.md) and the
 ### Prerequisites
 
 - JDK 17 or 21 and Maven 3.6.1+
-- [Kubo](https://docs.ipfs.tech/install/command-line/) (`ipfs`): binary storage
-  defaults to IPFS, and the validator does not start without a reachable IPFS API
+- A bucket for binaries: Amazon S3, Cloudflare R2 (or another S3-compatible
+  store), or an Azure Blob container. The validator does not start without one;
+  see [Binary storage](#binary-storage).
 - Node.js 20+ to build signed test transactions with
   [`oak-chain-infra`](https://github.com/somarc/oak-chain-infra)
 
@@ -81,7 +84,18 @@ The executable JAR is `oak-segment-consensus/target/oak-segment-consensus.jar`.
 
 ### 2. Run a single validator
 
-Start IPFS in another terminal (`ipfs init` once, then `ipfs daemon`), then:
+Export the blob store settings in your shell (the example uses Cloudflare R2; see
+[Binary storage](#binary-storage) for Amazon S3 and Azure), then:
+
+```sh
+export OAK_BLOB_BACKEND=aws
+export OAK_BLOB_AWS_BUCKET=oak-dev-blobs
+export OAK_BLOB_AWS_REGION=auto
+export OAK_BLOB_AWS_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+export OAK_BLOB_AWS_ACCESS_KEY_ID=...        # an R2 API token's key pair
+export OAK_BLOB_AWS_SECRET_ACCESS_KEY=...
+```
+
 
 ```sh
 java --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED \
@@ -167,22 +181,13 @@ the environment variable wins. Settings listed without an environment variable a
 | `http.bind.host` | | all interfaces | Bind address for every HTTP connector. |
 | `oak.validator.auth.token` | `OAK_VALIDATOR_AUTH_TOKEN` | unset (auth off) | See [Security](#security). |
 | `tls.enabled` | | `false` | With TLS, `--port` serves HTTPS. Also `tls.keystore.path`, `tls.keystore.password`, `tls.keystore.type` (`PKCS12`), `tls.truststore.*`, `tls.client.auth` (`none`/`want`/`need`), and `http.port` for an extra plain-HTTP connector. PEM files are not loaded; convert them to a PKCS12 keystore. |
-| `oak.blob.backend` | `OAK_BLOB_BACKEND` | `ipfs` | `ipfs`, `azure` or `aws`. Legacy alias: `blobstore.type` / `BLOBSTORE_TYPE`. |
-| `ipfs.api.endpoint` | `IPFS_API_ENDPOINT` | `/ip4/127.0.0.1/tcp/5001` | Kubo API multiaddr. Startup fails if it is unreachable. Validators may each run their own IPFS node in one private swarm: a binary stored through another validator's node is resolved through the replicated binary index and fetched from that node. Reading nodes do not keep a copy, so without IPFS Cluster each binary is available only while the node that stored it is. Binaries written by builds without the index can only be read through the node that stored them. |
-| `ipfs.cluster.endpoint`, `ipfs.cluster.authorization` | `IPFS_CLUSTER_ENDPOINT`, `IPFS_CLUSTER_AUTHORIZATION` | unset | IPFS Cluster REST API of this validator's cluster peer, and its `Authorization` header (Basic or Bearer; prefer the environment variable). When set, a binary write is acknowledged only after the replication minimum of peers hold it, and a write that cannot reach it fails with `503 binary_upload_failed`. |
-| `ipfs.cluster.replication-min`, `ipfs.cluster.replication-max`, `ipfs.cluster.pin-timeout-ms` | `IPFS_CLUSTER_REPLICATION_MIN`, `IPFS_CLUSTER_REPLICATION_MAX`, `IPFS_CLUSTER_PIN_TIMEOUT_MS` | `2`, `3`, `120000` | Peers that must hold a binary before it is acknowledged, peers that should hold it, and how long a write waits. |
-| `ipfs.cluster.unpin-on-delete` | `IPFS_CLUSTER_UNPIN_ON_DELETE` | `false` | `true` lets [binary GC](#binary-garbage-collection) remove the IPFS Cluster pin of a released binary. Set it only when the IPFS Cluster serves this enterprise cluster alone: cluster pins have no owner, so unpinning drops bytes that any other user of the same CID still needs. With `false`, a released binary leaves this validator's IPFS Files index and local pin but stays pinned in the cluster. Ignored without `ipfs.cluster.endpoint`. |
+| `oak.blob.backend` | `OAK_BLOB_BACKEND` | required | `file` (validators on one host), `aws` (Amazon S3, Cloudflare R2, other S3-compatible stores) or `azure`. The validator does not start without it; see [Binary storage](#binary-storage). |
 | `oak.gc.binary.enabled` | `OAK_GC_BINARY_ENABLED` | `true` | Whether this validator runs [binary GC](#binary-garbage-collection): as leader it marks and proposes releases, and it deletes the records it releases. Every validator applies replicated releases regardless. |
 | `oak.gc.binary.interval.ms`, `oak.gc.binary.grace.ms` | `OAK_GC_BINARY_INTERVAL_MS`, `OAK_GC_BINARY_GRACE_MS` | `86400000`, `86400000` | Time between marks (the first runs at most ten minutes after start), and how long ago a binary must last have been referenced, and its record last modified, before it is released. Keep the grace above the longest a write may wait between upload and commit. |
 | `oak.gc.binary.delete.delay.ms` | `OAK_GC_BINARY_DELETE_DELAY_MS` | `600000` | How long a validator waits after applying a release before deleting the records; a record whose binary was referenced again in the meantime is kept. |
-| `ipfs.encryption.keys` | `IPFS_ENCRYPTION_KEYS` | unset (plaintext) | Keyring `current;id:base64Key;...` with 32-byte keys: binaries are encrypted with AES-256-GCM before they reach IPFS. Every validator needs the same keyring, and retired keys must stay listed while binaries use them. Set it through the environment variable; the value is never reported. Gateway URLs then serve ciphertext; `/api/blob/{id}` serves plaintext. Content that a client references by an existing `ipfsCid` never passes through the validator and is not encrypted. |
-| `ipfs.network.policy`, `ipfs.swarm.probe-address` | `IPFS_NETWORK_POLICY`, `IPFS_SWARM_PROBE_ADDRESS` | `warn`, unset | At startup the validator inspects its Kubo node for settings that expose content outside a private network (public bootstrap peers, public HTTP routers, AutoConf, announcing blocks, relays, QUIC/WebTransport/WebRTC listeners). `warn` logs them, `private` refuses to start unless the node is proven private, `off` skips the check. The probe address is the node's swarm listener as the validator reaches it (for example `kubo:4001`); with it, startup proves on the wire that the node uses a `swarm.key`. `private` requires it. |
-| `ipfs.gateway.base`, `ipfs.local.gateway.base` | `IPFS_GATEWAY_BASE`, `IPFS_LOCAL_GATEWAY_BASE` | unset, `http://127.0.0.1:8099/ipfs/` | IPFS gateways used to build URLs in `/api/cid` responses and the `/api/cid/gateway/{id}` redirect, at read time. There is no public default: a public gateway learns every CID it is asked for and cannot reach a private swarm. Without `ipfs.gateway.base`, `/api/cid/gateway/{id}` answers `404 ipfs_gateway_not_configured`. Gateway URLs are no longer stored in content; nodes written by earlier builds keep their `ipfsGateway`. Upgrade all validators together: a build that still writes the property derives different state from one that does not. |
 | `oak.blob.url.keys` | `OAK_BLOB_URL_KEYS` | unset (off) | Keyring `current;id:base64Key;...` (32-byte keys) for signed, expiring blob download URLs; see [Security](#security). Every validator needs the same keyring. Set it through the environment variable; the value is never reported. |
 | `oak.blob.url.ttl-seconds`, `oak.blob.url.max-ttl-seconds`, `oak.blob.url.clock-skew-seconds` | `OAK_BLOB_URL_TTL_SECONDS`, `OAK_BLOB_URL_MAX_TTL_SECONDS`, `OAK_BLOB_URL_CLOCK_SKEW_SECONDS` | `300`, `3600`, `60` | Default and maximum lifetime of a signed URL, and the clock skew tolerated between validators; a URL stays usable for its lifetime plus the skew. Use the same values on every validator. A malformed value fails startup. |
 | `oak.blob.url.required` | `OAK_BLOB_URL_REQUIRED` | `false` | `true` or `false`. With `true`, `/api/blob/{id}` serves signed URLs only (`403 blob_url_required` otherwise), and startup fails without `oak.blob.url.keys`. |
-| `ipfs.api.authorization` | `IPFS_API_AUTHORIZATION` | unset | `Authorization` header for the Kubo RPC API, for example `Bearer <token>` matching Kubo's `API.Authorizations`. Set it through the environment variable: a `-D` value is visible in process listings. The value is never reported. Use an `https://` endpoint or a `/https` multiaddr to send it over TLS. |
-| `ipfs.api.connect-timeout-ms`, `ipfs.api.request-timeout-ms`, `ipfs.api.max-attempts` | `IPFS_API_CONNECT_TIMEOUT_MS`, `IPFS_API_REQUEST_TIMEOUT_MS`, `IPFS_API_MAX_ATTEMPTS` | `10000`, `60000`, `3` | Kubo RPC timeouts and attempts. Transport failures and HTTP 502/503/504 are retried with backoff; uploads get one extra second per MiB. |
 | `oak.segment.backend` | `OAK_SEGMENT_BACKEND` | `local` | `local`, `azure` or `aws`. Cloud backends need further settings; see [`StorageBackendConfig`](src/main/java/org/apache/jackrabbit/oak/segment/consensus/config/StorageBackendConfig.java). |
 | `oak.gc.enabled` | `OAK_GC_ENABLED` | `true` | Member-local segment GC; see [Garbage collection](#garbage-collection). `false` schedules nothing and pauses Oak's compaction. |
 | `oak.gc.tail.interval.ms`, `oak.gc.full.interval.ms` | `OAK_GC_TAIL_INTERVAL_MS`, `OAK_GC_FULL_INTERVAL_MS` | `86400000` (1 day), `604800000` (7 days) | How often tail and full GC run. At least `60000`; smaller values are raised. The full interval is rounded to a whole number of tail intervals. |
@@ -205,6 +210,33 @@ above; the Aeron directory is not included. `/console/configMgr` shows the same
 values read-only, next to the declared OSGi properties. The validator runs without
 OSGi Configuration Admin, so the OSGi declarations document the contract and do not
 set values.
+
+### Binary storage
+
+All validators of one cluster use the same directory, bucket or container: a
+validator applies a replicated write by referencing the blob ID that the accepting
+validator stored, so every member must be able to read it. Set these in the
+environment rather than as `-D` flags, which process listings show; the keys are
+never logged or reported.
+
+| Store | Settings |
+|---|---|
+| Local file | `OAK_BLOB_BACKEND=file`, `OAK_BLOB_FILE_PATH` (an absolute path; every validator of the cluster uses the same one). For validators on one host, such as mock mode. Validators on different hosts need a bucket. |
+| Amazon S3 | `OAK_BLOB_BACKEND=aws`, `OAK_BLOB_AWS_BUCKET`, `OAK_BLOB_AWS_REGION` (default `us-east-1`). Credentials: `OAK_BLOB_AWS_ACCESS_KEY_ID` with `OAK_BLOB_AWS_SECRET_ACCESS_KEY`, or, when both are unset, the AWS SDK default chain (`AWS_ACCESS_KEY_ID`, `AWS_PROFILE`, an instance role). |
+| Cloudflare R2 | As Amazon S3, with `OAK_BLOB_AWS_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`, `OAK_BLOB_AWS_REGION=auto` and an R2 API token's key pair. |
+| Other S3-compatible | As Cloudflare R2, with the store's endpoint. A custom endpoint uses path-style requests. |
+| Azure Blob | `OAK_BLOB_BACKEND=azure`, `OAK_BLOB_AZURE_CONNECTION_STRING`, `OAK_BLOB_AZURE_CONTAINER`. A missing container is created. |
+
+Create an S3 or R2 bucket beforehand: a missing bucket is created only when the
+credentials may create buckets, which a token scoped to one bucket may not. With
+S3, R2 or Azure, each validator caches binaries under `<store>/repository/datastore`;
+a missing file directory is created. Give every cluster its own directory, bucket
+or container, including clusters that are not running at the same time:
+[binary GC](#binary-garbage-collection) deletes by content hash, so a cluster
+could delete bytes that another cluster sharing the store still references. The
+matching system properties are `oak.blob.backend`, `oak.blob.file.path`,
+`oak.blob.aws.{bucket,region,endpoint,access-key-id,secret-access-key}`
+and `oak.blob.azure.{connection-string,container}`.
 
 ### Restarting after a crash
 
@@ -241,7 +273,7 @@ waited, and the process exits. Stop that process instead of deleting the file.
   access only together with a token (who may ask for URLs) and
   `oak.blob.url.required` (no unsigned downloads). To rotate keys, add the new
   key to every validator, then make it `current`, and remove the old one after
-  `max-ttl-seconds` plus the skew. Download errors name no IPFS paths or nodes;
+  `max-ttl-seconds` plus the skew. Download errors name no storage paths or hosts;
   details are logged.
 - **Bind to loopback for local work** with `-Dhttp.bind.host=127.0.0.1`. Do not
   expose a validator without a token to an untrusted network.
@@ -261,8 +293,7 @@ See the repository [security policy](../SECURITY.md).
 | `POST /v1/propose-write`, `/v1/propose-delete` | Submit signed operations; returns `202`, a `307` redirect to the leader, or `409` `duplicate_proposal` for a `proposalId` already applied or in flight. |
 | `GET /v1/ops/operations/{id}` | Operation state through to `COMMITTED`, `FAILED` or `TIMED_OUT`; an applied proposal is reported `COMMITTED` from replicated state by any validator. |
 | `GET /v1/wallets/content?wallet=…`, `/v1/explorer/*` | Read and browse repository content. |
-| `GET /api/blob/{blobId}`, `/v1/binary/download-url/{blobId}` | Download a binary (plaintext, also when IPFS encryption is on), and issue a signed, expiring URL for it. |
-| `GET /v1/ops/ipfs/health`, `/v1/ops/ipfs/verify?limit=` | IPFS node and cluster status, encryption and network settings, operation counts; and a check that stored binaries are pinned or replicated. `/health/deep` carries the status only, and `/metrics` the `oak_ipfs_*_total` counters. |
+| `GET /api/blob/{blobId}`, `/v1/binary/download-url/{blobId}` | Download a binary, and issue a signed, expiring URL for it. |
 | `GET /v1/config/osgi*` | Effective configuration and its sources. |
 | `GET /v1/gc/status` | This member's segment GC state; see [Garbage collection](#garbage-collection). |
 | `GET /metrics` | Prometheus metrics. |
@@ -393,17 +424,14 @@ store closes. Oak records each cleanup in `gc.log` in the store directory.
 
 ## Binary garbage collection
 
-Binary GC reclaims IPFS space for binaries that no content references any more. It
+Binary GC reclaims blob-store space for binaries that no content references any more. It
 runs without payment, votes or an HTTP trigger, and is on by default.
 
-1. **Reference stamps.** Every replicated write that stores or references an indexed
-   binary stamps its entry in the replicated binary index
-   (`/:oak-chain-binaries/<aa>/<bb>/<sha-256>`) with the entry's log position
-   (`refPosition`) and cluster time (`refTime`). Entries written before the stamps
-   existed read as 0. A write that names a client `ipfsCid` stores a binary
-   reference when the validator's CID mappings and the replicated index both know
-   that CID, so the bytes stay referenced; any other `ipfsCid` stays a string, as
-   before, and is never released.
+1. **Reference stamps.** Every replicated write that stores a binary records it in
+   the replicated binary index (`/:oak-chain-binaries/<aa>/<bb>/<sha-256>`) and
+   stamps the entry with the write's log position (`refPosition`) and cluster time
+   (`refTime`). Binaries small enough to be inlined in their blob ID are not
+   indexed.
 2. **Mark (leader).** Every `oak.gc.binary.interval.ms`, the leader reads its
    applied watermark and the index from one root, flushes and collects the blob
    references of its segment store (every generation it still retains), and
@@ -418,17 +446,12 @@ runs without payment, votes or an HTTP trigger, and is on by default.
    own thread, each validator deletes its DataStore record of every released
    binary, unless the binary was referenced again, its record was modified after
    the mark's grace bound (an upload of the same bytes on its way to the log), or
-   the validator does not hold it. With IPFS this unpins only what the validator
-   stored, and removes the IPFS Cluster pin only with
-   `ipfs.cluster.unpin-on-delete`. Failures are logged and counted, never retried
-   and never affect replicated state; the CID mapping of a deleted record is
-   dropped, so the CID is no longer accepted as a known client CID.
+   the validator does not hold it. Validators that share a bucket find most records
+   already deleted by another member and count them as `absent`. Failures are
+   logged and counted, never retried and never affect replicated state.
 
 Bytes leave a deleted binary only after Oak's segment GC has dropped the
 generations that still reference it: typically two full compactions with cleanup.
-IPFS blocks are reclaimed by Kubo's own GC; run Kubo (and IPFS Cluster peers) with
-`ipfs daemon --enable-gc` or set `Datastore.GCPeriod`. The validator does not call
-`repo/gc`.
 
 `GET /v1/gc/status` reports it under `binary` (null when disabled): settings, `nextMarkAt`, `lastMark` (`at`, `markedAtPosition`,
 `references`, `candidates`, `proposed`, `error`), `lastRelease` (`at`, `position`,
@@ -486,7 +509,7 @@ once waits for its Aeron files to go stale and starts on the first attempt.
 **Not yet validated:** network partitions, compound or repeated faults, crash windows
 inside a single proposal's lifecycle, snapshot bootstrap of an empty member, overload
 and long soaks, chain-backed payments and signed-intent binding, cloud storage
-backends, independent IPFS replication, dynamic membership, cross-cluster deployments,
+storage backends against live buckets, dynamic membership, cross-cluster deployments,
 and garbage collection. Status records for proposals still in flight live only on the
 validator that accepted them; applied proposals are answered from replicated state.
 

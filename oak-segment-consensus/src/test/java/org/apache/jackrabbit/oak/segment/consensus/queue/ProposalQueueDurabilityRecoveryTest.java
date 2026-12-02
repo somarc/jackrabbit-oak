@@ -136,7 +136,7 @@ public class ProposalQueueDurabilityRecoveryTest {
             assertEquals(0, restoredProposal.getRetryCount());
             Thread.sleep(300L);
             verify(restoredAppend, never()).tryAppendProposalWithId(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+                any(), any(), any(), any(), any(), any(), any(), any(), any());
         } finally {
             restored.stop();
         }
@@ -199,7 +199,7 @@ public class ProposalQueueDurabilityRecoveryTest {
 
     private void failSendsUntilRetriesExhausted() throws Exception {
         when(raftAppendCallback.tryAppendProposalWithId(
-            any(), any(), any(), any(), any(), any(), any(), any(), any(), any()
+            any(), any(), any(), any(), any(), any(), any(), any(), any()
         )).thenThrow(new IllegalStateException("ingress down"));
         while (proposal.getRetryCount() < maxRetryCount()) {
             proposal.incrementRetryCount();

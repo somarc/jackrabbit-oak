@@ -170,9 +170,6 @@ public class DashboardHandler {
         entry(endpoints, "local-diagnostic", "GET", "/api/explore?path=/", "Legacy CRX/OC local node tree browse API", "CRX/OC", null, "/ops/v1/explorer/content/*");
         entry(endpoints, "source", "GET", "/v1/gc/status", "Segment and binary GC state", "Storage", "gc.status.v2", "/ops/v1/gc/status");
         entry(endpoints, "local-diagnostic", "GET", "/api/blob/{blobId}", "Blob stream by blob id", "Storage", null, null);
-        entry(endpoints, "local-diagnostic", "GET", "/api/cid/{oakBlobId}", "CID mapping by Oak blob id", "Storage", null, null);
-        entry(endpoints, "local-diagnostic", "GET", "/api/cid/stats", "CID mapping stats", "Storage", null, null);
-        entry(endpoints, "local-diagnostic", "GET", "/api/cid/reverse/{cid}", "Reverse CID lookup", "Storage", null, null);
 
         entry(endpoints, "internal", "GET", "/v1/wallets/stats", "Wallet usage and counts", "Wallets", null, null);
         entry(endpoints, "internal", "GET", "/v1/wallets/content?wallet=0x...", "Wallet content query", "Wallets", null, null);
@@ -200,8 +197,6 @@ public class DashboardHandler {
         entry(endpoints, "local-diagnostic", "GET", "/v1/ops/events/stream", "Ops event stream (SSE)", "Events", null, "/ops/v1/events/*");
 
         entry(endpoints, "internal", "GET", "/v1/binary/download-url/{blobId}?ttl=300", "Issue a signed, expiring download URL", "Binary", null, null);
-        entry(endpoints, "internal", "GET", "/v1/ops/ipfs/health", "IPFS node, cluster, encryption and network status with operation counts", "Binary", null, null);
-        entry(endpoints, "internal", "GET", "/v1/ops/ipfs/verify?limit=1000", "Check that stored binaries are pinned or replicated", "Binary", null, null);
 
         entry(endpoints, "local-ui", "GET", "/api-browser", "Validator-local diagnostic API browser", "UI", null, LOCAL_UI_REPLACEMENT);
         entry(endpoints, "local-ui", "GET", "/console/configMgr", "Read-only configuration manager (OSGi contract and effective values)", "Configuration", null, LOCAL_UI_REPLACEMENT);
@@ -341,7 +336,7 @@ public class DashboardHandler {
 
     /**
      * Handle blockchain explorer UI - Rich Etherscan-like interface.
-     * Enhanced with IPFS links, property type indicators, and better visualization.
+     * Enhanced with binary ids, property type indicators, and better visualization.
      * Now uses external template for consistent Blockchain AEM styling.
      */
     public void handleExplorerUI(HttpServletResponse response) throws IOException {

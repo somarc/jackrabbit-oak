@@ -101,7 +101,7 @@ public class BinaryReleaseDispatchTest {
         for (String identifier : identifiers) {
             NodeBuilder entry = root.child(":oak-chain-binaries").child(identifier.substring(0, 2))
                 .child(identifier.substring(2, 4)).child(identifier);
-            entry.setProperty("cid", "Qm" + "a".repeat(44));
+            entry.setProperty("length", 1L);
         }
         store.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
     }

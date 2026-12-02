@@ -105,7 +105,7 @@ public class AeronConsensusEngine implements ClusteredService {
     public interface WriteApplicationCallback {
         default void applyReplicatedWrite(String walletAddress, String path, String contentType, String message,
                                           String signature, String blobId, String mimeType,
-                                          String ipfsCid, MutationAuditMetadata auditMetadata) {
+                                          MutationAuditMetadata auditMetadata) {
             throw new UnsupportedOperationException("Write application callback must implement applyReplicatedWrite");
         }
 
@@ -253,13 +253,13 @@ public class AeronConsensusEngine implements ClusteredService {
                 @Override
                 public void applyWrite(String walletAddress, String path, String contentType,
                                      String message, String signature,
-                                     String blobId, String mimeType, String ipfsCid,
+                                     String blobId, String mimeType,
                                      MutationAuditMetadata auditMetadata) {
                     // Delegate to existing write application logic
                     if (writeCallback != null) {
                         writeCallback.applyReplicatedWrite(walletAddress, path, contentType, 
                                                           message, signature,
-                                                          blobId, mimeType, ipfsCid, auditMetadata);
+                                                          blobId, mimeType, auditMetadata);
                         backpressureManager.incrementAcknowledged();
                     } else {
                         throw new IllegalStateException("Replicated write callback unavailable");
@@ -828,10 +828,10 @@ public class AeronConsensusEngine implements ClusteredService {
     public boolean sendWriteThroughIngress(String walletAddress, String path,
                                            String contentType, String message, String signature,
                                            String blobId, String mimeType,
-                                           String ipfsCid, MutationAuditMetadata auditMetadata) {
+                                           MutationAuditMetadata auditMetadata) {
         return sendThroughIngress("write (binary)", () -> {
             AeronEncodedMessage encoded = ingressWritePayloadBuilder.buildWriteProposalWithBinary(
-                walletAddress, path, contentType, message, signature, getIngressTerm(), blobId, mimeType, ipfsCid,
+                walletAddress, path, contentType, message, signature, getIngressTerm(), blobId, mimeType,
                 normalizeAuditMetadata(auditMetadata, MutationAuditMetadata.Operation.WRITE));
             log.debug("📤 Sending write with binary - JSON size: {} bytes", encoded.totalLength - SimpleMessageHeader.ENCODED_LENGTH);
             if (blobId != null && !blobId.isEmpty()) {
@@ -870,9 +870,6 @@ public class AeronConsensusEngine implements ClusteredService {
                 log.debug("🔍 Serializing proposal: path={}, blobId={}", proposal.getPath(), proposal.getBlobId());
                 if (proposal.getBlobId() != null && !proposal.getBlobId().isEmpty()) {
                     log.info("📎 Including blobId in Aeron JSON: {}", proposal.getBlobId());
-                }
-                if (proposal.getIpfsCid() != null && !proposal.getIpfsCid().isEmpty()) {
-                    log.debug("🔗 Including ipfsCid in Aeron JSON: {}", proposal.getIpfsCid());
                 }
             }
             return ingressWritePayloadBuilder.buildWriteBatch(proposals, getIngressTerm());

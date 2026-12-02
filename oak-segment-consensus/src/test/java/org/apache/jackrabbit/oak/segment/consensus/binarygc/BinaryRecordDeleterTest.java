@@ -16,14 +16,13 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.binarygc;
 
-import org.apache.jackrabbit.oak.blob.cloud.ipfs.IPFSDataStore;
+import org.apache.jackrabbit.oak.plugins.blob.AbstractSharedCachingDataStore;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.OakFileDataStore;
 import org.apache.jackrabbit.oak.plugins.memory.EmptyNodeState;
 import org.apache.jackrabbit.oak.segment.consensus.service.AppliedLogPosition;
 import org.apache.jackrabbit.oak.segment.consensus.service.BinaryReleaseApplicationService;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
-import org.apache.jackrabbit.oak.spi.blob.SharedBackend;
 import org.apache.jackrabbit.oak.spi.blob.data.DataIdentifier;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
 import org.apache.jackrabbit.oak.spi.state.NodeState;
@@ -49,7 +48,6 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
-import static org.mockito.Mockito.when;
 
 public class BinaryRecordDeleterTest {
 
@@ -153,23 +151,20 @@ public class BinaryRecordDeleterTest {
     }
 
     @Test
-    public void ipfsRecordsAreProbedWithoutTheCachingDataStore() throws Exception {
-        IPFSDataStore dataStore = mock(IPFSDataStore.class);
-        SharedBackend backend = mock(SharedBackend.class);
-        when(dataStore.getBackend()).thenReturn(backend);
+    public void cloudRecordsAreProbedThroughTheBackendWithoutTheCachingDataStore() throws Exception {
+        AbstractSharedCachingDataStore dataStore = mock(AbstractSharedCachingDataStore.class);
         BinaryRecordDeleter.RecordStore records = BinaryRecordDeleter.recordsOf(new DataStoreBlobStore(dataStore));
 
         assertEquals(-1, records.lastModified(ABSENT));
         records.delete(DELETED);
 
-        verify(backend).exists(new DataIdentifier(ABSENT));
-        verify(dataStore).getBackend();
+        verify(dataStore).exists(new DataIdentifier(ABSENT));
         verify(dataStore).deleteRecord(new DataIdentifier(DELETED));
         verifyNoMoreInteractions(dataStore);
     }
 
     private static BinaryGcStatus status() {
-        return new BinaryGcStatus(new BinaryGcConfig(true, 1000, 0, 0), false);
+        return new BinaryGcStatus(new BinaryGcConfig(true, 1000, 0, 0));
     }
 
     @SuppressWarnings("unchecked")
@@ -192,7 +187,7 @@ public class BinaryRecordDeleterTest {
     private static NodeState indexWith(String identifier) {
         NodeBuilder root = EmptyNodeState.EMPTY_NODE.builder();
         root.child(":oak-chain-binaries").child(identifier.substring(0, 2)).child(identifier.substring(2, 4))
-            .child(identifier).setProperty("cid", "Qm" + "a".repeat(44));
+            .child(identifier).setProperty("length", 1L);
         return root.getNodeState();
     }
 
@@ -215,7 +210,7 @@ public class BinaryRecordDeleterTest {
         @Override
         public void delete(String identifier) throws Exception {
             if (failing.contains(identifier)) {
-                throw new Exception("IPFS unreachable");
+                throw new Exception("blob store unreachable");
             }
             deleted.add(identifier);
         }

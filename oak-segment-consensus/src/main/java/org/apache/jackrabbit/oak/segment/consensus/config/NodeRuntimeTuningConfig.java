@@ -44,16 +44,11 @@ public @interface NodeRuntimeTuningConfig {
     String wallet_keystore_path() default "";
 
     @AttributeDefinition(
-        name = "BlobStore Type",
-        description = "BlobStore type override. Empty preserves system-property or environment behavior."
+        name = "Blob Backend",
+        description = "Blob store backend override: file (one host), aws (Amazon S3, Cloudflare R2) or azure. "
+            + "Empty preserves system-property or environment behavior."
     )
-    String blobstore_type() default "";
-
-    @AttributeDefinition(
-        name = "IPFS API Endpoint",
-        description = "IPFS API endpoint override. Empty preserves system-property or environment behavior."
-    )
-    String ipfs_api_endpoint() default "";
+    String blob_backend() default "";
 
     @AttributeDefinition(
         name = "Secondary HTTP Port",

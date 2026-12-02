@@ -27,7 +27,7 @@ import java.util.Map;
  * <p>Event types:
  * <ul>
  *   <li>content - Content write</li>
- *   <li>binary - Binary upload with IPFS CID</li>
+ *   <li>binary - Binary upload with its Oak blob id</li>
  *   <li>wallet - Wallet registration</li>
  *   <li>delete - Content deletion</li>
  *   <li>consensus - Consensus events (leader change, commit)</li>
@@ -79,7 +79,7 @@ public class ContentEvent {
     private final String organization;
     private final long timestamp;
     private final String message;
-    private final String ipfsCid;
+    private final String blobId;
     private final String signature;
     private final Long size;
     private final String contentType;
@@ -93,7 +93,7 @@ public class ContentEvent {
         this.organization = builder.organization;
         this.timestamp = builder.timestamp;
         this.message = builder.message;
-        this.ipfsCid = builder.ipfsCid;
+        this.blobId = builder.blobId;
         this.signature = builder.signature;
         this.size = builder.size;
         this.contentType = builder.contentType;
@@ -133,8 +133,8 @@ public class ContentEvent {
         return message;
     }
 
-    public String getIpfsCid() {
-        return ipfsCid;
+    public String getBlobId() {
+        return blobId;
     }
 
     public String getSignature() {
@@ -156,7 +156,7 @@ public class ContentEvent {
         putIfSet(map, "organization", organization);
         map.put("timestamp", timestamp);
         putIfSet(map, "message", message);
-        putIfSet(map, "ipfsCid", ipfsCid);
+        putIfSet(map, "blobId", blobId);
         putIfSet(map, "signature", signature);
         putIfSet(map, "size", size);
         putIfSet(map, "contentType", contentType);
@@ -202,7 +202,7 @@ public class ContentEvent {
         private String organization;
         private long timestamp = System.currentTimeMillis();
         private String message;
-        private String ipfsCid;
+        private String blobId;
         private String signature;
         private Long size;
         private String contentType;
@@ -247,8 +247,8 @@ public class ContentEvent {
             return this;
         }
 
-        public Builder ipfsCid(String ipfsCid) {
-            this.ipfsCid = ipfsCid;
+        public Builder blobId(String blobId) {
+            this.blobId = blobId;
             return this;
         }
 

@@ -149,7 +149,7 @@ public class ConsensusServicesInitializerTest {
         assertEquals("/var/tmp/custom-proposals", proposalFactory.proposalPersistenceDir);
 
         assertFalse(proposalFactory.raftAppendCallback.tryAppendProposalWithId(
-            "proposal-1", "0xwallet", "/a", "text/plain", "body", "sig", null, null, null, writeAudit("proposal-1")));
+            "proposal-1", "0xwallet", "/a", "text/plain", "body", "sig", null, null, writeAudit("proposal-1")));
         assertFalse(proposalFactory.raftAppendCallback.tryAppendDeleteProposalWithId(
             "proposal-2", "0xwallet", "/a", "sig", deleteAudit("proposal-2")));
         assertEquals(0, proposalFactory.raftAppendCallback.appendProposalBatch(Collections.<QueuedProposal>emptyList()));
@@ -265,7 +265,7 @@ public class ConsensusServicesInitializerTest {
         MutationAuditMetadata writeAudit = writeAudit("proposal-2");
         MutationAuditMetadata deleteAudit = deleteAudit("proposal-3");
         when(testContext.aeronEngine.sendWriteThroughIngress(
-            "0xwallet", "/content", "text/plain", "body", "sig", "blob-2", "image/png", "cid-1", writeAudit))
+            "0xwallet", "/content", "text/plain", "body", "sig", "blob-2", "image/png", writeAudit))
             .thenReturn(true);
         when(testContext.aeronEngine.sendDeleteThroughIngress("0xwallet", "/content", "sig", deleteAudit))
             .thenReturn(true);
@@ -293,13 +293,13 @@ public class ConsensusServicesInitializerTest {
 
         RaftAppendCallback callback = proposalFactory.raftAppendCallback;
         assertTrue(callback.tryAppendProposalWithId(
-            "proposal-2", "0xwallet", "/content", "text/plain", "body", "sig", "blob-2", "image/png", "cid-1",
+            "proposal-2", "0xwallet", "/content", "text/plain", "body", "sig", "blob-2", "image/png",
             writeAudit));
         assertTrue(callback.tryAppendDeleteProposalWithId("proposal-3", "0xwallet", "/content", "sig", deleteAudit));
         assertEquals(2, callback.appendProposalBatch(proposalFactory.batchProposals));
 
         verify(testContext.aeronEngine).sendWriteThroughIngress(
-            "0xwallet", "/content", "text/plain", "body", "sig", "blob-2", "image/png", "cid-1", writeAudit);
+            "0xwallet", "/content", "text/plain", "body", "sig", "blob-2", "image/png", writeAudit);
         verify(testContext.aeronEngine).sendDeleteThroughIngress("0xwallet", "/content", "sig", deleteAudit);
         verify(testContext.aeronEngine).sendWriteBatchThroughIngress(proposalFactory.batchProposals);
     }

@@ -53,7 +53,7 @@ public final class CanonicalGenesisContent {
     private static final String GENESIS_IMAGE_RESOURCE = "genesis-assets/do-it-live.jpeg";
     private static final String GENESIS_MESSAGE = "DO IT LIVE!";
     private static final String CHAIN_ID = "oak-blockchain-aem";
-    private static final String VERSION = "2.2.0";
+    private static final String VERSION = "2.3.0";
     private static final String IMAGE_SHA256 = "ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442";
     private static final String GENESIS_WALLET_PATH = WalletPathUtil.getShardRoot(GENESIS_ADDRESS);
     private static final String CANONICAL_GENESIS_PATH = WalletPathUtil.getContentPath(GENESIS_ADDRESS) + "/genesis";
@@ -255,10 +255,11 @@ public final class CanonicalGenesisContent {
 
         populateGenesisImage(genesis, genesisDate, image);
 
-        NodeBuilder ipfsInfo = node(genesis, "ipfs");
-        ipfsInfo.setProperty("genesisImageSha256", IMAGE_SHA256);
-        ipfsInfo.setProperty("description", "Binary identity is its content hash; storage IDs and retrieval gateways are local diagnostics.");
-        ipfsInfo.setProperty("availability", "Independent binary availability requires separate operational evidence.");
+        NodeBuilder binaries = node(genesis, "binaries");
+        binaries.setProperty("genesisImageSha256", IMAGE_SHA256);
+        binaries.setProperty("description", "Binary identity is its content hash; the cluster's blob store (one shared "
+            + "directory, Amazon S3, Cloudflare R2 or Azure Blob) holds the bytes.");
+        binaries.setProperty("availability", "Independent binary availability requires separate operational evidence.");
     }
 
     private void populateProtocol(NodeBuilder genesis, long timestamp, String genesisDate, String genesisValidator, String genesisHost) {
@@ -430,7 +431,8 @@ public final class CanonicalGenesisContent {
                 + "where, and until when.",
             EXAMPLE_ASSET_PATH);
         asset.setProperty("bytes",
-            "A write may carry the bytes or an IPFS CID. The validator then also stamps jcr:data, jcr:mimeType, and ipfsCid; sha256 must match.");
+            "A write carries the bytes as its validator-hosted payload. The validator stores them and stamps jcr:data, jcr:mimeType, "
+                + "and jcr:blobId; sha256 must match.");
 
         NodeBuilder fields = node(asset, "fields");
         field(fields, "sha256", "String", true, "SHA-256 of the bytes, lowercase hex.");
@@ -612,10 +614,9 @@ public final class CanonicalGenesisContent {
         wallets.setProperty("GET_v1_wallets_content", "Wallet content query");
 
         NodeBuilder binary = node(api, "binary");
-        binary.setProperty("POST_v1_binary_declare_intent", "Declare binary upload intent");
-        binary.setProperty("GET_v1_binary_check_intent_token", "Check binary upload intent");
-        binary.setProperty("POST_v1_binary_complete_upload", "Complete binary upload");
-        binary.setProperty("note", "Binaries resolve through BlobStore/IPFS while consensus stores the references.");
+        binary.setProperty("GET_v1_binary_download_url_blobId", "Issue a signed, expiring download URL");
+        binary.setProperty("note", "Binaries live in the cluster's blob store (one shared directory, Amazon S3, "
+            + "Cloudflare R2 or Azure Blob) while consensus stores the references.");
 
         NodeBuilder config = node(api, "configuration");
         config.setProperty("GET_v1_config_osgi", "Effective OSGi config values");
@@ -675,7 +676,7 @@ public final class CanonicalGenesisContent {
         components.setProperty("oak-segment-store", "Apache Oak TarMK - proven content storage from Adobe AEM");
         components.setProperty("aeron-cluster", "High-performance Raft consensus (io.aeron.cluster)");
         components.setProperty("ethereum", "Settlement, authorization, and external proof surfaces");
-        components.setProperty("ipfs", "Content-addressed binary storage");
+        components.setProperty("blob-store", "Binary storage: one shared directory, Amazon S3, Cloudflare R2 or Azure Blob");
         components.setProperty("http-api", "Validator-native HTTP contracts");
 
         NodeBuilder paths = node(architecture, "wallet-scoped-paths");

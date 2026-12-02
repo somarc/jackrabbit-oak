@@ -151,13 +151,13 @@ final class ConsensusServicesInitializer {
             @Override
             public boolean tryAppendProposalWithId(String proposalId, String walletAddress, String path, String contentType,
                                                    String message, String signature, String blobId, String mimeType,
-                                                   String ipfsCid, MutationAuditMetadata auditMetadata) {
+                                                   MutationAuditMetadata auditMetadata) {
                 if (aeronEngine == null) {
                     log.error("❌ aeronEngine is NULL in appendProposalWithId!");
                     return false;
                 }
                 boolean success = aeronEngine.sendWriteThroughIngress(
-                    walletAddress, path, contentType, message, signature, blobId, mimeType, ipfsCid, auditMetadata);
+                    walletAddress, path, contentType, message, signature, blobId, mimeType, auditMetadata);
                 if (!success) {
                     log.error("❌ sendWriteThroughIngress() with binary returned false!");
                 }

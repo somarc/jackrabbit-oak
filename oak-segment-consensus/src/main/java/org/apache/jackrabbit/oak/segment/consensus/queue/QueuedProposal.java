@@ -53,7 +53,6 @@ public class QueuedProposal implements java.io.Serializable {
         org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD; // Payment tier for priority handling
     private volatile String blobId; // Oak blob ID for eager binary upload
     private volatile String mimeType; // MIME type for binary
-    private volatile String ipfsCid; // IPFS CID from client-side upload (ADR 016)
     private volatile int retryCount = 0; // Number of times this proposal has been retried
     private volatile long lastRetryTimestamp = 0; // Timestamp of last retry attempt
     private volatile long verifiedTimestampMs = 0; // Timestamp when proposal entered verified release scheduling
@@ -274,24 +273,6 @@ public class QueuedProposal implements java.io.Serializable {
             null,
             null
         );
-    }
-
-    /**
-     * Get the IPFS CID from client-side upload (ADR 016).
-     *
-     * @return IPFS CID string, or null if not provided
-     */
-    public String getIpfsCid() {
-        return ipfsCid;
-    }
-
-    /**
-     * Set the IPFS CID from client-side upload (ADR 016).
-     *
-     * @param ipfsCid IPFS CID string
-     */
-    public void setIpfsCid(String ipfsCid) {
-        this.ipfsCid = ipfsCid;
     }
 
     /**
