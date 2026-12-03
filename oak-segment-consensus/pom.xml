@@ -135,6 +135,8 @@
             <systemPropertyVariables>
               <!-- Oak skips a GC run within 10 h of the last successful one; tests run several in a row. -->
               <oak.gc.backoff>0</oak.gc.backoff>
+              <!-- Unit tests build routers and servers without a token; AuthTokenValidatorTest covers the default. -->
+              <oak.validator.auth.required>false</oak.validator.auth.required>
             </systemPropertyVariables>
           </configuration>
         </plugin>

@@ -24,6 +24,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.jackrabbit.oak.segment.http.server.util.ApiErrorUtil;
 import java.io.IOException;
+import java.util.Locale;
 
 /**
  * Simple token-based authentication validator for validator HTTP endpoints.
@@ -34,11 +35,10 @@ import java.io.IOException;
  *   <li>Environment variable: {@code OAK_VALIDATOR_AUTH_TOKEN}</li>
  * </ul>
  * 
- * <p>If no token is configured, authentication is disabled (POC mode).
- * This allows validators to run without authentication for development/testing.
- * 
- * <p>For production, set a token via system property or environment variable.
- * Clients must include the token in the {@code Authorization} header.
+ * <p>A validator without a token refuses to start unless {@code oak.validator.auth.required}
+ * ({@code OAK_VALIDATOR_AUTH_REQUIRED}) is {@code false}, which turns authentication off.
+ * Clients send the token in the {@code Authorization} header, as the token itself or as
+ * {@code Bearer <token>}.
  */
 public class AuthTokenValidator {
     
@@ -53,6 +53,12 @@ public class AuthTokenValidator {
      * Environment variable name for auth token.
      */
     public static final String TOKEN_ENV_VAR_NAME = "OAK_VALIDATOR_AUTH_TOKEN";
+
+    public static final String REQUIRED_PROPERTY_NAME = "oak.validator.auth.required";
+
+    public static final String REQUIRED_ENV_VAR_NAME = "OAK_VALIDATOR_AUTH_REQUIRED";
+
+    private static final String BEARER_PREFIX = "Bearer ";
     
     /**
      * HTTP header name for authorization.
@@ -63,21 +69,48 @@ public class AuthTokenValidator {
     private final boolean authEnabled;
     
     /**
-     * Initialize the auth token validator.
-     * Reads token from system property or environment variable.
-     * If no token is configured, authentication is disabled (POC mode).
+     * Initialize the auth token validator from the system property or environment variable.
+     *
+     * @throws IllegalStateException if no token is configured and authentication is required
+     * @throws IllegalArgumentException if {@code oak.validator.auth.required} is not true or false
      */
     public AuthTokenValidator() {
+        boolean required = isRequired();
         String token = RuntimeConfigValueResolver.readString(TOKEN_PROPERTY_NAME, TOKEN_ENV_VAR_NAME, null);
 
         if (token != null && !token.trim().isEmpty()) {
             this.expectedToken = token.trim();
             this.authEnabled = true;
             log.info("🔐 Token-based authentication ENABLED (token configured)");
+        } else if (required) {
+            throw new IllegalStateException("No validator auth token: set " + TOKEN_ENV_VAR_NAME
+                + " to the same value on every validator of the cluster, or set "
+                + REQUIRED_PROPERTY_NAME + "=false to run without authentication");
         } else {
             this.expectedToken = null;
             this.authEnabled = false;
-            log.info("🔓 Token-based authentication DISABLED (no token configured - POC mode)");
+            log.warn("🔓 Token-based authentication DISABLED ({}=false and no token configured)", REQUIRED_PROPERTY_NAME);
+        }
+    }
+
+    /**
+     * Whether a validator without a token refuses to start: {@code true} unless
+     * {@code oak.validator.auth.required} is {@code false}.
+     *
+     * @throws IllegalArgumentException if the value is neither true nor false
+     */
+    public static boolean isRequired() {
+        String value = RuntimeConfigValueResolver.readString(REQUIRED_PROPERTY_NAME, REQUIRED_ENV_VAR_NAME, null);
+        if (!RuntimeConfigValueResolver.hasText(value)) {
+            return true;
+        }
+        switch (value.trim().toLowerCase(Locale.ROOT)) {
+            case "true":
+                return true;
+            case "false":
+                return false;
+            default:
+                throw new IllegalArgumentException(REQUIRED_PROPERTY_NAME + " must be true or false");
         }
     }
     
@@ -92,7 +125,6 @@ public class AuthTokenValidator {
      * @throws IOException if an error occurs writing the response
      */
     public boolean validateRequest(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        // If auth is disabled (POC mode), allow all requests
         if (!authEnabled) {
             return true;
         }
@@ -107,7 +139,7 @@ public class AuthTokenValidator {
         }
         
         // Compare token (exact match, case-sensitive, constant time)
-        String providedToken = authHeader.trim();
+        String providedToken = presentedToken(authHeader);
         if (!java.security.MessageDigest.isEqual(expectedToken.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 providedToken.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
             log.debug("Invalid token provided");
@@ -127,6 +159,15 @@ public class AuthTokenValidator {
         return authEnabled;
     }
 
+    /** The token in an {@code Authorization} header: the header itself, or what follows {@code Bearer }. */
+    static String presentedToken(String authHeader) {
+        String value = authHeader.trim();
+        if (value.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
+            return value.substring(BEARER_PREFIX.length()).trim();
+        }
+        return value;
+    }
+
     /**
      * Sends the configured token on a request to another member of this cluster, which shares it. Never use it
      * for another cluster or an external service.
@@ -134,6 +175,7 @@ public class AuthTokenValidator {
     public static void authorizePeerRequest(java.net.URLConnection connection) {
         String token = RuntimeConfigValueResolver.readString(TOKEN_PROPERTY_NAME, TOKEN_ENV_VAR_NAME, null);
         if (token != null && !token.trim().isEmpty()) {
+            // The bare form: members without Bearer support accept only this, so a rolling upgrade keeps working.
             connection.setRequestProperty(AUTHORIZATION_HEADER, token.trim());
         }
     }

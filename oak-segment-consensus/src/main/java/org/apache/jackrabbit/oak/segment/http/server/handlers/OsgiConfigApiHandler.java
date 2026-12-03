@@ -286,6 +286,7 @@ public class OsgiConfigApiHandler {
         schema.add(schemaEntry("tlsTuning.ciphers_configured", "boolean", false, "startup-only", "expert-only", "Whether explicit cipher suites are configured", TlsConfiguration.PROP_CIPHERS));
 
         schema.add(schemaEntry("tokenAuthTuning.auth_token_configured", "boolean", false, "startup-only", "expert-only", "Whether API auth token is configured", AuthTokenValidator.TOKEN_PROPERTY_NAME + "|" + AuthTokenValidator.TOKEN_ENV_VAR_NAME));
+        schema.add(schemaEntry("tokenAuthTuning.auth_required", "boolean", true, "startup-only", "expert-only", "Whether the validator refuses to start without an API auth token", AuthTokenValidator.REQUIRED_PROPERTY_NAME + "|" + AuthTokenValidator.REQUIRED_ENV_VAR_NAME));
 
         schema.add(schemaEntry("fileStoreFlushTuning.flush_interval_ms", "long", FileStoreFlushService.DEFAULT_FLUSH_INTERVAL_MS, "startup-only", "guarded", "FileStore async flush interval", "oak.filestore.flush.ms"));
         schema.add(schemaEntry("fileStoreFlushTuning.flush_batch", "int", FileStoreFlushService.DEFAULT_FLUSH_BATCH, "startup-only", "guarded", "FileStore async flush batch threshold", "oak.filestore.flush.batch"));
@@ -341,6 +342,7 @@ public class OsgiConfigApiHandler {
             AuthTokenValidator.TOKEN_PROPERTY_NAME,
             AuthTokenValidator.TOKEN_ENV_VAR_NAME);
         values.put("auth_token_configured", tokenConfigured);
+        values.put("auth_required", AuthTokenValidator.isRequired());
         return values;
     }
 
