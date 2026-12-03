@@ -22,11 +22,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.URLConnection;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 public class AuthTokenValidatorTest {
@@ -85,6 +87,21 @@ public class AuthTokenValidatorTest {
             boolean allowed = validator.validateRequest(request, mock(HttpServletResponse.class));
 
             assertTrue(allowed);
+        });
+    }
+
+    /** HttpURLConnection hides Authorization from getRequestProperty, so the call itself is checked. */
+    @Test
+    public void peerRequestCarriesTheTokenOnlyWhenOneIsConfigured() throws Exception {
+        withToken(" cluster-token ", () -> {
+            URLConnection connection = mock(URLConnection.class);
+            AuthTokenValidator.authorizePeerRequest(connection);
+            verify(connection).setRequestProperty(AuthTokenValidator.AUTHORIZATION_HEADER, "cluster-token");
+        });
+        withToken(null, () -> {
+            URLConnection connection = mock(URLConnection.class);
+            AuthTokenValidator.authorizePeerRequest(connection);
+            verifyNoInteractions(connection);
         });
     }
 

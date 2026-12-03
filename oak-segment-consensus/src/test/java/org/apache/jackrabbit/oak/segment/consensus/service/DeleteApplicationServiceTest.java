@@ -18,6 +18,8 @@ package org.apache.jackrabbit.oak.segment.consensus.service;
 
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.federation.FederationFixtures;
+import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
+import org.apache.jackrabbit.oak.segment.consensus.security.TestSigner;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
@@ -354,6 +356,36 @@ public class DeleteApplicationServiceTest {
         when(fileStore.getHead().getRecordId().toString()).thenReturn(previousHead);
         when(fileStore.getHead().getRecordId().toString10()).thenReturn(currentHead);
         return fileStore;
+    }
+
+    @Test
+    public void deleteIsAppliedOnlyWhenTheWalletSignedItsPath() throws Exception {
+        String path = "/oak-chain/aa/bb/cc/" + TestSigner.ADDRESS + "/Acme/content/doc-1";
+        String sibling = "/oak-chain/aa/bb/cc/" + TestSigner.ADDRESS + "/Acme/content/doc-2";
+        MemoryNodeStore nodeStore = seededNodeStore(path);
+        DeleteApplicationService service = new DeleteApplicationService(
+            fileStoreWithHeads("prev-head", "new-head"), () -> nodeStore, mock(FileStoreFlushService.class));
+        service.setSignatureCheck(ReplicatedSignatureCheck.ON);
+        AtomicReference<String> failure = new AtomicReference<>();
+        service.setDurabilityCallback(new WriteApplicationService.DurabilityCallback() {
+            @Override
+            public void onDurable(String proposalId, String head) {
+            }
+
+            @Override
+            public void onFailure(String proposalId, String error) {
+                failure.set(proposalId + ": " + error);
+            }
+        });
+
+        assertThrows(MutationRejectedException.class, () -> service.applyDeleteWithAuditMetadata(TestSigner.ADDRESS,
+            path, TestSigner.sign(sibling), MutationAuditMetadata.delete(null, null, "p-1", null, null, null, null)));
+        assertTrue(nodeAt(nodeStore, path).exists());
+        assertEquals("p-1: Signature verification failed for wallet " + TestSigner.ADDRESS, failure.get());
+
+        service.applyDeleteWithAuditMetadata(TestSigner.ADDRESS, path, TestSigner.sign(path),
+            MutationAuditMetadata.delete(null, null, "p-2", null, null, null, null));
+        assertFalse(nodeAt(nodeStore, path).exists());
     }
 
     private static MemoryNodeStore seededNodeStore(String path) throws Exception {

@@ -22,6 +22,7 @@ import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.consensus.federation.NamespaceAuthority;
 import org.apache.jackrabbit.oak.segment.consensus.genesis.CanonicalGenesisContent;
+import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
 import org.apache.jackrabbit.oak.spi.state.NodeState;
@@ -60,6 +61,7 @@ public class DeleteApplicationService {
     private WriteApplicationService.HeadUpdateCallback headUpdateCallback;
     private SSEEventCallback sseEventCallback;
     private WriteApplicationService.DurabilityCallback durabilityCallback;
+    private ReplicatedSignatureCheck signatureCheck = ReplicatedSignatureCheck.OFF;
     
     public DeleteApplicationService(
             @NotNull FileStore fileStore,
@@ -84,6 +86,10 @@ public class DeleteApplicationService {
 
     public void setDurabilityCallback(WriteApplicationService.DurabilityCallback callback) {
         this.durabilityCallback = callback;
+    }
+
+    public void setSignatureCheck(@NotNull ReplicatedSignatureCheck signatureCheck) {
+        this.signatureCheck = signatureCheck;
     }
     
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -137,6 +143,7 @@ public class DeleteApplicationService {
             if (signature == null) {
                 throw new MutationRejectedException("Missing signature in replicated delete");
             }
+            signatureCheck.require(path, signature, walletAddress);
             
             // Validate path format
             String[] pathParts = path.split("/");

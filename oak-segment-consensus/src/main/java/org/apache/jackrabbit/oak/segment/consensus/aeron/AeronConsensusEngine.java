@@ -36,6 +36,7 @@ import org.apache.jackrabbit.oak.segment.consensus.service.BinaryReleaseApplicat
 import org.apache.jackrabbit.oak.segment.consensus.service.FederationApplicationService;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
+import org.apache.jackrabbit.oak.segment.http.server.AuthTokenValidator;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonParser;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.slf4j.Logger;
@@ -46,10 +47,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Oak's {@link ClusteredService} on Aeron Cluster (Raft). Writes, deletes, federation commands, durability reports and
- * transaction boundaries reach every member through cluster ingress and are applied in log order on the service
- * thread; ingress, leader discovery, snapshots and genesis are delegated to the collaborators wired in the
- * constructor.
+ * Oak's {@link ClusteredService} on Aeron Cluster (Raft). Writes, deletes, federation commands and durability reports
+ * reach every member through cluster ingress and are applied in log order on the service thread; ingress, leader
+ * discovery, snapshots and genesis are delegated to the collaborators wired in the constructor.
  */
 public class AeronConsensusEngine implements ClusteredService {
     
@@ -69,7 +69,6 @@ public class AeronConsensusEngine implements ClusteredService {
     private final org.apache.jackrabbit.oak.segment.consensus.queue.BackpressureManager backpressureManager;
     private final DurabilityTally durabilityTally = new DurabilityTally(this::getTotalMemberCount);
     private volatile int configuredClusterMembers;
-    private final TransactionLifecycleManager transactionLifecycleManager;
     private final PeerProbeMode peerProbeMode;
     
     // Service layer components (extracted from monolithic class)
@@ -123,17 +122,8 @@ public class AeronConsensusEngine implements ClusteredService {
         void onFailure(String proposalId, String error);
     }
     
-    /**
-     * Callback interface for explicit transaction boundary protocol.
-     */
-    public interface TransactionLifecycleCallback {
-        void onStartTransaction(String transactionId, String correlationId, long timeoutMs, String initiatorWallet);
-        void onCommitTransaction(String transactionId, String correlationId);
-        void onAbortTransaction(String transactionId, String correlationId, String reason);
-    }
     private WriteApplicationCallback writeCallback;
     private volatile DurabilityStatusCallback durabilityStatusCallback;
-    private volatile TransactionLifecycleCallback transactionLifecycleCallback;
     
     // Ethereum integration
     private BeaconChainClient beaconClient;
@@ -219,7 +209,6 @@ public class AeronConsensusEngine implements ClusteredService {
         this.wallet = wallet;
         this.storeDirectory = storeDirectory;
         this.backpressureManager = new org.apache.jackrabbit.oak.segment.consensus.queue.BackpressureManager();
-        this.transactionLifecycleManager = new TransactionLifecycleManager();
         this.peerProbeMode = parsePeerProbeMode();
         this.reachabilityCacheMs = Long.getLong("oak.cluster.reachability.cacheMs", 5000L);
         this.reachabilityConnectTimeoutMs = Integer.getInteger("oak.cluster.reachability.connectTimeoutMs", 1500);
@@ -321,55 +310,6 @@ public class AeronConsensusEngine implements ClusteredService {
                 durabilityStatusCallback.onFailure(proposalId, outcome.error);
             }
         });
-        // Runs inside onSessionMessage, so cluster.time() and cluster.logPosition() describe the entry being applied
-        this.messageDispatcher.setTransactionCallback(new MessageDispatcher.TransactionCallback() {
-            @Override
-            public void onStartTransaction(String transactionId, String correlationId, long timeoutMs, String initiatorWallet) {
-                TransactionLifecycleManager.TransitionResult result = transactionLifecycleManager.onStart(
-                    transactionId, correlationId, timeoutMs, initiatorWallet, cluster.time(), cluster.logPosition());
-                if (result.isApplied()) {
-                    scheduleTransactionTimer(result.getRecord().timerId, result.getRecord().deadlineMs);
-                    if (transactionLifecycleCallback != null) {
-                        transactionLifecycleCallback.onStartTransaction(transactionId, correlationId, timeoutMs, initiatorWallet);
-                    }
-                    return;
-                }
-                if (!result.isIdempotent()) {
-                    log.warn("⚠️  Rejected START transaction {} (correlation={}): {}", transactionId, correlationId, result.getReason());
-                }
-            }
-
-            @Override
-            public void onCommitTransaction(String transactionId, String correlationId) {
-                TransactionLifecycleManager.TransitionResult result =
-                    transactionLifecycleManager.onCommit(transactionId, correlationId, cluster.time());
-                if (result.isApplied()) {
-                    cancelTransactionTimer(result.getRecord().timerId);
-                    if (transactionLifecycleCallback != null) {
-                        transactionLifecycleCallback.onCommitTransaction(transactionId, correlationId);
-                    }
-                    return;
-                }
-                onTransactionTransitionNotApplied("COMMIT", transactionId, correlationId, result);
-            }
-
-            @Override
-            public void onAbortTransaction(String transactionId, String correlationId, String reason) {
-                TransactionLifecycleManager.TransitionResult result =
-                    transactionLifecycleManager.onAbort(transactionId, correlationId, reason, cluster.time());
-                if (result.isApplied()) {
-                    if (result.getRecord().timeoutMs > 0) {
-                        cancelTransactionTimer(result.getRecord().timerId);
-                    }
-                    if (transactionLifecycleCallback != null) {
-                        transactionLifecycleCallback.onAbortTransaction(transactionId, correlationId, reason);
-                    }
-                    return;
-                }
-                onTransactionTransitionNotApplied("ABORT", transactionId, correlationId, result);
-            }
-        });
-
         this.ingressHandler = new AeronIngressHandler(messageDispatcher);
         this.ingressHandler.setHeartbeatCallback(this::markHeartbeat);
         this.ingressHandler.setGenesisCallback(this::applyGenesisCreation);
@@ -404,27 +344,6 @@ public class AeronConsensusEngine implements ClusteredService {
         log.info("✅ Durability status callback set: {}", callback != null ? "present" : "null");
     }
 
-    public void setTransactionLifecycleCallback(TransactionLifecycleCallback callback) {
-        this.transactionLifecycleCallback = callback;
-        log.info("✅ Transaction lifecycle callback set: {}", callback != null ? "present" : "null");
-    }
-
-    public java.util.Optional<java.util.Map<String, Object>> getTransactionRecord(String transactionId) {
-        return transactionLifecycleManager.get(transactionId).map(record -> {
-            java.util.Map<String, Object> value = new java.util.LinkedHashMap<>();
-            value.put("transactionId", record.transactionId);
-            value.put("correlationId", record.correlationId);
-            value.put("initiatorWallet", record.initiatorWallet);
-            value.put("status", record.status.name());
-            value.put("startedAtMs", record.startedAtMs);
-            value.put("timeoutMs", record.timeoutMs);
-            value.put("deadlineMs", record.deadlineMs);
-            value.put("completedAtMs", record.completedAtMs);
-            value.put("abortReason", record.abortReason);
-            return value;
-        });
-    }
-    
     /**
      * Set media driver directory name for client connections.
      * This is required when creating Aeron clients to connect to the cluster's media driver.
@@ -700,60 +619,6 @@ public class AeronConsensusEngine implements ClusteredService {
     // ADR 026: DURABILITY ACK MESSAGE FLOW
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-    public boolean sendStartTransactionThroughIngress(String transactionId, String correlationId,
-                                                      long timeoutMs, String initiatorWallet) {
-        if (transactionId == null || transactionId.isEmpty()) {
-            return false;
-        }
-        TransactionLifecycleManager.TransitionResult gate =
-            transactionLifecycleManager.canStart(transactionId);
-        if (!gate.isApplied() && !gate.isIdempotent()) {
-            log.warn("⚠️  Not sending START transaction {}: {}", transactionId, gate.getReason());
-            return false;
-        }
-        return sendTransactionMessage(
-            ingressControlPayloadBuilder.buildStartTransaction(
-                transactionId,
-                correlationId,
-                timeoutMs,
-                initiatorWallet,
-                getIngressTerm()
-            ),
-            "start-transaction"
-        );
-    }
-
-    public boolean sendCommitTransactionThroughIngress(String transactionId, String correlationId) {
-        if (transactionId == null || transactionId.isEmpty()) {
-            return false;
-        }
-        TransactionLifecycleManager.TransitionResult gate = transactionLifecycleManager.canCommit(transactionId);
-        if (!gate.isApplied() && !gate.isIdempotent()) {
-            log.warn("⚠️  Not sending COMMIT transaction {}: {}", transactionId, gate.getReason());
-            return false;
-        }
-        return sendTransactionMessage(
-            ingressControlPayloadBuilder.buildCommitTransaction(transactionId, correlationId, getIngressTerm()),
-            "commit-transaction"
-        );
-    }
-
-    public boolean sendAbortTransactionThroughIngress(String transactionId, String correlationId, String reason) {
-        if (transactionId == null || transactionId.isEmpty()) {
-            return false;
-        }
-        TransactionLifecycleManager.TransitionResult gate =
-            transactionLifecycleManager.canAbort(transactionId);
-        if (!gate.isApplied() && !gate.isIdempotent()) {
-            log.warn("⚠️  Not sending ABORT transaction {}: {}", transactionId, gate.getReason());
-            return false;
-        }
-        return sendTransactionMessage(
-            ingressControlPayloadBuilder.buildAbortTransaction(transactionId, correlationId, reason, getIngressTerm()),
-            "abort-transaction"
-        );
-    }
-
     /**
      * The durability decision the log has made for a proposal, while the tally still tracks it. Thread-safe.
      */
@@ -820,11 +685,6 @@ public class AeronConsensusEngine implements ClusteredService {
         });
     }
 
-    private boolean sendTransactionMessage(AeronEncodedMessage encoded, String label) {
-        return ensureIngressClient("transaction message (" + label + ")", INGRESS_CLIENT_REQUEST_WAIT_MS)
-            && sendEncodedMessage(encoded, "TX " + label, null);
-    }
-    
     public boolean sendWriteThroughIngress(String walletAddress, String path,
                                            String contentType, String message, String signature,
                                            String blobId, String mimeType,
@@ -1016,12 +876,7 @@ public class AeronConsensusEngine implements ClusteredService {
     @Override
     public void onTimerEvent(long correlationId, long timestamp) {
         publishPosition(cluster.logPosition(), timestamp);
-        TransactionLifecycleManager.TransitionResult result = transactionLifecycleManager.onTimer(correlationId, timestamp);
-        if (result.isTimedOut()) {
-            onTransactionTimedOut(result.getRecord());
-        } else {
-            log.debug("⏰ Timer event {} matched no active transaction", correlationId);
-        }
+        log.debug("⏰ Timer event {} ignored: this service schedules no timers", correlationId);
     }
     
     @Override
@@ -1368,6 +1223,7 @@ public class AeronConsensusEngine implements ClusteredService {
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(1000);
             conn.setReadTimeout(1000);
+            AuthTokenValidator.authorizePeerRequest(conn);
             int responseCode = conn.getResponseCode();
             if (responseCode != 200) {
                 return;
@@ -1774,41 +1630,5 @@ public class AeronConsensusEngine implements ClusteredService {
         publishedLogPosition = logPosition;
         publishedClusterTime = clusterTime;
     }
-
-    /** Aeron's leader appends a TimerEvent at the deadline; every member applies it at the same log position. */
-    private void scheduleTransactionTimer(long timerId, long deadline) {
-        IdleStrategy timerIdle = cluster.idleStrategy();
-        timerIdle.reset();
-        while (!cluster.scheduleTimer(timerId, deadline)) {
-            timerIdle.idle();
-        }
-    }
-
-    private void cancelTransactionTimer(long timerId) {
-        IdleStrategy timerIdle = cluster.idleStrategy();
-        timerIdle.reset();
-        while (!cluster.cancelTimer(timerId)) {
-            timerIdle.idle();
-        }
-    }
-
-    private void onTransactionTransitionNotApplied(String transition, String transactionId, String correlationId,
-                                                   TransactionLifecycleManager.TransitionResult result) {
-        if (result.isTimedOut()) {
-            cancelTransactionTimer(result.getRecord().timerId);
-            onTransactionTimedOut(result.getRecord());
-        } else if (!result.isIdempotent()) {
-            log.warn("⚠️  Rejected {} transaction {} (correlation={}): {}",
-                transition, transactionId, correlationId, result.getReason());
-        }
-    }
-
-    private void onTransactionTimedOut(TransactionLifecycleManager.TxRecord tx) {
-            if (transactionLifecycleCallback != null) {
-                transactionLifecycleCallback.onAbortTransaction(tx.transactionId, tx.correlationId, "timeout");
-            }
-            log.warn("⏰ Transaction timed out: txId={}, correlationId={}, deadlineMs={}",
-                tx.transactionId, tx.correlationId, tx.deadlineMs);
-        }
 
 }

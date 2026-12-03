@@ -29,6 +29,7 @@ import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendConfig;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuning;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningIntrospection;
 import org.apache.jackrabbit.oak.segment.consensus.service.FileStoreFlushService;
+import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
 import org.apache.jackrabbit.oak.segment.http.server.AuthTokenValidator;
 import org.apache.jackrabbit.oak.segment.http.server.RateLimiter;
 import org.apache.jackrabbit.oak.segment.http.server.RateLimiterTuningIntrospection;
@@ -305,6 +306,7 @@ public class OsgiConfigApiHandler {
         schema.add(schemaEntry("nodeRuntimeTuning.consensus_mode", "string", "aeron", "startup-only", "guarded", "Consensus mode selector", "consensus.mode"));
         schema.add(schemaEntry("nodeRuntimeTuning.wallet_keystore_path_configured", "boolean", false, "startup-only", "guarded", "Whether node wallet keystore path is configured", "wallet.keystore.path"));
         schema.add(schemaEntry("nodeRuntimeTuning.blob_url_signing_configured", "boolean", false, "startup-only", "guarded", "Whether signed, expiring blob download URLs can be issued and verified (the keys are never reported)", "oak.blob.url.keys|OAK_BLOB_URL_KEYS"));
+        schema.add(schemaEntry("nodeRuntimeTuning.verify_signatures_on_apply", "boolean", true, "startup-only", "guarded", "Every member verifies the wallet signature of each replicated write and delete; use the same value on every member", ReplicatedSignatureCheck.ENABLED_PROPERTY + "|" + ReplicatedSignatureCheck.ENABLED_ENV));
         schema.add(schemaEntry("nodeRuntimeTuning.http_port", "int", 0, "startup-only", "safe", "Optional plain HTTP port when TLS is enabled", "http.port"));
         schema.add(schemaEntry("nodeRuntimeTuning.aeron_dir_name_configured", "boolean", false, "startup-only", "expert-only", "Whether a custom Aeron directory is configured", "aeron.dir.name"));
         schema.add(schemaEntry("nodeRuntimeTuning.aeron_cluster_hostnames_configured", "boolean", false, "startup-only", "expert-only", "Whether explicit Aeron hostnames are configured", "aeron.cluster.hostnames"));
@@ -365,6 +367,7 @@ public class OsgiConfigApiHandler {
             RuntimeConfigValueResolver.hasConfiguredValue("wallet.keystore.path"));
         values.put("blob_url_signing_configured", RuntimeConfigValueResolver.hasText(
             RuntimeConfigValueResolver.readString("oak.blob.url.keys", "OAK_BLOB_URL_KEYS", null)));
+        values.put("verify_signatures_on_apply", ReplicatedSignatureCheck.fromConfig().isEnabled());
         values.put("http_port", readInt("http.port", 0));
         values.put("aeron_dir_name_configured",
             RuntimeConfigValueResolver.hasConfiguredValue("aeron.dir.name"));

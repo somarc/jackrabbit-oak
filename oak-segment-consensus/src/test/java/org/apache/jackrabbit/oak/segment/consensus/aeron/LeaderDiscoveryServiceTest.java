@@ -19,6 +19,7 @@ package org.apache.jackrabbit.oak.segment.consensus.aeron;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.aeron.cluster.service.Cluster;
+import org.apache.jackrabbit.oak.segment.http.server.AuthTokenValidator;
 import org.junit.Test;
 
 import java.io.OutputStream;
@@ -351,6 +352,36 @@ public class LeaderDiscoveryServiceTest {
         Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
         field.set(target, value);
+    }
+
+    /** With auth on, every non-public route needs the token, including the routes members poll each other on. */
+    @Test
+    public void testPeerPollingSendsTheClusterTokenWhenAuthIsOn() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext("/v1/aeron/cluster-state", exchange -> {
+            boolean authorized = "cluster-token".equals(exchange.getRequestHeaders().getFirst("Authorization"));
+            byte[] bytes = (authorized ? "{\"role\":\"FOLLOWER\",\"leaderUrl\":\"http://leader-auth:8090\"}" : "{}")
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(authorized ? 200 : 401, bytes.length);
+            try (OutputStream outputStream = exchange.getResponseBody()) {
+                outputStream.write(bytes);
+            }
+        });
+        server.start();
+        String previous = System.getProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME);
+        System.setProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME, "cluster-token");
+        try {
+            LeaderDiscoveryService service = new LeaderDiscoveryService(
+                List.of("http://127.0.0.1:" + server.getAddress().getPort()));
+            assertEquals("http://leader-auth:8090", service.discoverLeader(null));
+        } finally {
+            if (previous == null) {
+                System.clearProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME);
+            } else {
+                System.setProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME, previous);
+            }
+            server.stop(0);
+        }
     }
 
     private static HttpServer startServer(String path, int status, String body) throws Exception {

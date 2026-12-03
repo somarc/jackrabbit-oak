@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.segment.consensus.server.ServerNetworkUtil;
+import org.apache.jackrabbit.oak.segment.http.server.AuthTokenValidator;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.util.ApiErrorUtil;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonParser;
@@ -455,6 +456,7 @@ public class AeronApiHandler {
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(1500);
             conn.setReadTimeout(2000);
+            AuthTokenValidator.authorizePeerRequest(conn);
 
             int code = conn.getResponseCode();
             if (code == 200) {

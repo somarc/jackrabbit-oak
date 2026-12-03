@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
+import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
 import org.junit.After;
 import org.junit.Test;
 
@@ -148,6 +149,17 @@ public class OsgiConfigApiHandlerTest {
         assertEquals("invalid", values.get("nodeRuntimeTuning.segment_backend"));
         assertEquals("invalid", values.get("nodeRuntimeTuning.blob_backend"));
         assertEquals(false, values.get("nodeRuntimeTuning.sharding_enabled"));
+    }
+
+    @Test
+    public void testNodeRuntimeReportsWhetherSignaturesAreVerifiedOnApply() {
+        assertEquals(true, flatten(handler.buildComponents()).get("nodeRuntimeTuning.verify_signatures_on_apply"));
+        System.setProperty(ReplicatedSignatureCheck.ENABLED_PROPERTY, "false");
+        try {
+            assertEquals(false, flatten(handler.buildComponents()).get("nodeRuntimeTuning.verify_signatures_on_apply"));
+        } finally {
+            System.clearProperty(ReplicatedSignatureCheck.ENABLED_PROPERTY);
+        }
     }
 
     @Test
