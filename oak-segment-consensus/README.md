@@ -179,7 +179,8 @@ the environment variable wins. Settings listed without an environment variable a
 | `aeron.dir` | | Aeron default | Media driver directory prefix; the driver uses `<aeron.dir>-<nodeId>-driver`. Give each local validator its own. |
 | `consensus.self.url`, `consensus.peers` | | `http://127.0.0.1:<port>`, none | This validator's HTTP URL and its peers'. Every member must be configured with the same URL set; genesis records it. |
 | `http.bind.host` | | all interfaces | Bind address for every HTTP connector. |
-| `oak.validator.auth.token` | `OAK_VALIDATOR_AUTH_TOKEN` | unset (auth off) | See [Security](#security). |
+| `oak.validator.auth.token` | `OAK_VALIDATOR_AUTH_TOKEN` | required | API token; every validator of a cluster needs the same one. Set it through the environment variable: a `-D` option shows in `ps`. See [Security](#security). |
+| `oak.validator.auth.required` | `OAK_VALIDATOR_AUTH_REQUIRED` | `true` | Without a token the validator refuses to start. `false` runs it without authentication. Anything but `true` or `false` fails startup. |
 | `oak.consensus.verifySignaturesOnApply` | `OAK_CONSENSUS_VERIFY_SIGNATURES_ON_APPLY` | `true` | Every member checks, when it applies a write or delete, that the wallet signed it (a write's `message`, a delete's path), in every blockchain mode. Use the same value on every validator; anything but `true` or `false` fails startup. See [Security](#security). |
 | `tls.enabled` | | `false` | With TLS, `--port` serves HTTPS. Also `tls.keystore.path`, `tls.keystore.password`, `tls.keystore.type` (`PKCS12`), `tls.truststore.*`, `tls.client.auth` (`none`/`want`/`need`), and `http.port` for an extra plain-HTTP connector. PEM files are not loaded; convert them to a PKCS12 keystore. |
 | `oak.blob.backend` | `OAK_BLOB_BACKEND` | required | `file` (validators on one host), `aws` (Amazon S3, Cloudflare R2, other S3-compatible stores) or `azure`. The validator does not start without it; see [Binary storage](#binary-storage). |
@@ -255,16 +256,19 @@ waited, and the process exits. Stop that process instead of deleting the file.
 
 ## Security
 
-- **Authentication is off unless a token is set.** With `oak.validator.auth.token`
-  set, clients send the token itself, without a `Bearer` prefix, as the
-  `Authorization` header. Every route except `/health*` and
-  `/v1/ops/snapshots/{health,runtime,storage}` then requires it, including
-  `/metrics` and `/v1/index`.
+- **Every validator requires a token.** Without `oak.validator.auth.token` the
+  validator refuses to start, unless `oak.validator.auth.required=false` turns
+  authentication off. Clients send the token as the `Authorization` header, either
+  the token itself or `Bearer <token>`. Every route except `/health*` and
+  `/v1/ops/snapshots/{health,runtime,storage}` requires it, including `/metrics`
+  and `/v1/index`; `/v1/config/osgi` reports whether a token is configured and
+  required, never the token.
 - **Validators send the token to each other.** Calls between members of one
   cluster (leader discovery, `/v1/aeron/cluster-state`) carry the configured
-  token, so every member needs the same one. Calls to other clusters (mounts,
-  federation identity) never carry it. Unit-tested; not yet run on a live cluster
-  with a token.
+  token, in the bare form members without `Bearer` support also accept, so every
+  member needs the same one. Calls to other clusters (mounts, federation identity)
+  never carry it. Run on a three-member mock cluster with a token: one leader, no
+  peer 401s.
 - **Every member verifies write signatures.** A replicated write or delete applies
   only if its wallet's EIP-191 signature matches the signed text: a write's
   `message`, a delete's path. A bad signature is rejected the same way on every

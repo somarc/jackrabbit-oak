@@ -401,7 +401,8 @@ public class GlobalStoreServer {
         
         try {
             server.start();
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
+            // Exit even when a store thread opened before the failure would keep the JVM alive.
             LoggerFactory.getLogger(GlobalStoreServer.class).error("Failed to start server", e);
             System.exit(1);
         }

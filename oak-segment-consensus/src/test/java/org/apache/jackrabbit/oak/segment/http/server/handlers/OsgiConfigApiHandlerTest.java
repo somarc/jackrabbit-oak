@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
+import org.apache.jackrabbit.oak.segment.http.server.AuthTokenValidator;
 import org.junit.After;
 import org.junit.Test;
 
@@ -159,6 +160,33 @@ public class OsgiConfigApiHandlerTest {
             assertEquals(false, flatten(handler.buildComponents()).get("nodeRuntimeTuning.verify_signatures_on_apply"));
         } finally {
             System.clearProperty(ReplicatedSignatureCheck.ENABLED_PROPERTY);
+        }
+    }
+
+    @Test
+    public void testTokenAuthReportsWhetherATokenIsRequiredButNeverTheToken() {
+        String previousRequired = System.getProperty(AuthTokenValidator.REQUIRED_PROPERTY_NAME);
+        String previousToken = System.getProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME);
+        try {
+            System.clearProperty(AuthTokenValidator.REQUIRED_PROPERTY_NAME);
+            System.setProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME, "report-secret");
+            Map<String, Object> values = flatten(handler.buildComponents());
+            assertEquals(true, values.get("tokenAuthTuning.auth_required"));
+            assertEquals(true, values.get("tokenAuthTuning.auth_token_configured"));
+            assertFalse(values.containsValue("report-secret"));
+            System.setProperty(AuthTokenValidator.REQUIRED_PROPERTY_NAME, "false");
+            assertEquals(false, flatten(handler.buildComponents()).get("tokenAuthTuning.auth_required"));
+        } finally {
+            restore(AuthTokenValidator.REQUIRED_PROPERTY_NAME, previousRequired);
+            restore(AuthTokenValidator.TOKEN_PROPERTY_NAME, previousToken);
+        }
+    }
+
+    private static void restore(String key, String value) {
+        if (value == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, value);
         }
     }
 

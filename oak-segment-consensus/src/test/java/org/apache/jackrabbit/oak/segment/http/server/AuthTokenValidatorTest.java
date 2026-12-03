@@ -24,7 +24,9 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.URLConnection;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -34,13 +36,61 @@ import static org.mockito.Mockito.when;
 public class AuthTokenValidatorTest {
 
     @Test
-    public void testValidateRequestAllowsAllWhenTokenNotConfigured() throws Exception {
-        withToken(null, () -> {
+    public void testValidateRequestAllowsAllWhenAuthIsNotRequiredAndNoTokenIsConfigured() throws Exception {
+        withConfig(null, "false", () -> {
             AuthTokenValidator validator = new AuthTokenValidator();
+            assertFalse(validator.isEnabled());
 
             boolean allowed = validator.validateRequest(mock(HttpServletRequest.class), mock(HttpServletResponse.class));
 
             assertTrue(allowed);
+        });
+    }
+
+    @Test
+    public void testNoTokenRefusesToStartUnlessAuthIsExplicitlyNotRequired() throws Exception {
+        for (String required : new String[] {null, "", "true", " TRUE "}) {
+            withConfig(null, required, () -> {
+                IllegalStateException refused = assertThrows(IllegalStateException.class, AuthTokenValidator::new);
+                assertTrue(refused.getMessage().contains(AuthTokenValidator.TOKEN_ENV_VAR_NAME));
+                assertTrue(refused.getMessage().contains(AuthTokenValidator.REQUIRED_PROPERTY_NAME + "=false"));
+            });
+        }
+        withConfig(null, " False ", () -> assertFalse(new AuthTokenValidator().isEnabled()));
+        withConfig("secret-token", null, () -> assertTrue(new AuthTokenValidator().isEnabled()));
+    }
+
+    @Test
+    public void testAnUnreadableRequiredValueFailsStartupEvenWithAToken() throws Exception {
+        withConfig("secret-token", "yes", () -> {
+            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, AuthTokenValidator::new);
+            assertEquals(AuthTokenValidator.REQUIRED_PROPERTY_NAME + " must be true or false", refused.getMessage());
+        });
+    }
+
+    @Test
+    public void testValidateRequestAcceptsTheBearerForm() throws Exception {
+        withToken("secret-token", () -> {
+            AuthTokenValidator validator = new AuthTokenValidator();
+            for (String header : new String[] {"Bearer secret-token", "bearer secret-token", " BEARER   secret-token "}) {
+                HttpServletRequest request = mock(HttpServletRequest.class);
+                when(request.getHeader(AuthTokenValidator.AUTHORIZATION_HEADER)).thenReturn(header);
+                assertTrue(header, validator.validateRequest(request, mock(HttpServletResponse.class)));
+            }
+        });
+    }
+
+    @Test
+    public void testValidateRequestRejectsABearerHeaderWithoutTheToken() throws Exception {
+        withToken("secret-token", () -> {
+            AuthTokenValidator validator = new AuthTokenValidator();
+            for (String header : new String[] {"Bearer wrong-token", "Bearer", "Bearer ", "Bearersecret-token", "Basic secret-token"}) {
+                HttpServletRequest request = mock(HttpServletRequest.class);
+                when(request.getHeader(AuthTokenValidator.AUTHORIZATION_HEADER)).thenReturn(header);
+                HttpServletResponse response = responseWithBody(new StringWriter());
+                assertFalse(header, validator.validateRequest(request, response));
+                verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            }
         });
     }
 
@@ -103,6 +153,24 @@ public class AuthTokenValidatorTest {
             AuthTokenValidator.authorizePeerRequest(connection);
             verifyNoInteractions(connection);
         });
+    }
+
+    private static void withConfig(String token, String required, ThrowingRunnable runnable) throws Exception {
+        String previous = System.getProperty(AuthTokenValidator.REQUIRED_PROPERTY_NAME);
+        try {
+            if (required == null) {
+                System.clearProperty(AuthTokenValidator.REQUIRED_PROPERTY_NAME);
+            } else {
+                System.setProperty(AuthTokenValidator.REQUIRED_PROPERTY_NAME, required);
+            }
+            withToken(token, runnable);
+        } finally {
+            if (previous == null) {
+                System.clearProperty(AuthTokenValidator.REQUIRED_PROPERTY_NAME);
+            } else {
+                System.setProperty(AuthTokenValidator.REQUIRED_PROPERTY_NAME, previous);
+            }
+        }
     }
 
     private static void withToken(String token, ThrowingRunnable runnable) throws Exception {
