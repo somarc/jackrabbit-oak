@@ -48,6 +48,13 @@ historical prototype findings were not silently promoted into current evidence.
 Deferred `oak-auth-web3`, `oak-segment-agentic`, and prototype oak-run commands
 remain excluded. Their historical commits do not make them part of the product.
 
+**Scope change (2026-12-03):** `oak-segment-consensus` no longer uses IPFS
+(somarc/jackrabbit-oak#24). Validators store binaries in Oak's file data store,
+shared by the validators on one host (`oak.blob.backend=file`), or in its S3
+(Amazon S3, Cloudflare R2) and Azure Blob data stores. `oak-blob-cloud-ipfs`
+stays in the reactor as an optional module. IPFS rows and evidence in this record
+describe the 2026-09-20 promotion and are kept as history.
+
 ### Shared Oak adaptations
 
 | Surface | Downstream reason |
