@@ -273,7 +273,7 @@ public class ProposalQueueAdaptiveCapacityTest {
         @Override
         public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                String contentType, String message, String signature,
-                                               String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                               String unusedBlobId, String unusedMimeType,
                                                MutationAuditMetadata unusedAudit) {
             processedCount.incrementAndGet();
             processedLatch.countDown();

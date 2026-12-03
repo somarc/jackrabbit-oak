@@ -58,8 +58,17 @@ public class StorageBackendFactoryGcTest {
     public void scheduledFullGcReclaimsDeletedContent() throws Exception {
         RevisionGcConfig config = new RevisionGcConfig(true, 3_600_000, FULL_INTERVAL_MS, 2, 0, 0, 15);
         RevisionGcMonitor monitor = new RevisionGcMonitor();
+        System.setProperty("oak.blob.backend", "aws");
+        System.setProperty("oak.blob.aws.bucket", "unused");
+        StorageBackendConfig storageConfig;
+        try {
+            storageConfig = StorageBackendConfig.load();
+        } finally {
+            System.clearProperty("oak.blob.backend");
+            System.clearProperty("oak.blob.aws.bucket");
+        }
         ServerStorageRuntime runtime = StorageBackendFactory.createStorageRuntime(folder.getRoot(),
-            new MemoryBlobStore(), StorageBackendConfig.load(), config, monitor);
+            new MemoryBlobStore(), storageConfig, config, monitor);
         FileStore fileStore = runtime.fileStore();
         RevisionGcScheduler scheduler = new RevisionGcScheduler(runtime.gcConfig(), fileStore,
             runtime.gcMonitor(), () -> true);

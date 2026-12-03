@@ -16,24 +16,18 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
-import org.apache.jackrabbit.oak.blob.cloud.ipfs.CidResolver;
-import org.apache.jackrabbit.oak.blob.cloud.ipfs.IPFSDataStore;
-import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
 import org.apache.jackrabbit.oak.spi.blob.BlobOptions;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueuePolicy;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumSignatureVerifier;
-import org.apache.jackrabbit.oak.segment.consensus.metrics.ConsensusMetrics;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.consensus.validation.ValidationResult;
 import org.apache.jackrabbit.oak.segment.consensus.validation.WalletValidator;
 import org.apache.jackrabbit.oak.segment.consensus.genesis.CanonicalGenesisContent;
-import org.apache.jackrabbit.oak.segment.consensus.service.ReplicatedBinaryIndex;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.model.ClientRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.util.ApiErrorUtil;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
-import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -42,8 +36,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
 /**
@@ -89,7 +81,6 @@ public class WriteProposalHandler {
             // ============================================================
             // MULTIPART FORM DATA SUPPORT
             // Handles binary uploads elegantly without base64 encoding
-            // Future: ADR 016 (client IPFS) and ADR 020 (lazy upload)
             // ============================================================
             String wallet = null;
             String signature = null;
@@ -99,7 +90,7 @@ public class WriteProposalHandler {
             String clientProposalId = null;
             String organization = null;  // ADR 037: Organization-scoped content paths
             String rawNamespace = null;   // Enterprise namespace a listed writer writes into (federated only)
-            String ipfsCid = null;        // ADR 016: Client-side IPFS upload - CID from client
+            String removedBinaryField = null; // ipfsCid / intentToken: binary references are no longer accepted
             jakarta.servlet.http.Part binaryPart = null;
             byte[] binaryBytes = null;
             String mimeType = null;
@@ -138,7 +129,11 @@ public class WriteProposalHandler {
                             case "proposalId": clientProposalId = value; break;
                             case "organization": organization = value; break;  // ADR 037
                             case "namespace": rawNamespace = value; break;
-                            case "ipfsCid": ipfsCid = value; break;  // ADR 016: Client-side IPFS CID
+                            case "ipfsCid": case "intentToken":
+                                if (!value.trim().isEmpty()) {
+                                    removedBinaryField = partName;
+                                }
+                                break;
                         }
                     }
                 }
@@ -155,7 +150,12 @@ public class WriteProposalHandler {
                 clientProposalId = request.getParameter("proposalId");
                 organization = request.getParameter("organization");  // ADR 037
                 rawNamespace = request.getParameter("namespace");
-                ipfsCid = request.getParameter("ipfsCid");  // ADR 016: Client-side IPFS CID
+                for (String field : new String[] {"ipfsCid", "intentToken"}) {
+                    String value = request.getParameter(field);
+                    if (value != null && !value.trim().isEmpty()) {
+                        removedBinaryField = field;
+                    }
+                }
 
                 // Legacy base64 binary (for backward compatibility, but discouraged)
                 String binaryData = request.getParameter("binaryData");
@@ -282,58 +282,15 @@ public class WriteProposalHandler {
             log.debug("Client lookup: wallet={}, clientId={}, registeredClients.size()={}",
                 normalizedWallet, clientId, context.registeredClients.size());
 
-            // ============================================================
-            // IPFS SUPPLY CHAIN POLICY ENFORCEMENT
-            // - supply-chain clients: validator-hosted IPFS only (file)
-            // - enterprise clients: may use ipfsCid, but only if CID is known to validator
-            // ============================================================
-            if (ipfsCid != null) {
-                ipfsCid = ipfsCid.trim();
-                if (ipfsCid.isEmpty()) {
-                    ipfsCid = null;
-                }
+            // Binaries travel only as the validator-hosted payload of this request (ADR 059).
+            if (removedBinaryField != null) {
+                reject(response, HttpServletResponse.SC_BAD_REQUEST, "binary_reference_unsupported",
+                    removedBinaryField + " is no longer supported. Send the binary as the multipart file "
+                    + "or base64 binaryData of this write proposal.");
+                return;
             }
-
-            boolean hasClientIpfsCid = ipfsCid != null;
-            String clientCidBlobId = null;
             long binaryLength = binaryPart != null ? binaryPart.getSize() : binaryBytes != null ? binaryBytes.length : 0;
             boolean hasBinaryPayload = binaryLength > 0;
-
-            if (hasClientIpfsCid && hasBinaryPayload) {
-                rejectIpfsPolicy(response, context.apiIpfsPolicyRejectAmbiguousSource, "ambiguous_source",
-                    HttpServletResponse.SC_BAD_REQUEST, null,
-                    "Ambiguous binary source: provide either ipfsCid or validator-hosted binary payload, not both.");
-                return;
-            }
-            if (hasClientIpfsCid && !clientReg.isEnterpriseClient()) {
-                rejectIpfsPolicy(response, context.apiIpfsPolicyRejectNonEnterpriseCid, "non_enterprise_client",
-                    HttpServletResponse.SC_FORBIDDEN,
-                    "client_ipfs_cid_requires_enterprise_registration",
-                    "Client-side ipfsCid is restricted to registered enterprise clients. " +
-                    "Use validator-hosted binary upload (multipart/base64) for supply-chain clients.");
-                return;
-            }
-            if (hasClientIpfsCid) {
-                if (context.cidMappingService == null) {
-                    rejectIpfsPolicy(response, context.apiIpfsPolicyRejectCidServiceUnavailable, "cid_service_unavailable",
-                        HttpServletResponse.SC_SERVICE_UNAVAILABLE, null,
-                        "CID provenance service unavailable. Cannot validate external ipfsCid.");
-                    return;
-                }
-                Optional<String> knownBlobId = context.cidMappingService.getOakBlobId(ipfsCid);
-                if (knownBlobId.isEmpty()) {
-                    rejectIpfsPolicy(response, context.apiIpfsPolicyRejectUnknownCid, "unknown_cid", 422,
-                        "unknown_ipfs_cid",
-                        "ipfsCid is not known to validator CID mappings. " +
-                        "Upload via validator-hosted flow first, or register/ingest CID through enterprise pipeline.");
-                    return;
-                }
-                clientCidBlobId = indexedBlobId(knownBlobId.get(), ipfsCid);
-                log.debug("🔐 Enterprise ipfsCid accepted for wallet {}: cid={} mappedBlob={} indexed={}",
-                    normalizedWallet, ipfsCid, knownBlobId.get(), clientCidBlobId != null);
-                context.apiIpfsPolicyAcceptedEnterpriseCid.incrementAndGet();
-                ConsensusMetrics.recordEnterpriseCidAccepted();
-            }
 
             // Default values for optional parameters
             if (message == null || message.isEmpty()) {
@@ -446,8 +403,7 @@ public class WriteProposalHandler {
             // ADR 059: Validator-hosted binary uploads are governed by explicit backend policy.
             if (hasBinaryPayload && !ProposalQueuePolicy.isValidatorHostedBinaryUploadEnabled()) {
                 reject(response, HttpServletResponse.SC_FORBIDDEN, "validator_binary_upload_disabled",
-                    "Validator-hosted binary upload is currently disabled. " +
-                    "For default client-side IPFS, upload to IPFS and pass ipfsCid instead.");
+                    "Validator-hosted binary upload is currently disabled on this validator.");
                 return;
             }
 
@@ -481,7 +437,7 @@ public class WriteProposalHandler {
             }
 
             // 📦 Store the binary only once the request is otherwise valid, and before it is queued.
-            String blobId = clientCidBlobId;
+            String blobId = null;
             if (hasBinaryPayload) {
                 if (context.blobStore == null) {
                     reject(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "binary_upload_failed",
@@ -490,7 +446,7 @@ public class WriteProposalHandler {
                 }
                 try (java.io.InputStream binaryStream = binaryPart != null
                         ? binaryPart.getInputStream() : new java.io.ByteArrayInputStream(binaryBytes)) {
-                    // Synchronous, so the bytes are in the store and their CID is known before queueing.
+                    // Synchronous, so the bytes are in the store before the proposal is queued.
                     blobId = context.blobStore.writeBlob(binaryStream,
                         new BlobOptions().setUpload(BlobOptions.UploadType.SYNCHRONOUS));
                 } catch (Exception e) {
@@ -501,17 +457,6 @@ public class WriteProposalHandler {
                 }
                 log.debug("✅ Binary stored: {} ({} bytes, mime: {})",
                     blobId, binaryLength, mimeType != null ? mimeType : "unknown");
-
-                // The CID is decided here and carried in the proposal: apply never asks IPFS.
-                ipfsCid = ingestedIpfsCid(blobId);
-                if (ipfsCid != null && context.cidMappingService != null) {
-                    try {
-                        context.cidMappingService.registerMapping(blobId, ipfsCid);
-                        log.debug("📎 Registered CID mapping: {} → {}", blobId, ipfsCid);
-                    } catch (Exception e) {
-                        log.debug("Could not register CID mapping: {}", e.getMessage());
-                    }
-                }
             }
 
             // Queue proposal (waiting for Ethereum confirmation)
@@ -527,17 +472,13 @@ public class WriteProposalHandler {
                 message,
                 signature, // Already validated - no fallback needed
                 blobId,
-                mimeType != null ? mimeType : "application/octet-stream",
-                ipfsCid
+                mimeType != null ? mimeType : "application/octet-stream"
             );
             if (blobId != null && !blobId.isEmpty()) {
                 log.debug("📎 Binary blob attached to proposal {}: blobId={}, mimeType={}",
                     proposalId, blobId, mimeType);
             } else {
                 log.debug("📝 Text-only proposal {} (no binary)", proposalId);
-            }
-            if (ipfsCid != null && !ipfsCid.isEmpty()) {
-                log.debug("🔗 IPFS CID attached to proposal {}: ipfsCid={}", proposalId, ipfsCid);
             }
 
             // Track API acceptance (proposal successfully queued)
@@ -571,42 +512,4 @@ public class WriteProposalHandler {
         context.apiRejectedRequests.incrementAndGet();
         ApiErrorUtil.sendJsonError(response, status, code, message);
     }
-
-    private void rejectIpfsPolicy(HttpServletResponse response, AtomicLong policyCounter, String reason,
-                                  int status, String code, String message) throws IOException {
-        policyCounter.incrementAndGet();
-        ConsensusMetrics.recordIpfsPolicyRejection(reason);
-        reject(response, status, code, message);
-    }
-
-    /**
-     * The blob id for a client-supplied CID that the replicated binary index records for the mapped binary, so the
-     * write stores a binary reference that binary GC sees; null keeps the earlier string-only reference.
-     */
-    private String indexedBlobId(String mappedBlobId, String cid) {
-        NodeStore store = context.authoritativeNodeStore;
-        String identifier = ReplicatedBinaryIndex.identifier(mappedBlobId);
-        if (store == null || context.blobStore == null || identifier == null) {
-            return null;
-        }
-        CidResolver.Resolution indexed = new ReplicatedBinaryIndex(store).resolve(identifier);
-        if (indexed == null || !cid.equals(indexed.cid())) {
-            return null;
-        }
-        return indexed.length() >= 0 ? identifier + "#" + indexed.length() : identifier;
-    }
-
-    /**
-     * The IPFS CID of a blob this node has just stored synchronously, or null when the blob store is not IPFS or
-     * the blob is small enough to be inlined in its id.
-     */
-    private String ingestedIpfsCid(String blobId) {
-        if (context.blobStore instanceof DataStoreBlobStore
-                && ((DataStoreBlobStore) context.blobStore).getDataStore() instanceof IPFSDataStore) {
-            return ((IPFSDataStore) ((DataStoreBlobStore) context.blobStore).getDataStore()).getCID(blobId);
-        }
-        return null;
-    }
-
-
 }

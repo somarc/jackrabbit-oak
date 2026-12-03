@@ -61,13 +61,13 @@ public class ReplicatedCommandRoundTripTest {
                 "tx" + s, "corr" + s, "pid" + s, "eth" + s, 1L, 2L, 3L);
             AeronEncodedMessage encoded = writes.buildWriteProposalWithBinary(
                 "0xw" + s, "/p" + s, "ct" + s, "msg" + s, "sig" + s, 7,
-                "blob" + s, "mime" + s, "cid" + s, audit);
+                "blob" + s, "mime" + s, audit);
 
             List<String> calls = new ArrayList<>();
             assertTrue(dispatch(dispatcher(calls), encoded));
             assertEquals(Arrays.asList(String.join("|",
                 "0xw" + s, "/p" + s, "ct" + s, "msg" + s, "sig" + s,
-                "blob" + s, "mime" + s, "cid" + s,
+                "blob" + s, "mime" + s,
                 "WRITE", "tx" + s, "corr" + s, "pid" + s, "eth" + s, "1", "2", "3")), calls);
         }
     }
@@ -108,12 +108,11 @@ public class ReplicatedCommandRoundTripTest {
             p.setSignature("sig" + n);
             p.setBlobId("blob" + n);
             p.setMimeType("mime" + n);
-            p.setIpfsCid("cid" + n);
             p.setConfirmedBlock(1L);
             batch.add(p);
             expected.add(String.join("|",
                 "0xw" + n, "/p" + n, "ct" + n, "msg" + n, "sig" + n,
-                "blob" + n, "mime" + n, "cid" + n,
+                "blob" + n, "mime" + n,
                 "WRITE", "tx" + n, "corr" + n, "pid" + n, "eth" + n, "1", "2", "3"));
         }
 
@@ -136,7 +135,7 @@ public class ReplicatedCommandRoundTripTest {
             p.setSignature("sig" + i);
             batch.add(p);
             expected.add(String.join("|", "0xw" + i, "/p" + i, "page", messages[i], "sig" + i,
-                "null", "null", "null", "WRITE", "null", "null", "pid" + i, "null", "null", "null", "null"));
+                "null", "null", "WRITE", "null", "null", "pid" + i, "null", "null", "null", "null"));
         }
 
         List<String> calls = new ArrayList<>();
@@ -153,9 +152,9 @@ public class ReplicatedCommandRoundTripTest {
         List<String> calls = new ArrayList<>();
         assertTrue(dispatch(dispatcher(calls), writes.buildWriteBatch(Arrays.asList(writeA, deleteP, writeP), 7)));
         assertEquals(Arrays.asList(
-            "0xw|/a|page|msg-pid-a|sig-pid-a|null|null|null|WRITE|null|null|pid-a|null|null|null|null",
+            "0xw|/a|page|msg-pid-a|sig-pid-a|null|null|WRITE|null|null|pid-a|null|null|null|null",
             "delete|0xw|/p|sig-pid-del-p|DELETE|null|null|pid-del-p|null|null|null|null",
-            "0xw|/p|page|msg-pid-p|sig-pid-p|null|null|null|WRITE|null|null|pid-p|null|null|null|null"), calls);
+            "0xw|/p|page|msg-pid-p|sig-pid-p|null|null|WRITE|null|null|pid-p|null|null|null|null"), calls);
     }
 
     /** Retired GC entries, as the removed encoder wrote them, are accepted and reach no callback. */
@@ -231,14 +230,14 @@ public class ReplicatedCommandRoundTripTest {
             big.append("chunk \"").append(big.length()).append("\" \uD83D\uDE00 ");
         }
         String message = big.toString();
-        AeronEncodedMessage encoded = writes.buildWriteProposal("0xw", "/p", "page", message, "sig", 7, null,
+        AeronEncodedMessage encoded = writes.buildWriteProposal("0xw", "/p", "page", message, "sig", 7,
             MutationAuditMetadata.write(null, null, "pid", null, null, null, null));
         assertTrue(encoded.totalLength > 0xFFFF);
 
         List<String> calls = new ArrayList<>();
         assertTrue(dispatch(dispatcher(calls), encoded));
         assertEquals(Arrays.asList(String.join("|", "0xw", "/p", "page", message, "sig",
-            "null", "null", "null", "WRITE", "null", "null", "pid", "null", "null", "null", "null")), calls);
+            "null", "null", "WRITE", "null", "null", "pid", "null", "null", "null", "null")), calls);
     }
 
     @Test
@@ -265,7 +264,7 @@ public class ReplicatedCommandRoundTripTest {
             "{\"meta\":{\"success\":false,\"memberId\":7},"
                 + "\"proposalId\" : \"pid\", \"memberId\" : 2, \"success\" : true}"));
         assertEquals(Arrays.asList(
-            "0xw|/p|null|null|null|null|null|null|WRITE|null|null|null|null|null|null|null",
+            "0xw|/p|null|null|null|null|null|WRITE|null|null|null|null|null|null|null",
             "persisted|pid|2|null|true|null"), calls);
     }
 
@@ -284,11 +283,9 @@ public class ReplicatedCommandRoundTripTest {
         MessageDispatcher dispatcher = new MessageDispatcher(new MessageDispatcher.WriteCallback() {
             @Override
             public void applyWrite(String walletAddress, String path, String contentType, String message,
-                                   String signature, String blobId, String mimeType,
-                                   String ipfsCid, MutationAuditMetadata audit) {
+                                   String signature, String blobId, String mimeType, MutationAuditMetadata audit) {
                 calls.add(String.join("|", walletAddress, path, contentType, message, signature,
-                    String.valueOf(blobId), String.valueOf(mimeType),
-                    String.valueOf(ipfsCid), audit(audit)));
+                    String.valueOf(blobId), String.valueOf(mimeType), audit(audit)));
             }
 
             @Override

@@ -16,13 +16,9 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.server;
 
-import java.nio.file.Path;
-
-import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendConfig;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.SegmentHttpServer;
-import org.apache.jackrabbit.oak.segment.http.server.binary.CidMappingService;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 
@@ -32,11 +28,7 @@ public interface GlobalStoreServerComponentFactory {
 
     org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterService createAeronClusterService();
 
-    BlobStore createIpfsBlobStore(StorageBackendConfig config, java.io.File storeDir) throws Exception;
-
     SegmentHttpServer createHttpServer(java.io.File storeDir, int port, FileStore fileStore, NodeStore nodeStore);
-
-    CidMappingService createCidMappingService(Path storeDir) throws Exception;
 
     GenesisInitializer createGenesisInitializer(NodeStore nodeStore, FileStore fileStore, BlobStore blobStore, String selfUrl);
 

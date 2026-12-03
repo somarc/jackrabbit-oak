@@ -16,8 +16,6 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
-import org.apache.jackrabbit.oak.blob.cloud.ipfs.IPFSDataStore;
-import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
@@ -30,7 +28,6 @@ import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfi
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
-import org.apache.jackrabbit.oak.segment.http.server.binary.CidMappingService;
 import org.apache.jackrabbit.oak.segment.http.server.model.ClientRegistration;
 import org.apache.jackrabbit.oak.spi.blob.BlobOptions;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
@@ -56,10 +53,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Optional;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.any;
@@ -202,22 +199,38 @@ public class WriteProposalHandlerTest {
     }
 
     @Test
-    public void testHandleProposeWriteRejectsNonEnterpriseClientIpfsCid() throws Exception {
+    public void testHandleProposeWriteRejectsRemovedBinaryReferenceParameters() throws Exception {
+        for (String field : new String[] {"ipfsCid", "intentToken"}) {
+            ServerContext context = readyContext();
+            WriteProposalHandler handler = new WriteProposalHandler(context);
+            HttpServletRequest request = request();
+            when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
+            when(request.getParameter(field)).thenReturn("bafy-test");
+            StringWriter body = new StringWriter();
+            HttpServletResponse response = responseWithBody(body);
+
+            handler.handleProposeWrite(request, response);
+
+            verify(response).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            String json = body.toString();
+            assertTrue(json, json.contains("\"code\":\"binary_reference_unsupported\""));
+            assertTrue(json, json.contains(field + " is no longer supported"));
+            assertEquals(1L, context.apiRejectedRequests.get());
+        }
+    }
+
+    @Test
+    public void testHandleProposeWriteIgnoresBlankRemovedBinaryReferenceParameters() throws Exception {
         ServerContext context = readyContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
-        when(request.getParameter("ipfsCid")).thenReturn("bafy-test");
+        when(request.getParameter("ipfsCid")).thenReturn("  ");
         StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
 
-        handler.handleProposeWrite(request, response);
+        handler.handleProposeWrite(request, responseWithBody(body));
 
-        verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
-        String json = body.toString();
-        assertTrue(json.contains("\"code\":\"client_ipfs_cid_requires_enterprise_registration\""));
-        assertTrue(json.contains("Client-side ipfsCid is restricted to registered enterprise clients."));
-        assertEquals(1L, context.apiRejectedRequests.get());
+        assertFalse(body.toString().contains("binary_reference_unsupported"));
     }
 
     @Test
@@ -547,8 +560,7 @@ public class WriteProposalHandlerTest {
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
         context.proposalQueueManager = queueManager;
         when(queueManager.queueProposal(
-            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString(), nullable(String.class)
-        )).thenReturn(new QueuedProposal(
+            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString())).thenReturn(new QueuedProposal(
             "proposal-1",
             VALID_TX_HASH,
             System.currentTimeMillis(),
@@ -634,7 +646,7 @@ public class WriteProposalHandlerTest {
     }
 
     @Test
-    public void testHandleProposeWriteRejectsAmbiguousBinarySources() throws Exception {
+    public void testHandleProposeWriteRejectsIpfsCidEvenWithAValidatorHostedPayload() throws Exception {
         System.setProperty("oak.blockchain.mode", "mock");
         BlockchainConfig.reset();
         ServerContext context = readyContext();
@@ -651,173 +663,8 @@ public class WriteProposalHandlerTest {
         handler.handleProposeWrite(request, response);
 
         verify(response).setStatus(HttpServletResponse.SC_BAD_REQUEST);
-        assertTrue(body.toString().contains("Ambiguous binary source: provide either ipfsCid or validator-hosted binary payload"));
+        assertTrue(body.toString().contains("\"code\":\"binary_reference_unsupported\""));
         assertEquals(1L, context.apiRejectedRequests.get());
-    }
-
-    @Test
-    public void testHandleProposeWriteRejectsUnknownEnterpriseCid() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
-        BlockchainConfig.reset();
-        Path storageDir = Files.createTempDirectory("write-proposal-cids");
-        try {
-            ServerContext context = readyContext();
-            context.registeredClients.put(
-                "enterprise-1",
-                new ClientRegistration(
-                    "enterprise-1",
-                    "http://author-1:4502",
-                    VALID_WALLET.toLowerCase(),
-                    ClientRegistration.CLIENT_TYPE_ENTERPRISE
-                )
-            );
-            try (CidMappingService cidMappingService = new CidMappingService(storageDir)) {
-                context.cidMappingService = cidMappingService;
-                WriteProposalHandler handler = new WriteProposalHandler(context);
-                HttpServletRequest request = request();
-                when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
-                when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
-                when(request.getParameter("ethereumTxHash")).thenReturn(VALID_TX_HASH);
-                when(request.getParameter("ipfsCid")).thenReturn("QmUnknownCid");
-                StringWriter body = new StringWriter();
-                HttpServletResponse response = responseWithBody(body);
-
-                handler.handleProposeWrite(request, response);
-
-                verify(response).setStatus(422);
-                assertTrue(body.toString().contains("\"code\":\"unknown_ipfs_cid\""));
-                assertEquals(1L, context.apiRejectedRequests.get());
-            }
-        } finally {
-            Files.deleteIfExists(storageDir.resolve("cid-mappings.properties"));
-            Files.deleteIfExists(storageDir);
-        }
-    }
-
-    @Test
-    public void testHandleProposeWriteRejectsEnterpriseCidWhenCidServiceUnavailable() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
-        BlockchainConfig.reset();
-        ServerContext context = readyContext();
-        context.registeredClients.put(
-            "enterprise-1",
-            new ClientRegistration(
-                "enterprise-1",
-                "http://author-1:4502",
-                VALID_WALLET.toLowerCase(),
-                ClientRegistration.CLIENT_TYPE_ENTERPRISE
-            )
-        );
-        WriteProposalHandler handler = new WriteProposalHandler(context);
-        HttpServletRequest request = request();
-        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
-        when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
-        when(request.getParameter("ethereumTxHash")).thenReturn(VALID_TX_HASH);
-        when(request.getParameter("ipfsCid")).thenReturn("QmKnownCid");
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-
-        handler.handleProposeWrite(request, response);
-
-        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-        assertTrue(body.toString().contains("CID provenance service unavailable"));
-        assertEquals(1L, context.apiRejectedRequests.get());
-    }
-
-    @Test
-    public void testHandleProposeWriteAcceptsKnownEnterpriseCidAndQueuesProposal() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
-        BlockchainConfig.reset();
-        ServerContext context = readyContext();
-        ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
-        context.proposalQueueManager = queueManager;
-        context.registeredClients.put(
-            "enterprise-1",
-            new ClientRegistration(
-                "enterprise-1",
-                "http://author-1:4502",
-                VALID_WALLET.toLowerCase(),
-                ClientRegistration.CLIENT_TYPE_ENTERPRISE
-            )
-        );
-        context.cidMappingService = mock(CidMappingService.class);
-        when(context.cidMappingService.getOakBlobId("QmKnownCid")).thenReturn(Optional.of("blob-1"));
-        when(queueManager.queueProposal(
-            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString(), nullable(String.class)
-        )).thenReturn(new QueuedProposal(
-            "proposal-1",
-            VALID_TX_HASH,
-            System.currentTimeMillis(),
-            System.currentTimeMillis() + 300_000L,
-            ProposalState.PENDING
-        ));
-        WriteProposalHandler handler = new WriteProposalHandler(context);
-        HttpServletRequest request = request();
-        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
-        when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
-        when(request.getParameter("ethereumTxHash")).thenReturn(VALID_TX_HASH);
-        when(request.getParameter("ipfsCid")).thenReturn("QmKnownCid");
-        when(request.getParameter("message")).thenReturn("hello");
-        when(request.getParameter("contentType")).thenReturn("page");
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-
-        handler.handleProposeWrite(request, response);
-
-        verify(response).setStatus(HttpServletResponse.SC_ACCEPTED);
-        assertTrue(body.toString().contains("\"status\":\"accepted\""));
-        assertEquals(1L, context.apiIpfsPolicyAcceptedEnterpriseCid.get());
-        assertEquals(1L, context.apiAcceptedRequests.get());
-    }
-
-    @Test
-    public void testAKnownCidIndexedForItsBlobIsProposedAsABinaryReference() throws Exception {
-        String indexed = "ab".repeat(32);
-        String notIndexed = "cd".repeat(32);
-        String cid = "Qm" + "a".repeat(44);
-        org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore store =
-            new org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore();
-        org.apache.jackrabbit.oak.spi.state.NodeBuilder root = store.getRoot().builder();
-        root.child(":oak-chain-binaries").child("ab").child("ab").child(indexed).setProperty("cid", cid);
-        root.child(":oak-chain-binaries").child("ab").child("ab").child(indexed).setProperty("length", 40000L);
-        store.merge(root, org.apache.jackrabbit.oak.spi.commit.EmptyHook.INSTANCE,
-            org.apache.jackrabbit.oak.spi.commit.CommitInfo.EMPTY);
-
-        assertEquals(indexed + "#40000", proposedBlobIdForCid(store, cid, indexed, cid));
-        assertEquals("a CID the index records for another binary keeps the string reference", null,
-            proposedBlobIdForCid(store, "Qm" + "b".repeat(44), indexed, "Qm" + "b".repeat(44)));
-        assertEquals("a binary the index does not record keeps the string reference", null,
-            proposedBlobIdForCid(store, cid, notIndexed, cid));
-    }
-
-    private String proposedBlobIdForCid(NodeStore authoritative, String clientCid, String mappedBlobId,
-                                        String expectedCid) throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
-        BlockchainConfig.reset();
-        ServerContext context = readyContext();
-        context.setAuthoritativeNodeStore(authoritative);
-        context.blobStore = mock(BlobStore.class);
-        ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
-        context.proposalQueueManager = queueManager;
-        context.registeredClients.put("enterprise-1", new ClientRegistration("enterprise-1", "http://author-1:4502",
-            VALID_WALLET.toLowerCase(), ClientRegistration.CLIENT_TYPE_ENTERPRISE));
-        context.cidMappingService = mock(CidMappingService.class);
-        when(context.cidMappingService.getOakBlobId(clientCid)).thenReturn(Optional.of(mappedBlobId));
-        WriteProposalHandler handler = new WriteProposalHandler(context);
-        HttpServletRequest request = request();
-        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
-        when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
-        when(request.getParameter("ethereumTxHash")).thenReturn(VALID_TX_HASH);
-        when(request.getParameter("ipfsCid")).thenReturn(clientCid);
-        when(request.getParameter("message")).thenReturn("hello");
-        when(request.getParameter("contentType")).thenReturn("asset");
-
-        handler.handleProposeWrite(request, responseWithBody(new StringWriter()));
-
-        ArgumentCaptor<String> blobId = ArgumentCaptor.forClass(String.class);
-        verify(queueManager).queueProposal(anyString(), anyString(), anyString(), anyString(), anyString(),
-            anyString(), anyString(), blobId.capture(), anyString(), eq(expectedCid));
-        return blobId.getValue();
     }
 
     @Test
@@ -834,8 +681,7 @@ public class WriteProposalHandlerTest {
 
         ArgumentCaptor<String> paths = ArgumentCaptor.forClass(String.class);
         verify(queueManager, times(2)).queueProposal(
-            anyString(), anyString(), anyString(), paths.capture(), anyString(), anyString(), anyString(), nullable(String.class), anyString(), nullable(String.class)
-        );
+            anyString(), anyString(), anyString(), paths.capture(), anyString(), anyString(), anyString(), nullable(String.class), anyString());
         String first = paths.getAllValues().get(0);
         String second = paths.getAllValues().get(1);
         assertTrue(first, first.endsWith("/acme/content/page-1791134070821-3f2a9c1e"));
@@ -869,8 +715,7 @@ public class WriteProposalHandlerTest {
         verify(response).setStatus(HttpServletResponse.SC_ACCEPTED);
         ArgumentCaptor<String> path = ArgumentCaptor.forClass(String.class);
         verify(queueManager).queueProposal(anyString(), anyString(), eq(VALID_WALLET), path.capture(), anyString(),
-            anyString(), anyString(), nullable(String.class), anyString(),
-            nullable(String.class));
+            anyString(), anyString(), nullable(String.class), anyString());
         assertTrue(path.getValue(), path.getValue().startsWith(
             WalletPathUtil.getContentPath(FederationFixtures.NAMESPACE_A2, "acme") + "/page-"));
     }
@@ -895,7 +740,7 @@ public class WriteProposalHandlerTest {
         }
         verify(context.proposalQueueManager, times(0)).queueProposal(anyString(), anyString(), anyString(),
             anyString(), anyString(), anyString(), anyString(), nullable(String.class),
-            anyString(), nullable(String.class));
+            anyString());
     }
 
     @Test
@@ -929,8 +774,7 @@ public class WriteProposalHandlerTest {
         assertTrue(json, json.contains("\"appliedAt\":" + AppliedProposals.APPLIED_AT));
         assertEquals(1L, context.apiRejectedRequests.get());
         verify(queueManager, never()).queueProposal(anyString(), anyString(), anyString(), anyString(), anyString(),
-            anyString(), anyString(), nullable(String.class), anyString(),
-            nullable(String.class));
+            anyString(), anyString(), nullable(String.class), anyString());
     }
 
     @Test
@@ -988,9 +832,7 @@ public class WriteProposalHandlerTest {
         when(queueManager.queueProposal(
             anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(),
             org.mockito.ArgumentMatchers.nullable(String.class),
-            anyString(),
-            org.mockito.ArgumentMatchers.nullable(String.class)
-        )).thenThrow(new java.util.concurrent.RejectedExecutionException("queue_overloaded"));
+            anyString())).thenThrow(new java.util.concurrent.RejectedExecutionException("queue_overloaded"));
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -1021,9 +863,7 @@ public class WriteProposalHandlerTest {
         when(queueManager.queueProposal(
             anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(),
             org.mockito.ArgumentMatchers.nullable(String.class),
-            anyString(),
-            org.mockito.ArgumentMatchers.nullable(String.class)
-        )).thenReturn(new QueuedProposal(
+            anyString())).thenReturn(new QueuedProposal(
             "proposal-1",
             VALID_TX_HASH,
             System.currentTimeMillis(),
@@ -1059,9 +899,7 @@ public class WriteProposalHandlerTest {
         when(queueManager.queueProposal(
             anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(),
             org.mockito.ArgumentMatchers.nullable(String.class),
-            anyString(),
-            org.mockito.ArgumentMatchers.nullable(String.class)
-        )).thenReturn(new QueuedProposal(
+            anyString())).thenReturn(new QueuedProposal(
             "proposal-1",
             VALID_TX_HASH,
             System.currentTimeMillis(),
@@ -1087,21 +925,18 @@ public class WriteProposalHandlerTest {
     }
 
     @Test
-    public void validatorHostedBinaryCarriesTheIpfsCidDeterminedAtIngest() throws Exception {
+    public void validatorHostedBinaryIsQueuedWithTheBlobIdOfTheStoredBytes() throws Exception {
         System.setProperty("oak.blockchain.mode", "mock");
         System.setProperty("oak.proposal.validator.binary.upload.enabled", "true");
         BlockchainConfig.reset();
 
         ServerContext context = readyContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
-        IPFSDataStore ipfs = mock(IPFSDataStore.class);
-        DataStoreBlobStore blobStore = mock(DataStoreBlobStore.class);
-        when(blobStore.getDataStore()).thenReturn(ipfs);
+        BlobStore blobStore = mock(BlobStore.class);
         when(blobStore.writeBlob(any(java.io.InputStream.class), any(BlobOptions.class))).thenReturn("blob-1#3");
-        when(ipfs.getCID("blob-1#3")).thenReturn("bafyIngested");
         context.proposalQueueManager = queueManager;
         context.blobStore = blobStore;
-        context.blobStoreType = "ipfs";
+        context.blobStoreType = "aws";
         context.registeredClients.put("client-1", new ClientRegistration("client-1", "http://author", VALID_WALLET.toLowerCase()));
         HttpServletRequest request = request();
         when(request.getContentType()).thenReturn("multipart/form-data; boundary=test");
@@ -1111,8 +946,7 @@ public class WriteProposalHandlerTest {
         new WriteProposalHandler(context).handleProposeWrite(request, responseWithBody(new StringWriter()));
 
         verify(queueManager).queueProposal(
-            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), eq("blob-1#3"), anyString(), eq("bafyIngested"));
-        verify(ipfs, times(1)).getCID("blob-1#3");
+            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), eq("blob-1#3"), anyString());
     }
 
     @Test
@@ -1163,7 +997,7 @@ public class WriteProposalHandlerTest {
 
         verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
         verify(queueManager, never()).queueProposal(
-            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString(), nullable(String.class));
+            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString());
     }
 
     @Test
@@ -1179,7 +1013,7 @@ public class WriteProposalHandlerTest {
         context.blobStore = blobStore;
         context.registeredClients.put("client-1", new ClientRegistration("client-1", "http://author", VALID_WALLET.toLowerCase()));
         when(blobStore.writeBlob(any(java.io.InputStream.class), any(BlobOptions.class)))
-            .thenThrow(new java.io.IOException("IPFS unreachable"));
+            .thenThrow(new java.io.IOException("blob store unreachable"));
         HttpServletRequest request = request();
         when(request.getContentType()).thenReturn("multipart/form-data; boundary=test");
         Collection<Part> parts = multipartParts();
@@ -1192,7 +1026,7 @@ public class WriteProposalHandlerTest {
         verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
         assertTrue(body.toString().contains("binary_upload_failed"));
         verify(queueManager, never()).queueProposal(
-            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString(), nullable(String.class));
+            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString());
     }
 
     @Test
@@ -1209,8 +1043,7 @@ public class WriteProposalHandlerTest {
         context.registeredClients.put("client-1", new ClientRegistration("client-1", "http://author", VALID_WALLET.toLowerCase()));
         when(blobStore.writeBlob(any(), any(BlobOptions.class))).thenReturn("blob-1");
         when(queueManager.queueProposal(
-            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString(), nullable(String.class)
-        )).thenReturn(new QueuedProposal(
+            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString())).thenReturn(new QueuedProposal(
             "proposal-1",
             VALID_TX_HASH,
             System.currentTimeMillis(),

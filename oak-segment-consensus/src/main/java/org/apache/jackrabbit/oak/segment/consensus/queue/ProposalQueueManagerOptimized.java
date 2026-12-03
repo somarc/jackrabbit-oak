@@ -1174,10 +1174,9 @@ public class ProposalQueueManagerOptimized {
             String message,
             String signature,
             String blobId,
-            String mimeType,
-            String ipfsCid) {
+            String mimeType) {
         return queueProposal(proposalId, ethereumTxHash, walletAddress, path, contentType, message, signature,
-            ValidatorEarningsTracker.PaymentTier.STANDARD, blobId, mimeType, ipfsCid);
+            ValidatorEarningsTracker.PaymentTier.STANDARD, blobId, mimeType);
     }
 
     public QueuedProposal queueProposal(
@@ -1190,7 +1189,7 @@ public class ProposalQueueManagerOptimized {
             String signature,
             ValidatorEarningsTracker.PaymentTier tier) {
         return queueProposal(proposalId, ethereumTxHash, walletAddress, path, contentType, message, signature,
-            tier, null, null, null);
+            tier, null, null);
     }
 
     /**
@@ -1207,8 +1206,7 @@ public class ProposalQueueManagerOptimized {
             String signature,
             ValidatorEarningsTracker.PaymentTier tier,
             String blobId,
-            String mimeType,
-            String ipfsCid) {
+            String mimeType) {
         long epoch = resolveCurrentEpoch();
         CanonicalGenesisContent.requireMutable(walletAddress, path);
         enforceAdmissionCapacity();
@@ -1217,7 +1215,6 @@ public class ProposalQueueManagerOptimized {
         proposal.setContentType(contentType);
         proposal.setBlobId(blobId);
         proposal.setMimeType(mimeType);
-        proposal.setIpfsCid(ipfsCid);
         attachPayloadState(proposal, message, pendingCount);
         admit(proposal);
         log.debug("📥 Queued proposal {} for EVM verification in epoch {} (queue size: {})",
@@ -1617,8 +1614,7 @@ public class ProposalQueueManagerOptimized {
                             }
                         } else {
                             String resolvedMessage = resolveProposalMessage(proposal);
-                            log.debug("📝 Sending WRITE proposal (templateId 100) blobId={}, ipfsCid={}", 
-                                proposal.getBlobId(), proposal.getIpfsCid());
+                            log.debug("📝 Sending WRITE proposal (templateId 100) blobId={}", proposal.getBlobId());
                             if (raftAppendCallback.tryAppendProposalWithId(
                                 proposal.getProposalId(),
                                 proposal.getWalletAddress(),
@@ -1628,7 +1624,6 @@ public class ProposalQueueManagerOptimized {
                                 proposal.getSignature(),
                                 proposal.getBlobId(),
                                 proposal.getMimeType(),
-                                proposal.getIpfsCid(),
                                 auditMetadata
                             )) {
                                 sent = 1;

@@ -20,21 +20,17 @@ import java.io.File;
 import java.io.Closeable;
 import java.io.IOException;
 
-import org.apache.jackrabbit.oak.blob.cloud.ipfs.IPFSDataStore;
-import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendConfig;
 import org.apache.jackrabbit.oak.segment.consensus.federation.FederationConfig;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcScheduler;
 import org.apache.jackrabbit.oak.segment.consensus.mount.FederatedReadView;
 import org.apache.jackrabbit.oak.segment.consensus.mount.RemoteMounts;
-import org.apache.jackrabbit.oak.segment.consensus.service.ReplicatedBinaryIndex;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.file.InvalidFileStoreVersionException;
 import org.apache.jackrabbit.oak.segment.http.server.SegmentHttpServer;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
-import org.apache.jackrabbit.oak.segment.http.server.binary.CidMappingService;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.slf4j.Logger;
@@ -43,7 +39,15 @@ import org.slf4j.LoggerFactory;
 final class ServerInfrastructureInitializer {
 
     private static final Logger log = LoggerFactory.getLogger(ServerInfrastructureInitializer.class);
-    private final BlobStoreStartupCoordinator blobStoreStartupCoordinator = new BlobStoreStartupCoordinator();
+    private final BlobStoreStartupCoordinator blobStoreStartupCoordinator;
+
+    ServerInfrastructureInitializer() {
+        this(new BlobStoreStartupCoordinator());
+    }
+
+    ServerInfrastructureInitializer(BlobStoreStartupCoordinator blobStoreStartupCoordinator) {
+        this.blobStoreStartupCoordinator = blobStoreStartupCoordinator;
+    }
 
     InitializationResult initialize(File storeDir,
                                     int port,
@@ -54,7 +58,7 @@ final class ServerInfrastructureInitializer {
         log.info("Storage: segment={}, blob={}", storageConfig.getSegmentBackend(), storageConfig.getBlobBackend());
 
         BlobStoreStartupCoordinator.StartupResult blobStoreStartup =
-            blobStoreStartupCoordinator.initialize(storeDir, storageConfig, componentFactory);
+            blobStoreStartupCoordinator.initialize(storeDir, storageConfig);
         BlobStore blobStore = blobStoreStartup.blobStore();
         String blobStoreType = blobStoreStartup.blobStoreType();
 
@@ -63,7 +67,6 @@ final class ServerInfrastructureInitializer {
         NodeStore authoritativeNodeStore = storageRuntime.authoritativeNodeStore();
         NodeStore readViewNodeStore = storageRuntime.readViewNodeStore();
         Closeable readViewResources = storageRuntime.readViewResources();
-        attachReplicatedBinaryIndex(blobStore, authoritativeNodeStore);
 
         log.info("✅ Oak FileStore initialized");
         log.info("   - Store version: {}", fileStore.getHead().getRecordId());
@@ -84,19 +87,6 @@ final class ServerInfrastructureInitializer {
         log.info("✅ HTTP server initialized (not yet started)");
         return new InitializationResult(blobStoreType, blobStore, fileStore, authoritativeNodeStore, readViewNodeStore,
             readViewResources, httpServer, revisionGc);
-    }
-
-    /**
-     * Lets the IPFS DataStore resolve binaries stored through other validators' IPFS nodes from the
-     * replicated binary index.
-     */
-    static void attachReplicatedBinaryIndex(BlobStore blobStore, NodeStore authoritativeNodeStore) {
-        if (blobStore instanceof DataStoreBlobStore
-                && ((DataStoreBlobStore) blobStore).getDataStore() instanceof IPFSDataStore) {
-            ((IPFSDataStore) ((DataStoreBlobStore) blobStore).getDataStore())
-                .setCidResolver(new ReplicatedBinaryIndex(authoritativeNodeStore));
-            log.info("   - IPFS binaries stored by other validators resolve through the replicated binary index");
-        }
     }
 
     private SegmentHttpServer initializeHttpServer(File storeDir,
@@ -128,27 +118,7 @@ final class ServerInfrastructureInitializer {
         context.blobStoreType = blobStoreType;
         context.blobStore = blobStore;
 
-        if ("ipfs".equalsIgnoreCase(blobStoreType)) {
-            initializeCidMappingService(storeDir, componentFactory, context);
-        }
-
         return httpServer;
-    }
-
-    private void initializeCidMappingService(File storeDir,
-                                             GlobalStoreServerComponentFactory componentFactory,
-                                             ServerContext context) {
-        log.info("Initializing CID Mapping Service...");
-        try {
-            CidMappingService cidMappingService = componentFactory.createCidMappingService(storeDir.toPath());
-            context.cidMappingService = cidMappingService;
-            log.info("✅ CID Mapping Service initialized");
-            log.info("   - Maps Oak blob IDs ↔ IPFS CIDs");
-            log.info("   - Persistence: {}/cid-mappings.properties", storeDir.getAbsolutePath());
-            log.info("   - API: /api/cid/{oakBlobId} -> IPFS CID lookup");
-        } catch (Exception e) {
-            log.warn("⚠️  Failed to initialize CID Mapping Service: {}", e.getMessage());
-        }
     }
 
     record InitializationResult(String blobStoreType,

@@ -131,14 +131,10 @@ public class ExplorerApiHandler {
                         String value;
                         if (prop.getType() == Type.BINARY) {
                             long binarySize = prop.size();
-                            // Try to get blob ID which might be an IPFS CID
                             try {
                                 org.apache.jackrabbit.oak.api.Blob blob = prop.getValue(Type.BINARY);
                                 String blobId = blob.getContentIdentity();
-                                if (blobId != null && (blobId.startsWith("Qm") || blobId.startsWith("bafy"))) {
-                                    // IPFS CID detected!
-                                    value = "ipfs://" + blobId;
-                                } else if (blobId != null) {
+                                if (blobId != null) {
                                     value = "[Binary: " + binarySize + " bytes, id=" + blobId + "]";
                                 } else {
                                     value = "[Binary: " + binarySize + " bytes]";
@@ -169,8 +165,7 @@ public class ExplorerApiHandler {
     /**
      * Handle GET /api/blob/{blobId} - Stream binary from Oak BlobStore.
      * 
-     * <p>This endpoint allows streaming binaries that are stored in Oak BlobStore
-     * but don't have IPFS CID mappings yet. Useful for genesis content and testing.</p>
+     * <p>Streams a binary stored in this validator's Oak BlobStore. Useful for genesis content and testing.</p>
      * 
      * @param request HTTP request
      * @param response HTTP response
@@ -196,7 +191,7 @@ public class ExplorerApiHandler {
         try {
             blobStream = blobStore.getInputStream(blobId);
         } catch (Exception e) {
-            // Details stay in the log: signed URLs are shared, and the cause can name IPFS paths or nodes.
+            // Details stay in the log: signed URLs are shared, and the cause can name storage paths or hosts.
             boolean missing = isNotFound(e);
             log.warn("Cannot open blob {}: {}", blobId, e.toString());
             ApiErrorUtil.sendJsonError(response,

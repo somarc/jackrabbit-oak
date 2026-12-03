@@ -44,17 +44,6 @@ public final class ConsensusMetrics {
             .help("Number of validators currently responding to health checks")
             .register();
 
-    public static final Counter ipfsPolicyRejectionsTotal = Counter.build()
-            .name("oak_api_ipfs_policy_rejections_total")
-            .help("Total number of write rejections due to IPFS supply-chain policy enforcement")
-            .labelNames("reason")
-            .register();
-
-    public static final Counter enterpriseCidAcceptedTotal = Counter.build()
-            .name("oak_api_ipfs_enterprise_cid_accepted_total")
-            .help("Total number of enterprise client ipfsCid write requests accepted by policy checks")
-            .register();
-
     public static final Gauge mediaDriverCrashCount = Gauge.build()
             .name("oak_mediadriver_crash_count")
             .help("Number of MediaDriver crashes detected (resets on successful startup)")
@@ -88,14 +77,6 @@ public final class ConsensusMetrics {
     public static void updateLeaderStatus(boolean isCurrentlyLeader, long epoch) {
         isLeader.set(isCurrentlyLeader ? 1 : 0);
         leaderEpoch.set(epoch);
-    }
-
-    public static void recordIpfsPolicyRejection(String reason) {
-        ipfsPolicyRejectionsTotal.labels(reason == null ? "unknown" : reason).inc();
-    }
-
-    public static void recordEnterpriseCidAccepted() {
-        enterpriseCidAcceptedTotal.inc();
     }
 
     private ConsensusMetrics() {

@@ -21,7 +21,7 @@ the request:
 | `307` with `Location`, `code=wrong_leader` | This validator is a follower. Resend to the leader. Followers never forward. |
 | `503`, `code=leader_unknown`, `Retry-After: 1` | No leader is known yet. Retry. |
 | `503` | The cluster is unhealthy, including before genesis is verified on every member. |
-| `400` / `401` / `403` / `422` | Malformed fields, a failed signature check outside mock mode, a reserved or unregistered wallet, or an unusable `ipfsCid`. |
+| `400` / `401` / `403` / `422` | Malformed fields, a failed signature check outside mock mode, a reserved or unregistered wallet, or a removed binary reference (`ipfsCid`, `intentToken`: `400 binary_reference_unsupported`). |
 | `409`, `code=duplicate_proposal` | The `proposalId` has already taken effect (`answeredFrom=replicated-state`, with its `path`, `kind` and `appliedAt`) or is still in flight on this leader (`answeredFrom=leader-queue`). Poll its status instead of resending. |
 | `202 Accepted` | Queued on the leader. **Not yet committed.** |
 

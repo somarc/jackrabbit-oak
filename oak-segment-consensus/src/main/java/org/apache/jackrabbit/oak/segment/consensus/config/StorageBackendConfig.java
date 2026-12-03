@@ -16,11 +16,17 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.config;
 
+import java.nio.file.Paths;
+
 /**
  * Resolves storage backend selection and per-backend connection parameters
  * at validator startup. Extends ADR 082's configuration model with an
  * {@code aws} segment and blob backend alongside the existing {@code local}
  * and {@code azure} options (ADR 089).
+ *
+ * <p>The blob backend is required: {@code file} (one directory shared by every
+ * validator of a cluster on one host), {@code aws} (Amazon S3, Cloudflare R2 or any
+ * S3-compatible store through {@code oak.blob.aws.endpoint}) or {@code azure}.
  *
  * <p>Config precedence: OSGi override → system property → environment variable → default.
  */
@@ -28,7 +34,7 @@ public final class StorageBackendConfig {
 
     public enum SegmentBackend { LOCAL, AZURE, AWS }
 
-    public enum BlobBackend { IPFS, AZURE, AWS }
+    public enum BlobBackend { FILE, AZURE, AWS }
 
     // ── segment backend ──────────────────────────────────────────────────────
 
@@ -49,21 +55,8 @@ public final class StorageBackendConfig {
 
     private final BlobBackend blobBackend;
 
-    // ipfs
-    private final String blobIpfsEndpoint;
-    private final String blobIpfsAuthorization; // null = none; never logged
-    private final int blobIpfsConnectTimeoutMs;
-    private final int blobIpfsRequestTimeoutMs;
-    private final int blobIpfsMaxAttempts;
-    private final String blobIpfsClusterEndpoint; // null = no replication
-    private final String blobIpfsClusterAuthorization; // null = none; never logged
-    private final int blobIpfsClusterReplicationMin;
-    private final int blobIpfsClusterReplicationMax;
-    private final int blobIpfsClusterPinTimeoutMs;
-    private final boolean blobIpfsClusterUnpinOnDelete;
-    private final String blobIpfsEncryptionKeys; // null = plaintext; never logged
-    private final String blobIpfsNetworkPolicy; // off | warn | private
-    private final String blobIpfsSwarmProbeAddress; // null = no wire probe
+    // file
+    private final String blobFilePath;
 
     // azure
     private final String blobAzureConnectionString;
@@ -73,6 +66,8 @@ public final class StorageBackendConfig {
     private final String blobAwsBucket;
     private final String blobAwsRegion;
     private final String blobAwsEndpoint; // empty = production
+    private final String blobAwsAccessKeyId; // null = AWS SDK default credentials chain
+    private final String blobAwsSecretAccessKey; // null = AWS SDK default credentials chain; never logged
 
     private StorageBackendConfig(Builder b) {
         this.segmentBackend = b.segmentBackend;
@@ -84,25 +79,14 @@ public final class StorageBackendConfig {
         this.segmentAwsDynamoTable = b.segmentAwsDynamoTable;
         this.segmentAwsEndpoint = b.segmentAwsEndpoint;
         this.blobBackend = b.blobBackend;
-        this.blobIpfsEndpoint = b.blobIpfsEndpoint;
-        this.blobIpfsAuthorization = b.blobIpfsAuthorization;
-        this.blobIpfsConnectTimeoutMs = b.blobIpfsConnectTimeoutMs;
-        this.blobIpfsRequestTimeoutMs = b.blobIpfsRequestTimeoutMs;
-        this.blobIpfsMaxAttempts = b.blobIpfsMaxAttempts;
-        this.blobIpfsClusterEndpoint = b.blobIpfsClusterEndpoint;
-        this.blobIpfsClusterAuthorization = b.blobIpfsClusterAuthorization;
-        this.blobIpfsClusterReplicationMin = b.blobIpfsClusterReplicationMin;
-        this.blobIpfsClusterReplicationMax = b.blobIpfsClusterReplicationMax;
-        this.blobIpfsClusterPinTimeoutMs = b.blobIpfsClusterPinTimeoutMs;
-        this.blobIpfsClusterUnpinOnDelete = b.blobIpfsClusterUnpinOnDelete;
-        this.blobIpfsEncryptionKeys = b.blobIpfsEncryptionKeys;
-        this.blobIpfsNetworkPolicy = b.blobIpfsNetworkPolicy;
-        this.blobIpfsSwarmProbeAddress = b.blobIpfsSwarmProbeAddress;
+        this.blobFilePath = b.blobFilePath;
         this.blobAzureConnectionString = b.blobAzureConnectionString;
         this.blobAzureContainer = b.blobAzureContainer;
         this.blobAwsBucket = b.blobAwsBucket;
         this.blobAwsRegion = b.blobAwsRegion;
         this.blobAwsEndpoint = b.blobAwsEndpoint;
+        this.blobAwsAccessKeyId = b.blobAwsAccessKeyId;
+        this.blobAwsSecretAccessKey = b.blobAwsSecretAccessKey;
     }
 
     /**
@@ -145,41 +129,24 @@ public final class StorageBackendConfig {
         }
 
         // ── blob backend ─────────────────────────────────────────────────────
-        // Legacy BLOBSTORE_TYPE / blobstore.type is aliased to oak.blob.backend for compat.
-        String blobRaw = RuntimeConfigValueResolver.readString(
-            "oak.blob.backend", "OAK_BLOB_BACKEND",
-            RuntimeConfigValueResolver.readString("blobstore.type", "BLOBSTORE_TYPE", "ipfs"));
+        String blobRaw = RuntimeConfigValueResolver.readString("oak.blob.backend", "OAK_BLOB_BACKEND", null);
+        if (!RuntimeConfigValueResolver.hasText(blobRaw)) {
+            throw new IllegalStateException(
+                "oak.blob.backend (OAK_BLOB_BACKEND) is required: file (one host), aws (Amazon S3, Cloudflare R2, "
+                + "S3-compatible) or azure. The legacy blobstore.type / BLOBSTORE_TYPE setting is no longer read.");
+        }
         b.blobBackend = parseBlobBackend(blobRaw);
 
-        if (b.blobBackend == BlobBackend.IPFS) {
-            b.blobIpfsEndpoint = RuntimeConfigValueResolver.readString(
-                "ipfs.api.endpoint", "IPFS_API_ENDPOINT", "/ip4/127.0.0.1/tcp/5001");
-            String authorization = RuntimeConfigValueResolver.readString(
-                "ipfs.api.authorization", "IPFS_API_AUTHORIZATION", null);
-            b.blobIpfsAuthorization = RuntimeConfigValueResolver.hasText(authorization) ? authorization.trim() : null;
-            b.blobIpfsConnectTimeoutMs = RuntimeConfigValueResolver.readInt(
-                "ipfs.api.connect-timeout-ms", "IPFS_API_CONNECT_TIMEOUT_MS", 10_000);
-            b.blobIpfsRequestTimeoutMs = RuntimeConfigValueResolver.readInt(
-                "ipfs.api.request-timeout-ms", "IPFS_API_REQUEST_TIMEOUT_MS", 60_000);
-            b.blobIpfsMaxAttempts = RuntimeConfigValueResolver.readInt(
-                "ipfs.api.max-attempts", "IPFS_API_MAX_ATTEMPTS", 3);
-            b.blobIpfsClusterEndpoint = textOrNull(RuntimeConfigValueResolver.readString(
-                "ipfs.cluster.endpoint", "IPFS_CLUSTER_ENDPOINT", null));
-            b.blobIpfsClusterAuthorization = textOrNull(RuntimeConfigValueResolver.readString(
-                "ipfs.cluster.authorization", "IPFS_CLUSTER_AUTHORIZATION", null));
-            b.blobIpfsClusterReplicationMin = RuntimeConfigValueResolver.readInt(
-                "ipfs.cluster.replication-min", "IPFS_CLUSTER_REPLICATION_MIN", 2);
-            b.blobIpfsClusterReplicationMax = RuntimeConfigValueResolver.readInt(
-                "ipfs.cluster.replication-max", "IPFS_CLUSTER_REPLICATION_MAX", 3);
-            b.blobIpfsClusterPinTimeoutMs = RuntimeConfigValueResolver.readInt(
-                "ipfs.cluster.pin-timeout-ms", "IPFS_CLUSTER_PIN_TIMEOUT_MS", 120_000);
-            b.blobIpfsClusterUnpinOnDelete = b.blobIpfsClusterEndpoint != null && readUnpinOnDelete();
-            b.blobIpfsEncryptionKeys = textOrNull(RuntimeConfigValueResolver.readString(
-                "ipfs.encryption.keys", "IPFS_ENCRYPTION_KEYS", null));
-            b.blobIpfsNetworkPolicy = RuntimeConfigValueResolver.readString(
-                "ipfs.network.policy", "IPFS_NETWORK_POLICY", "warn").trim();
-            b.blobIpfsSwarmProbeAddress = textOrNull(RuntimeConfigValueResolver.readString(
-                "ipfs.swarm.probe-address", "IPFS_SWARM_PROBE_ADDRESS", null));
+        if (b.blobBackend == BlobBackend.FILE) {
+            b.blobFilePath = requireParam(
+                "oak.blob.file.path", "OAK_BLOB_FILE_PATH",
+                "oak.blob.backend=file requires OAK_BLOB_FILE_PATH").trim();
+            // Every validator of the cluster must resolve the same directory, whatever its working directory.
+            if (!Paths.get(b.blobFilePath).isAbsolute()) {
+                throw new IllegalStateException(
+                    "oak.blob.file.path must be an absolute path shared by every validator of the cluster: "
+                    + b.blobFilePath);
+            }
         }
 
         if (b.blobBackend == BlobBackend.AZURE) {
@@ -199,6 +166,14 @@ public final class StorageBackendConfig {
                 "oak.blob.aws.region", "OAK_BLOB_AWS_REGION", "us-east-1");
             b.blobAwsEndpoint = RuntimeConfigValueResolver.readString(
                 "oak.blob.aws.endpoint", "OAK_BLOB_AWS_ENDPOINT", "");
+            b.blobAwsAccessKeyId = textOrNull(RuntimeConfigValueResolver.readString(
+                "oak.blob.aws.access-key-id", "OAK_BLOB_AWS_ACCESS_KEY_ID", null));
+            b.blobAwsSecretAccessKey = textOrNull(RuntimeConfigValueResolver.readString(
+                "oak.blob.aws.secret-access-key", "OAK_BLOB_AWS_SECRET_ACCESS_KEY", null));
+            if ((b.blobAwsAccessKeyId == null) != (b.blobAwsSecretAccessKey == null)) {
+                throw new IllegalStateException("OAK_BLOB_AWS_ACCESS_KEY_ID and OAK_BLOB_AWS_SECRET_ACCESS_KEY "
+                    + "must be set together; leave both unset to use the AWS SDK default credentials chain");
+            }
         }
 
         // ── cross-backend coherence check ────────────────────────────────────
@@ -212,7 +187,7 @@ public final class StorageBackendConfig {
             throw new IllegalStateException(
                 "Mixed-cloud storage is not supported: oak.segment.backend=" + segRaw
                 + " with oak.blob.backend=" + blobRaw + ". "
-                + "Use azure+azure, aws+aws, azure+ipfs, aws+ipfs, or local+ipfs.");
+                + "Use azure+azure, aws+aws, local+aws, or local+azure.");
         }
 
         return new StorageBackendConfig(b);
@@ -236,39 +211,7 @@ public final class StorageBackendConfig {
 
     public BlobBackend getBlobBackend() { return blobBackend; }
 
-    public String getBlobIpfsEndpoint() { return blobIpfsEndpoint; }
-    public String getBlobIpfsAuthorization() { return blobIpfsAuthorization; }
-    public int getBlobIpfsConnectTimeoutMs() { return blobIpfsConnectTimeoutMs; }
-    public int getBlobIpfsRequestTimeoutMs() { return blobIpfsRequestTimeoutMs; }
-    public int getBlobIpfsMaxAttempts() { return blobIpfsMaxAttempts; }
-    public String getBlobIpfsClusterEndpoint() { return blobIpfsClusterEndpoint; }
-    public String getBlobIpfsClusterAuthorization() { return blobIpfsClusterAuthorization; }
-    public int getBlobIpfsClusterReplicationMin() { return blobIpfsClusterReplicationMin; }
-    public int getBlobIpfsClusterReplicationMax() { return blobIpfsClusterReplicationMax; }
-    public int getBlobIpfsClusterPinTimeoutMs() { return blobIpfsClusterPinTimeoutMs; }
-    public boolean isBlobIpfsClusterUnpinOnDelete() { return blobIpfsClusterUnpinOnDelete; }
-
-    /**
-     * True when binary GC deletes may unpin IPFS Cluster pins: an IPFS Cluster is configured and
-     * {@code ipfs.cluster.unpin-on-delete} is {@code true}. Enable it only when the IPFS Cluster serves this
-     * enterprise cluster alone, because cluster pins have no owner.
-     */
-    public static boolean ipfsClusterUnpinOnDeleteFromRuntime() {
-        return textOrNull(RuntimeConfigValueResolver.readString(
-            "ipfs.cluster.endpoint", "IPFS_CLUSTER_ENDPOINT", null)) != null && readUnpinOnDelete();
-    }
-
-    private static boolean readUnpinOnDelete() {
-        String raw = RuntimeConfigValueResolver.readString(
-            "ipfs.cluster.unpin-on-delete", "IPFS_CLUSTER_UNPIN_ON_DELETE", "false").trim();
-        if (!"true".equalsIgnoreCase(raw) && !"false".equalsIgnoreCase(raw)) {
-            throw new IllegalStateException("ipfs.cluster.unpin-on-delete must be true or false, not \"" + raw + "\"");
-        }
-        return Boolean.parseBoolean(raw);
-    }
-    public String getBlobIpfsEncryptionKeys() { return blobIpfsEncryptionKeys; }
-    public String getBlobIpfsNetworkPolicy() { return blobIpfsNetworkPolicy; }
-    public String getBlobIpfsSwarmProbeAddress() { return blobIpfsSwarmProbeAddress; }
+    public String getBlobFilePath() { return blobFilePath; }
 
     public String getBlobAzureConnectionString() { return blobAzureConnectionString; }
     public String getBlobAzureContainer() { return blobAzureContainer; }
@@ -279,6 +222,8 @@ public final class StorageBackendConfig {
     public boolean hasBlobAwsEndpointOverride() {
         return blobAwsEndpoint != null && !blobAwsEndpoint.isEmpty();
     }
+    public String getBlobAwsAccessKeyId() { return blobAwsAccessKeyId; }
+    public String getBlobAwsSecretAccessKey() { return blobAwsSecretAccessKey; }
 
     // ── helpers ──────────────────────────────────────────────────────────────
 
@@ -294,11 +239,11 @@ public final class StorageBackendConfig {
 
     private static BlobBackend parseBlobBackend(String raw) {
         switch (raw.toLowerCase().trim()) {
-            case "ipfs":  return BlobBackend.IPFS;
+            case "file":  return BlobBackend.FILE;
             case "azure": return BlobBackend.AZURE;
             case "aws":   return BlobBackend.AWS;
             default: throw new IllegalStateException(
-                "Unknown oak.blob.backend value: \"" + raw + "\". Use ipfs, azure, or aws.");
+                "Unknown oak.blob.backend value: \"" + raw + "\". Use file, aws (S3, Cloudflare R2) or azure.");
         }
     }
 
@@ -324,24 +269,13 @@ public final class StorageBackendConfig {
         String segmentAwsDynamoTable;
         String segmentAwsEndpoint;
         BlobBackend blobBackend;
-        String blobIpfsEndpoint;
-        String blobIpfsAuthorization;
-        int blobIpfsConnectTimeoutMs;
-        int blobIpfsRequestTimeoutMs;
-        int blobIpfsMaxAttempts;
-        String blobIpfsClusterEndpoint;
-        String blobIpfsClusterAuthorization;
-        int blobIpfsClusterReplicationMin;
-        int blobIpfsClusterReplicationMax;
-        int blobIpfsClusterPinTimeoutMs;
-        boolean blobIpfsClusterUnpinOnDelete;
-        String blobIpfsEncryptionKeys;
-        String blobIpfsNetworkPolicy;
-        String blobIpfsSwarmProbeAddress;
+        String blobFilePath;
         String blobAzureConnectionString;
         String blobAzureContainer;
         String blobAwsBucket;
         String blobAwsRegion;
         String blobAwsEndpoint;
+        String blobAwsAccessKeyId;
+        String blobAwsSecretAccessKey;
     }
 }

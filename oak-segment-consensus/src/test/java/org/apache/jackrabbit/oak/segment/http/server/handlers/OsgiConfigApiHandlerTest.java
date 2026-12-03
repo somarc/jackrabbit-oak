@@ -41,6 +41,7 @@ public class OsgiConfigApiHandlerTest {
     private static final String PROP_BIND_HOST = "http.bind.host";
     private static final String PROP_SAFETY = "oak.consensus.safety.enabled";
     private static final String PROP_SEGMENT_BACKEND = "oak.segment.backend";
+    private static final String PROP_BLOB_BACKEND = "oak.blob.backend";
 
     private final OsgiConfigApiHandler handler = new OsgiConfigApiHandler();
 
@@ -53,6 +54,7 @@ public class OsgiConfigApiHandlerTest {
         System.clearProperty(PROP_BIND_HOST);
         System.clearProperty(PROP_SAFETY);
         System.clearProperty(PROP_SEGMENT_BACKEND);
+        System.clearProperty(PROP_BLOB_BACKEND);
     }
 
     @Test
@@ -137,13 +139,23 @@ public class OsgiConfigApiHandlerTest {
         System.setProperty(PROP_BIND_HOST, "127.0.0.1");
         System.setProperty(PROP_SAFETY, "false");
         System.setProperty(PROP_SEGMENT_BACKEND, "azure");
+        System.setProperty(PROP_BLOB_BACKEND, "azure");
 
         Map<String, Object> values = flatten(handler.buildComponents());
 
         assertEquals("127.0.0.1", values.get("nodeRuntimeTuning.http_bind_host"));
         assertEquals(false, values.get("nodeRuntimeTuning.consensus_safety_enabled"));
         assertEquals("invalid", values.get("nodeRuntimeTuning.segment_backend"));
+        assertEquals("invalid", values.get("nodeRuntimeTuning.blob_backend"));
         assertEquals(false, values.get("nodeRuntimeTuning.sharding_enabled"));
+    }
+
+    @Test
+    public void testUnconfiguredBlobBackendIsReportedAsUnsetRatherThanInvalid() {
+        Map<String, Object> values = flatten(handler.buildComponents());
+
+        assertEquals("local", values.get("nodeRuntimeTuning.segment_backend"));
+        assertEquals("", values.get("nodeRuntimeTuning.blob_backend"));
     }
 
     private int effectiveKeyCount() {

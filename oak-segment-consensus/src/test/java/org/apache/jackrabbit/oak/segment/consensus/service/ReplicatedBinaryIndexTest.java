@@ -16,11 +16,12 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.service;
 
-import org.apache.jackrabbit.oak.blob.cloud.ipfs.CidResolver;
+import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
 import org.apache.jackrabbit.oak.spi.commit.EmptyHook;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
+import org.apache.jackrabbit.oak.spi.state.NodeState;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -31,53 +32,51 @@ import static org.junit.Assert.assertTrue;
 public class ReplicatedBinaryIndexTest {
 
     private static final String ID = "0123456789abcdef".repeat(4);
-    private static final String CID_V0 = "Qma7P9KW6iSj5e9J6b4HSzAtzmy9WS69YsxNKktQX88H4i";
-    private static final String CID_V1 = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
 
     @Test
-    public void testRecordedEntryResolves() throws Exception {
+    public void testRecordedEntryKeepsItsLength() throws Exception {
         MemoryNodeStore store = new MemoryNodeStore();
-        record(store, ID + "#762228", CID_V0);
+        record(store, ID + "#762228");
 
-        ReplicatedBinaryIndex index = new ReplicatedBinaryIndex(store);
-        assertEquals(new CidResolver.Resolution(CID_V0, 762228), index.resolve(ID));
-        assertTrue(store.getRoot().getChildNode(ReplicatedBinaryIndex.ROOT).getChildNode("01").getChildNode("23")
-            .hasChildNode(ID));
-        assertNull(index.resolve("f".repeat(64)));
-        assertNull(index.resolve("../escape"));
+        assertTrue(ReplicatedBinaryIndex.contains(store.getRoot(), ID));
+        assertEquals(762228L, (long) entry(store.getRoot(), ID).getProperty(ReplicatedBinaryIndex.LENGTH)
+            .getValue(Type.LONG));
+        assertFalse(ReplicatedBinaryIndex.contains(store.getRoot(), "f".repeat(64)));
+        assertFalse(ReplicatedBinaryIndex.contains(store.getRoot(), "../escape"));
     }
 
     @Test
     public void testLaterEntryReplacesEarlierAndLengthIsOptional() throws Exception {
         MemoryNodeStore store = new MemoryNodeStore();
-        record(store, ID + "#5", CID_V0);
-        record(store, ID, CID_V1);
+        record(store, ID + "#5");
+        record(store, ID);
 
-        assertEquals(new CidResolver.Resolution(CID_V1, -1), new ReplicatedBinaryIndex(store).resolve(ID));
+        assertTrue(ReplicatedBinaryIndex.contains(store.getRoot(), ID));
+        assertFalse(entry(store.getRoot(), ID).hasProperty(ReplicatedBinaryIndex.LENGTH));
     }
 
     @Test
-    public void testOnlySha256IdentifiersAndWellFormedCidsAreRecorded() throws Exception {
+    public void testOnlySha256IdentifiersAreRecorded() throws Exception {
         NodeBuilder root = new MemoryNodeStore().getRoot().builder();
 
-        ReplicatedBinaryIndex.record(root, "blob-1#3", CID_V0);
-        ReplicatedBinaryIndex.record(root, "0x0102030405", CID_V0);
-        ReplicatedBinaryIndex.record(root, ID.toUpperCase() + "#3", CID_V0);
-        ReplicatedBinaryIndex.record(root, ID + "#3", "");
-        ReplicatedBinaryIndex.record(root, ID + "#3", "../../etc");
+        ReplicatedBinaryIndex.record(root, "blob-1#3");
+        ReplicatedBinaryIndex.record(root, "0x0102030405");
+        ReplicatedBinaryIndex.record(root, ID.toUpperCase() + "#3");
         assertFalse(root.hasChildNode(ReplicatedBinaryIndex.ROOT));
 
-        ReplicatedBinaryIndex.record(root, ID + "#notanumber", CID_V0);
+        ReplicatedBinaryIndex.record(root, ID + "#notanumber");
         assertTrue(root.getChildNode(ReplicatedBinaryIndex.ROOT).getChildNode("01").getChildNode("23")
-            .getChildNode(ID).hasProperty(ReplicatedBinaryIndex.CID));
+            .hasChildNode(ID));
+        assertFalse(root.getChildNode(ReplicatedBinaryIndex.ROOT).getChildNode("01").getChildNode("23")
+            .getChildNode(ID).hasProperty(ReplicatedBinaryIndex.LENGTH));
     }
 
     @Test
     public void testStampsMarkTheLastReferenceAndUnstampedEntriesReadAsZero() throws Exception {
         MemoryNodeStore store = new MemoryNodeStore();
         String other = "fe".repeat(32);
-        record(store, ID + "#5", CID_V0);
-        record(store, other + "#5", CID_V1);
+        record(store, ID + "#5");
+        record(store, other + "#5");
         NodeBuilder root = store.getRoot().builder();
         ReplicatedBinaryIndex.stamp(root, ID + "#5", new AppliedLogPosition(640, 0, 2), 7_000L);
         ReplicatedBinaryIndex.stamp(root, "ab".repeat(32), new AppliedLogPosition(640, 0, 2), 7_000L);
@@ -104,8 +103,8 @@ public class ReplicatedBinaryIndexTest {
     public void testReleaseRemovesOnlyEntriesLastReferencedBeforeTheMark() throws Exception {
         MemoryNodeStore store = new MemoryNodeStore();
         String sibling = ID.substring(0, 4) + "f".repeat(60);
-        record(store, ID + "#5", CID_V0);
-        record(store, sibling + "#5", CID_V1);
+        record(store, ID + "#5");
+        record(store, sibling + "#5");
         NodeBuilder root = store.getRoot().builder();
         ReplicatedBinaryIndex.stamp(root, sibling, new AppliedLogPosition(900, 0, 1), 1L);
         assertFalse("referenced at the mark", ReplicatedBinaryIndex.release(root, sibling, 900));
@@ -118,7 +117,7 @@ public class ReplicatedBinaryIndexTest {
         assertFalse("empty fan-out nodes are pruned", root.getChildNode(ReplicatedBinaryIndex.ROOT).hasChildNode("01"));
         store.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
 
-        assertNull(new ReplicatedBinaryIndex(store).resolve(ID));
+        assertFalse(ReplicatedBinaryIndex.contains(store.getRoot(), ID));
     }
 
     @Test
@@ -130,9 +129,14 @@ public class ReplicatedBinaryIndexTest {
         assertFalse(ReplicatedBinaryIndex.isIdentifier(null));
     }
 
-    private static void record(MemoryNodeStore store, String blobId, String cid) throws Exception {
+    private static void record(MemoryNodeStore store, String blobId) throws Exception {
         NodeBuilder root = store.getRoot().builder();
-        ReplicatedBinaryIndex.record(root, blobId, cid);
+        ReplicatedBinaryIndex.record(root, blobId);
         store.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
+    }
+
+    private static NodeState entry(NodeState root, String identifier) {
+        return root.getChildNode(ReplicatedBinaryIndex.ROOT).getChildNode(identifier.substring(0, 2))
+            .getChildNode(identifier.substring(2, 4)).getChildNode(identifier);
     }
 }

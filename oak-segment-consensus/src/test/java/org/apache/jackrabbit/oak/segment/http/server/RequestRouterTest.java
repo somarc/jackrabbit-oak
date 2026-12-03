@@ -40,7 +40,6 @@ import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfi
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.binary.BlobUrlSigner;
-import org.apache.jackrabbit.oak.segment.http.server.binary.CidMappingService;
 import org.apache.jackrabbit.oak.segment.http.server.model.ClientRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.model.ValidatorRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.sse.ContentEvent;
@@ -80,6 +79,7 @@ import java.util.UUID;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -118,18 +118,12 @@ public class RequestRouterTest {
             Path storeDirectory = Files.createTempDirectory("router-close-owned-services");
             try {
                 ServerContext context = newContext(mock(NodeStore.class), storeDirectory);
-                context.cidMappingService = new CidMappingService(storeDirectory);
                 RequestRouter router = new RequestRouter(context);
-
-                context.cidMappingService.registerMapping(
-                    "ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442#22216",
-                    "Qmf4F3CWU6Ly958TFiR8BRP18gwvW3Xsj2yXu5DqkonWc3"
-                );
+                assertNotNull(context.eventBroadcaster);
 
                 router.close();
 
                 assertNull(context.eventBroadcaster);
-                assertNull(context.cidMappingService);
             } finally {
                 deleteRecursively(storeDirectory);
             }
@@ -383,7 +377,8 @@ public class RequestRouterTest {
 
     /**
      * The paid-GC market and the fragmentation tracker that priced it were removed with their routes;
-     * {@code GET /v1/gc/status} came back as a read-only report of member-local GC.
+     * {@code GET /v1/gc/status} came back as a read-only report of member-local GC. The IPFS CID, lazy-upload
+     * and IPFS ops routes were removed with IPFS.
      */
     @Test
     public void testRetiredGcAndFragmentationRoutesReturn404() throws Exception {
@@ -404,6 +399,16 @@ public class RequestRouterTest {
                 {"GET", "/v1/fragmentation/metrics"},
                 {"GET", "/v1/fragmentation/metrics/0xwallet"},
                 {"GET", "/v1/fragmentation/top"},
+                // IPFS binary references and the lazy-upload flow, removed with IPFS
+                {"GET", "/api/cid/stats"},
+                {"GET", "/api/cid/ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442#22216"},
+                {"GET", "/api/cid/gateway/ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442"},
+                {"GET", "/api/cid/reverse/Qmf4F3CWU6Ly958TFiR8BRP18gwvW3Xsj2yXu5DqkonWc3"},
+                {"POST", "/v1/binary/declare-intent"},
+                {"GET", "/v1/binary/check-intent/intent-1"},
+                {"POST", "/v1/binary/complete-upload"},
+                {"GET", "/v1/ops/ipfs/health"},
+                {"GET", "/v1/ops/ipfs/verify"},
             };
             for (String[] route : retired) {
                 HttpServletRequest request = request(route[0], route[1]);
@@ -883,123 +888,6 @@ public class RequestRouterTest {
                     "\"proposalId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\""));
                 assertTrue(body.toString().contains("\"type\":\"DELETE\""));
                 assertTrue(body.toString().contains("\"status\":\"accepted\""));
-            } finally {
-                deleteRecursively(storeDirectory);
-            }
-        });
-    }
-
-    @Test
-    public void testCidStatsRouteReturnsMappingStats() throws Exception {
-        withRoutingProperties(true, () -> {
-            Path storeDirectory = Files.createTempDirectory("router-cid-stats");
-            try {
-                ServerContext context = newContext(mock(NodeStore.class), storeDirectory);
-                context.cidMappingService = new CidMappingService(storeDirectory);
-                context.cidMappingService.registerMapping(
-                    "ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442#22216",
-                    "Qmf4F3CWU6Ly958TFiR8BRP18gwvW3Xsj2yXu5DqkonWc3"
-                );
-                try (RequestRouter router = new RequestRouter(context)) {
-                    HttpServletRequest request = request("GET", "/api/cid/stats");
-                    HttpServletResponse response = responseWithBody();
-
-                    router.route(request, response);
-
-                    verify(response).setStatus(HttpServletResponse.SC_OK);
-                    assertTrue(body.toString().contains("\"totalMappings\":1"));
-                    assertTrue(body.toString().contains("\"currentSize\":1"));
-                }
-            } finally {
-                deleteRecursively(storeDirectory);
-            }
-        });
-    }
-
-    @Test
-    public void testCidGatewayRouteRedirectsToTheConfiguredGatewayUrl() throws Exception {
-        withProperties(Map.of("ipfs.gateway.base", "https://gateway.example/ipfs/"), () -> withRoutingProperties(true, () -> {
-            Path storeDirectory = Files.createTempDirectory("router-cid-gateway");
-            try {
-                ServerContext context = newContext(mock(NodeStore.class), storeDirectory);
-                context.cidMappingService = new CidMappingService(storeDirectory);
-                context.cidMappingService.registerMapping(
-                    "ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442#22216",
-                    "Qmf4F3CWU6Ly958TFiR8BRP18gwvW3Xsj2yXu5DqkonWc3"
-                );
-                try (RequestRouter router = new RequestRouter(context)) {
-                    HttpServletRequest request = request(
-                        "GET",
-                        "/api/cid/gateway/ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442#22216"
-                    );
-                    when(request.getPathInfo()).thenReturn(
-                        "/api/cid/gateway/ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442#22216"
-                    );
-                    HttpServletResponse response = responseWithBody();
-
-                    router.route(request, response);
-
-                    verify(response).sendRedirect("https://gateway.example/ipfs/Qmf4F3CWU6Ly958TFiR8BRP18gwvW3Xsj2yXu5DqkonWc3");
-                }
-            } finally {
-                deleteRecursively(storeDirectory);
-            }
-        }));
-    }
-
-    @Test
-    public void testCidLookupRouteReturnsMappedCidPayload() throws Exception {
-        withRoutingProperties(true, () -> {
-            Path storeDirectory = Files.createTempDirectory("router-cid-lookup");
-            try {
-                ServerContext context = newContext(mock(NodeStore.class), storeDirectory);
-                context.cidMappingService = new CidMappingService(storeDirectory);
-                context.cidMappingService.registerMapping(
-                    "ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442#22216",
-                    "Qmf4F3CWU6Ly958TFiR8BRP18gwvW3Xsj2yXu5DqkonWc3"
-                );
-                try (RequestRouter router = new RequestRouter(context)) {
-                    HttpServletRequest request = request(
-                        "GET",
-                        "/api/cid/ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442#22216"
-                    );
-                    when(request.getPathInfo()).thenReturn(
-                        "/api/cid/ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442#22216"
-                    );
-                    HttpServletResponse response = responseWithBody();
-
-                    router.route(request, response);
-
-                    verify(response).setStatus(HttpServletResponse.SC_OK);
-                    assertTrue(body.toString().contains("\"ipfsCid\":\"Qmf4F3CWU6Ly958TFiR8BRP18gwvW3Xsj2yXu5DqkonWc3\""));
-                }
-            } finally {
-                deleteRecursively(storeDirectory);
-            }
-        });
-    }
-
-    @Test
-    public void testCidReverseLookupRouteReturnsOakBlobId() throws Exception {
-        withRoutingProperties(true, () -> {
-            Path storeDirectory = Files.createTempDirectory("router-cid-reverse");
-            try {
-                ServerContext context = newContext(mock(NodeStore.class), storeDirectory);
-                context.cidMappingService = new CidMappingService(storeDirectory);
-                context.cidMappingService.registerMapping(
-                    "ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442#22216",
-                    "Qmf4F3CWU6Ly958TFiR8BRP18gwvW3Xsj2yXu5DqkonWc3"
-                );
-                try (RequestRouter router = new RequestRouter(context)) {
-                    HttpServletRequest request = request("GET", "/api/cid/reverse/Qmf4F3CWU6Ly958TFiR8BRP18gwvW3Xsj2yXu5DqkonWc3");
-                    when(request.getPathInfo()).thenReturn("/api/cid/reverse/Qmf4F3CWU6Ly958TFiR8BRP18gwvW3Xsj2yXu5DqkonWc3");
-                    HttpServletResponse response = responseWithBody();
-
-                    router.route(request, response);
-
-                    verify(response).setStatus(HttpServletResponse.SC_OK);
-                    assertTrue(body.toString().contains("\"oakBlobId\":\"ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442\""));
-                }
             } finally {
                 deleteRecursively(storeDirectory);
             }

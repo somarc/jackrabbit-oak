@@ -16,15 +16,9 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.server;
 
-import java.nio.file.Path;
-
-import org.apache.jackrabbit.oak.blob.cloud.ipfs.IPFSDataStore;
-import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
-import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendConfig;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.SegmentHttpServer;
-import org.apache.jackrabbit.oak.segment.http.server.binary.CidMappingService;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.osgi.service.component.annotations.Component;
@@ -49,54 +43,8 @@ public final class DefaultGlobalStoreServerComponentFactory implements GlobalSto
     }
 
     @Override
-    public BlobStore createIpfsBlobStore(StorageBackendConfig config, java.io.File storeDir) throws Exception {
-        IPFSDataStore ipfsDataStore = new IPFSDataStore();
-        ipfsDataStore.setProperties(ipfsDataStoreProperties(config));
-        ipfsDataStore.setMinRecordLength(16 * 1024);
-        ipfsDataStore.init(storeDir.getAbsolutePath());
-        return new DataStoreBlobStore(ipfsDataStore);
-    }
-
-    /**
-     * The IPFS DataStore properties for this validator; see {@link IPFSDataStore#setProperties}.
-     */
-    static java.util.Properties ipfsDataStoreProperties(StorageBackendConfig config) {
-        java.util.Properties properties = new java.util.Properties();
-        properties.setProperty("ipfsApiEndpoint", config.getBlobIpfsEndpoint());
-        if (config.getBlobIpfsAuthorization() != null) {
-            properties.setProperty("ipfsApiAuthorization", config.getBlobIpfsAuthorization());
-        }
-        properties.setProperty("ipfsConnectTimeoutMillis", String.valueOf(config.getBlobIpfsConnectTimeoutMs()));
-        properties.setProperty("ipfsRequestTimeoutMillis", String.valueOf(config.getBlobIpfsRequestTimeoutMs()));
-        properties.setProperty("ipfsMaxAttempts", String.valueOf(config.getBlobIpfsMaxAttempts()));
-        if (config.getBlobIpfsClusterEndpoint() != null) {
-            properties.setProperty("ipfsClusterEndpoint", config.getBlobIpfsClusterEndpoint());
-            if (config.getBlobIpfsClusterAuthorization() != null) {
-                properties.setProperty("ipfsClusterAuthorization", config.getBlobIpfsClusterAuthorization());
-            }
-            properties.setProperty("ipfsClusterReplicationMin", String.valueOf(config.getBlobIpfsClusterReplicationMin()));
-            properties.setProperty("ipfsClusterReplicationMax", String.valueOf(config.getBlobIpfsClusterReplicationMax()));
-            properties.setProperty("ipfsClusterPinTimeoutMillis", String.valueOf(config.getBlobIpfsClusterPinTimeoutMs()));
-            properties.setProperty("ipfsClusterUnpinOnDelete", String.valueOf(config.isBlobIpfsClusterUnpinOnDelete()));
-        }
-        properties.setProperty("ipfsNetworkPolicy", config.getBlobIpfsNetworkPolicy());
-        if (config.getBlobIpfsSwarmProbeAddress() != null) {
-            properties.setProperty("ipfsSwarmProbeAddress", config.getBlobIpfsSwarmProbeAddress());
-        }
-        if (config.getBlobIpfsEncryptionKeys() != null) {
-            properties.setProperty("ipfsEncryptionKeys", config.getBlobIpfsEncryptionKeys());
-        }
-        return properties;
-    }
-
-    @Override
     public SegmentHttpServer createHttpServer(java.io.File storeDir, int port, FileStore fileStore, NodeStore nodeStore) {
         return new SegmentHttpServer(storeDir, port, fileStore, nodeStore);
-    }
-
-    @Override
-    public CidMappingService createCidMappingService(Path storeDir) throws Exception {
-        return new CidMappingService(storeDir);
     }
 
     @Override

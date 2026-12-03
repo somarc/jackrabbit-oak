@@ -93,7 +93,7 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
             proof(declaredTxHash, WALLET, CONTRACT, proposalId, "1", PaymentProof.ProposalKind.WRITE),
             queueManager -> queueManager.queueProposal(proposalId, declaredTxHash, WALLET,
                 WALLET_ROOT + "/content/page-binary", "page", "message", "",
-                ValidatorEarningsTracker.PaymentTier.STANDARD, "blob-1", "application/octet-stream", null),
+                ValidatorEarningsTracker.PaymentTier.STANDARD, "blob-1", "application/octet-stream"),
             "CAPABILITY_VALIDATOR_HOSTED_BINARY");
     }
 

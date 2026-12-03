@@ -231,7 +231,7 @@ public class EventBroadcaster {
      * Emit a binary upload event.
      */
     public void emitBinaryUpload(String path, String wallet, String organization,
-                                  String message, String ipfsCid, Long size, String mimeType) {
+                                  String message, String blobId, Long size, String mimeType) {
         ContentEvent event = ContentEvent.builder()
             .type(ContentEvent.EventType.BINARY)
             .action(ContentEvent.Action.WRITE)
@@ -239,7 +239,7 @@ public class EventBroadcaster {
             .wallet(wallet)
             .organization(organization)
             .message(message)
-            .ipfsCid(ipfsCid)
+            .blobId(blobId)
             .size(size)
             .contentType(mimeType)
             .build();

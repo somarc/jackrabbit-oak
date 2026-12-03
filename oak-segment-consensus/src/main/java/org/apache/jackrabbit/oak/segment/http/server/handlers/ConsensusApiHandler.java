@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Owns the write/delete application services that apply replicated mutations, and wires their
- * head, SSE, CID and durability callbacks. The consensus HTTP endpoints are
+ * head, SSE and durability callbacks. The consensus HTTP endpoints are
  * routed by {@link org.apache.jackrabbit.oak.segment.http.server.RequestRouter} to their own handlers.
  */
 public class ConsensusApiHandler implements AutoCloseable {
@@ -88,9 +88,9 @@ public class ConsensusApiHandler implements AutoCloseable {
                 
                 @Override
                 public void emitBinaryUpload(String path, String wallet, String org, 
-                                            String message, String ipfsCid, String mimeType) {
+                                            String message, String blobId, String mimeType) {
                     try {
-                        context.eventBroadcaster.emitBinaryUpload(path, wallet, org, message, ipfsCid, null, mimeType);
+                        context.eventBroadcaster.emitBinaryUpload(path, wallet, org, message, blobId, null, mimeType);
                     } catch (Exception e) {
                         log.debug("Failed to emit SSE binary event: {}", e.getMessage());
                     }
@@ -107,18 +107,6 @@ public class ConsensusApiHandler implements AutoCloseable {
             });
         }
         
-        // CID mapping callback
-        if (context.cidMappingService != null) {
-            writeApplicationService.setCidMappingCallback(blobId -> {
-                try {
-                    return context.cidMappingService.getCid(blobId).orElse(null);
-                } catch (Exception e) {
-                    log.debug("CID mapping lookup failed: {}", e.getMessage());
-                    return null;
-                }
-            });
-        }
-
         // Durability callbacks must tolerate late context wiring during startup.
         WriteApplicationService.DurabilityCallback durabilityCallback = new WriteApplicationService.DurabilityCallback() {
             @Override
@@ -188,11 +176,11 @@ public class ConsensusApiHandler implements AutoCloseable {
      */
     public void applyReplicatedWriteWithAuditMetadata(String walletAddress, String path, String contentType,
                                                       String message, String signature,
-                                                      String blobId, String mimeType, String ipfsCid,
+                                                      String blobId, String mimeType,
                                                       MutationAuditMetadata auditMetadata) {
         writeApplicationService.applyWriteWithAuditMetadata(
             walletAddress, path, contentType, message, signature,
-            blobId, mimeType, ipfsCid, auditMetadata
+            blobId, mimeType, auditMetadata
         );
     }
     

@@ -31,7 +31,7 @@ Genesis declares:
 - formats dates in UTC, with JCR `NAME`, `DATE`, and `BINARY` property types;
 - omits node-local gateway URLs, backend enablement flags, and BlobStore IDs;
 - stores the bundled image through the NodeStore, with a pinned byte SHA-256;
-- records `version=2.1.0`, `integrityFormat=oak-chain-genesis-v1`, and an
+- records `version=2.3.0`, `integrityFormat=oak-chain-genesis-v1`, and an
   `integrityDigest` over the entire zero-wallet subtree;
 - publishes the content shapes at `genesis/shapes` (records, claims, attestations,
   assets, receipts). Each shape carries a typed example record; the shapes change
@@ -93,11 +93,11 @@ Standalone replicated writes carry Aeron's command timestamp through immutable
 Legacy direct-call helpers retain a local-clock fallback; they are not the
 standalone replicated ingress path.
 
-A replicated write that carries a stored binary also records its blob identifier,
-CID and length under the hidden `/:oak-chain-binaries/<aa>/<bb>/<sha-256>` index.
+A replicated write that carries a stored binary also records its blob identifier
+and length under the hidden `/:oak-chain-binaries/<aa>/<bb>/<sha-256>` index.
 The entry is derived only from the proposal, so every member writes the same one;
-the first entry for an identifier is kept. Node-local gateway URLs are not part of
-this index. Each apply that stores or references an indexed binary also stamps the
+a later write of the same identifier rewrites its length. Each apply that stores a
+binary also stamps the
 entry with the entry's log position and Aeron timestamp (`refPosition`, `refTime`);
 a replicated `BINARY_RELEASE` removes only entries last referenced before its mark
 (see [GC-AND-PAID-DELETES.md](GC-AND-PAID-DELETES.md), section 4.4).
@@ -173,7 +173,7 @@ and protocol assertions remain part of the module suite.
 
 These changes do not claim to finish cluster-wide proposal-ID/intent idempotency,
 leader-transfer of the proposal ledger, transaction/GC correctness, complete
-snapshot restoration, independent IPFS durability, or production signed-intent and
+snapshot restoration, blob-store durability and recovery, or production signed-intent and
 EVM settlement. Keep those release gates explicit. A three-member deployment still
 needs tested leader/follower failure, quorum loss, preserved-store restart,
 replacement-member restore, and bounded soak evidence.

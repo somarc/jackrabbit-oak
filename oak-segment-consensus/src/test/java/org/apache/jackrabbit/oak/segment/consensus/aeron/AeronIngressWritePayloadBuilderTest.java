@@ -41,7 +41,6 @@ public class AeronIngressWritePayloadBuilderTest {
             "line1\nline2",
             "sig\tvalue",
             Integer.valueOf(7),
-            "bafy123",
             MutationAuditMetadata.write(null, null, "proposal-1", null, null, null, null)
         );
 
@@ -50,7 +49,7 @@ public class AeronIngressWritePayloadBuilderTest {
         assertTrue(encoded.json.contains("\"contentType\":\"page\""));
         assertTrue(encoded.json.contains("0xabc\\\\\\\"def"));
         assertTrue(encoded.json.contains("line1\\nline2"));
-        assertTrue(encoded.json.contains("\"ipfsCid\":\"bafy123\""));
+        assertFalse(encoded.json.contains("\"ipfsCid\""));
         assertTrue(encoded.json.contains("\"operation\":\"WRITE\""));
         assertTrue(encoded.json.contains("\"proposalId\":\"proposal-1\""));
         assertPayloadMatches(encoded);
@@ -65,7 +64,6 @@ public class AeronIngressWritePayloadBuilderTest {
             "body",
             "sig",
             Integer.valueOf(5),
-            "cid-1",
             MutationAuditMetadata.write(
                 "tx-1",
                 "corr-1",
@@ -97,7 +95,6 @@ public class AeronIngressWritePayloadBuilderTest {
             null,
             "blob-123",
             null,
-            null,
             MutationAuditMetadata.write(null, null, null, null, null, null, null)
         );
 
@@ -126,7 +123,7 @@ public class AeronIngressWritePayloadBuilderTest {
     }
 
     @Test
-    public void writeBatchIncludesBlobAndIpfsFields() {
+    public void writeBatchIncludesBlobFieldsAndNoBinaryReferences() {
         QueuedProposal first = proposal("proposal-1");
         first.setWalletAddress("0xaaa");
         first.setPath("/content/a");
@@ -148,7 +145,6 @@ public class AeronIngressWritePayloadBuilderTest {
         second.setSignature("sig-b");
         second.setBlobId("blob-2");
         second.setMimeType("image/png");
-        second.setIpfsCid("bafy456");
         second.setConfirmedBlock(Long.valueOf(64));
         second.setEpoch(999L);
 
@@ -157,13 +153,14 @@ public class AeronIngressWritePayloadBuilderTest {
 
         assertEquals(SimpleMessageHeader.TEMPLATE_ID_WRITE_BATCH, encoded.templateId);
         assertTrue(encoded.json.contains("\"proposalId\":\"proposal-1\""));
+        assertFalse(encoded.json.contains("\"intentToken\""));
         assertTrue(encoded.json.contains("\"contentType\":\"page\""));
         assertTrue(encoded.json.contains("\"proposalId\":\"proposal-2\""));
         assertTrue(encoded.json.contains("\"transactionId\":\"tx-2\""));
         assertTrue(encoded.json.contains("\"correlationId\":\"corr-2\""));
         assertTrue(encoded.json.contains("\"blobId\":\"blob-2\""));
         assertTrue(encoded.json.contains("\"mimeType\":\"image/png\""));
-        assertTrue(encoded.json.contains("\"ipfsCid\":\"bafy456\""));
+        assertFalse(encoded.json.contains("\"ipfsCid\""));
         assertTrue(encoded.json.contains("\"confirmedBlockNumber\":64"));
         assertTrue(encoded.json.contains("\"ethereumObservedEpoch\":21"));
         assertTrue(encoded.json.contains("\"ethereumFinalizedEpoch\":22"));

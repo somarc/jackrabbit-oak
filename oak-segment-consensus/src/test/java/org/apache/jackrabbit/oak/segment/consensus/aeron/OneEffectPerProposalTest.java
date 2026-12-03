@@ -114,7 +114,7 @@ public class OneEffectPerProposalTest {
     }
 
     private static AeronEncodedMessage write(String path, String proposalId) {
-        return BUILDER.buildWriteProposal(WALLET, path, "page", "one", "sig", TERM, null,
+        return BUILDER.buildWriteProposal(WALLET, path, "page", "one", "sig", TERM,
             MutationAuditMetadata.write(null, null, proposalId, null, null, null, null));
     }
 

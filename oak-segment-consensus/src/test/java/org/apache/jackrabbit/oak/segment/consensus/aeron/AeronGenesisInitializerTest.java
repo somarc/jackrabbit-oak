@@ -58,7 +58,7 @@ public class AeronGenesisInitializerTest {
 
         NodeState genesis = getGenesisNode(nodeStore.getRoot());
         NodeState imageContent = genesis.getChildNode("do-it-live.jpeg").getChildNode("jcr:content");
-        NodeState ipfs = genesis.getChildNode("ipfs");
+        NodeState binaries = genesis.getChildNode("binaries");
         NodeState boldBets = genesis.getChildNode("bold-bets");
         NodeState apiDiscovery = genesis.getChildNode("api").getChildNode("discovery");
         NodeState troubleshooting = genesis.getChildNode("troubleshooting").getChildNode("common-issues");
@@ -71,7 +71,7 @@ public class AeronGenesisInitializerTest {
         assertEquals("NOT_LEADER: Resolve the leader via /v1/consensus/leader and retry against that validator.",
             troubleshooting.getProperty("issue-not-leader").getValue(Type.STRING));
         assertNotNull(imageContent.getProperty("jcr:data").getValue(Type.BINARY));
-        assertFalse(ipfs.hasProperty("enabled"));
+        assertFalse(binaries.hasProperty("enabled"));
         assertEquals("Developers will choose systems with stronger guarantees over familiar platforms.",
             boldBets.getProperty("bet-5").getValue(Type.STRING));
     }
@@ -106,12 +106,12 @@ public class AeronGenesisInitializerTest {
 
         NodeState genesis = getGenesisNode(nodeStore.getRoot());
         NodeState imageContent = genesis.getChildNode("do-it-live.jpeg").getChildNode("jcr:content");
-        NodeState ipfs = genesis.getChildNode("ipfs");
+        NodeState binaries = genesis.getChildNode("binaries");
 
         assertFalse(imageContent.hasProperty("jcr:blobId"));
         assertEquals(imageContent.getProperty("sha256").getValue(Type.STRING),
-            ipfs.getProperty("genesisImageSha256").getValue(Type.STRING));
-        assertFalse(ipfs.hasProperty("enabled"));
+            binaries.getProperty("genesisImageSha256").getValue(Type.STRING));
+        assertFalse(binaries.hasProperty("enabled"));
         verifyNoInteractions(blobStore);
         verify(fileStore).flush();
     }

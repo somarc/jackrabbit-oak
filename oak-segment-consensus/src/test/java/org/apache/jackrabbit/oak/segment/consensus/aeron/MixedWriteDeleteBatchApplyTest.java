@@ -52,9 +52,9 @@ public class MixedWriteDeleteBatchApplyTest {
             @Override
             public void applyWrite(String walletAddress, String path, String contentType, String message,
                                    String signature, String blobId, String mimeType,
-                                   String ipfsCid, MutationAuditMetadata auditMetadata) {
+                                   MutationAuditMetadata auditMetadata) {
                 writes.applyWriteWithAuditMetadata(walletAddress, path, contentType, message, signature,
-                    blobId, mimeType, ipfsCid, auditMetadata);
+                    blobId, mimeType, auditMetadata);
             }
 
             @Override

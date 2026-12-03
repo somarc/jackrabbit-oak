@@ -19,6 +19,7 @@ package org.apache.jackrabbit.oak.segment.http.server.sse;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class ContentEventTest {
@@ -45,7 +46,7 @@ public class ContentEventTest {
             .organization("acme")
             .timestamp(9876L)
             .message("line1\n\"quoted\"")
-            .ipfsCid("QmExample")
+            .blobId("ab".repeat(32) + "#42")
             .signature("0xsig")
             .size(42L)
             .contentType("image/png")
@@ -60,7 +61,8 @@ public class ContentEventTest {
         assertTrue(json.contains("\"organization\":\"acme\""));
         assertTrue(json.contains("\"timestamp\":9876"));
         assertTrue(json.contains("\"message\":\"line1\\n\\\"quoted\\\"\""));
-        assertTrue(json.contains("\"ipfsCid\":\"QmExample\""));
+        assertTrue(json.contains("\"blobId\":\"" + "ab".repeat(32) + "#42\""));
+        assertFalse(json.contains("ipfsCid"));
         assertTrue(json.contains("\"signature\":\"0xsig\""));
         assertTrue(json.contains("\"size\":42"));
         assertTrue(json.contains("\"contentType\":\"image/png\""));

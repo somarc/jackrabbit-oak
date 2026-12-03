@@ -25,7 +25,6 @@ import org.apache.jackrabbit.oak.segment.consensus.mount.MountReadFailures;
 import org.apache.jackrabbit.oak.segment.http.server.binary.BlobUrlSigner;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.AeronApiHandler;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.BlockchainConfigApiHandler;
-import org.apache.jackrabbit.oak.segment.http.server.handlers.CidApiHandler;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.ConsensusApiHandler;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.ConsensusStatusHandler;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.DashboardHandler;
@@ -35,7 +34,6 @@ import org.apache.jackrabbit.oak.segment.http.server.handlers.ExplorerApiHandler
 import org.apache.jackrabbit.oak.segment.http.server.handlers.ExplorerApiV1Handler;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.FileHandler;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.HealthHandler;
-import org.apache.jackrabbit.oak.segment.http.server.handlers.IpfsOpsHandler;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.MetricsHandler;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.OsgiConfigApiHandler;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.PeerDiscoveryHandler;
@@ -137,9 +135,6 @@ public class RequestRouter implements AutoCloseable {
         PeerDiscoveryHandler peerDiscoveryHandler = new PeerDiscoveryHandler(context);
         AeronApiHandler aeronApiHandler = new AeronApiHandler(context);
         
-        // CID API handler (Oak ↔ IPFS CID mapping)
-        CidApiHandler cidApiHandler = new CidApiHandler(context);
-        
         // SSE Event Broadcaster and Handler (ADR 036)
         this.eventBroadcaster = new EventBroadcaster();
         EventStreamHandler eventStreamHandler = new EventStreamHandler(context, eventBroadcaster);
@@ -194,17 +189,13 @@ public class RequestRouter implements AutoCloseable {
             }
         });
 
-        // Explorer, blob and CID APIs
+        // Explorer and blob APIs
         get("/api/explore", (req, res, path) -> {
             String nodePath = req.getParameter("path");
             explorerApiHandler.handleExploreNode(res, nodePath != null ? nodePath : "/");
         });
         prefix("GET", "/api/blob/", (req, res, path) ->
             explorerApiHandler.handleBlobStream(req, res, path.substring("/api/blob/".length())));
-        get("/api/cid/stats", (req, res, path) -> cidApiHandler.handleStats(req, res));
-        prefix("GET", "/api/cid/gateway/", (req, res, path) -> cidApiHandler.handleGatewayRedirect(req, res));
-        prefix("GET", "/api/cid/reverse/", (req, res, path) -> cidApiHandler.handleReverseLookup(req, res));
-        prefix("GET", "/api/cid/", (req, res, path) -> cidApiHandler.handleGetCid(req, res));
 
         // SSE Event Streaming API (ADR 036)
         get("/v1/ops/events/stream", (req, res, path) -> eventStreamHandler.handleOpsEventStream(req, res));
@@ -250,9 +241,6 @@ public class RequestRouter implements AutoCloseable {
 
         prefix("GET", "/v1/ops/operations/", (req, res, path) -> proposalQueryHandler.handleGetOperationStatus(req, res));
         get("/v1/ops/snapshots/queue", (req, res, path) -> proposalQueryHandler.handleGetOpsQueueSnapshot(res));
-        IpfsOpsHandler ipfsOpsHandler = new IpfsOpsHandler(context);
-        get("/v1/ops/ipfs/health", (req, res, path) -> ipfsOpsHandler.handleHealth(res));
-        get("/v1/ops/ipfs/verify", (req, res, path) -> ipfsOpsHandler.handleVerify(req, res));
         prefix("GET", "/v1/settlement/proposals/", (req, res, path) ->
             proposalQueryHandler.handleGetSettlementByProposalId(req, res));
         prefix("GET", "/v1/settlement/transactions/", (req, res, path) ->
@@ -626,19 +614,11 @@ public class RequestRouter implements AutoCloseable {
         } catch (RuntimeException e) {
             log.warn("Failed to shutdown event broadcaster", e);
         }
-        if (context.cidMappingService != null) {
-            try {
-                context.cidMappingService.close();
-            } catch (RuntimeException e) {
-                log.warn("Failed to close CID mapping service", e);
-            }
-        }
         try {
             rateLimiter.shutdown();
         } catch (RuntimeException e) {
             log.warn("Failed to shutdown rate limiter", e);
         }
         context.eventBroadcaster = null;
-        context.cidMappingService = null;
     }
 }

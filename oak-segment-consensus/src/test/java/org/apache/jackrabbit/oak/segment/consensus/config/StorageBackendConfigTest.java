@@ -37,25 +37,15 @@ public class StorageBackendConfigTest {
         "oak.segment.aws.dynamodb-table",
         "oak.segment.aws.endpoint",
         "oak.blob.backend",
+        "oak.blob.file.path",
         "blobstore.type",
-        "ipfs.api.endpoint",
-        "ipfs.api.authorization",
-        "ipfs.api.connect-timeout-ms",
-        "ipfs.api.request-timeout-ms",
-        "ipfs.api.max-attempts",
-        "ipfs.cluster.endpoint",
-        "ipfs.cluster.authorization",
-        "ipfs.cluster.replication-min",
-        "ipfs.cluster.replication-max",
-        "ipfs.cluster.pin-timeout-ms",
-        "ipfs.encryption.keys",
-        "ipfs.network.policy",
-        "ipfs.swarm.probe-address",
         "oak.blob.azure.connection-string",
         "oak.blob.azure.container",
         "oak.blob.aws.bucket",
         "oak.blob.aws.region",
         "oak.blob.aws.endpoint",
+        "oak.blob.aws.access-key-id",
+        "oak.blob.aws.secret-access-key",
     };
 
     @After
@@ -65,14 +55,90 @@ public class StorageBackendConfigTest {
         }
     }
 
+    private static void awsBlob() {
+        System.setProperty("oak.blob.backend", "aws");
+        System.setProperty("oak.blob.aws.bucket", "blobs");
+    }
+
+    private static void azureBlob() {
+        System.setProperty("oak.blob.backend", "azure");
+        System.setProperty("oak.blob.azure.connection-string", "blob-cs");
+        System.setProperty("oak.blob.azure.container", "blobs");
+    }
+
     // ── defaults ─────────────────────────────────────────────────────────────
 
     @Test
-    public void testDefaultsToLocalSegmentAndIpfsBlob() {
+    public void testFileBlobBackendRequiresPath() {
+        System.setProperty("oak.blob.backend", "file");
+        try {
+            StorageBackendConfig.load();
+            fail("Expected IllegalStateException for a file backend without a path");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage().contains("OAK_BLOB_FILE_PATH"));
+        }
+    }
+
+    @Test
+    public void testFileBlobBackendRejectsARelativePath() {
+        System.setProperty("oak.blob.backend", "file");
+        System.setProperty("oak.blob.file.path", "blobs");
+        try {
+            StorageBackendConfig.load();
+            fail("Expected IllegalStateException for a relative file path");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage().contains("absolute"));
+        }
+    }
+
+    @Test
+    public void testFileBlobFullConfig() {
+        System.setProperty("oak.blob.backend", "FILE");
+        System.setProperty("oak.blob.file.path", " /var/oak-chain/blobs ");
+        StorageBackendConfig cfg = StorageBackendConfig.load();
+        assertEquals(StorageBackendConfig.BlobBackend.FILE, cfg.getBlobBackend());
+        assertEquals("/var/oak-chain/blobs", cfg.getBlobFilePath());
+        assertEquals(StorageBackendConfig.SegmentBackend.LOCAL, cfg.getSegmentBackend());
+    }
+
+    @Test
+    public void testSegmentDefaultsToLocal() {
+        awsBlob();
         StorageBackendConfig cfg = StorageBackendConfig.load();
         assertEquals(StorageBackendConfig.SegmentBackend.LOCAL, cfg.getSegmentBackend());
-        assertEquals(StorageBackendConfig.BlobBackend.IPFS, cfg.getBlobBackend());
-        assertEquals("/ip4/127.0.0.1/tcp/5001", cfg.getBlobIpfsEndpoint());
+        assertEquals(StorageBackendConfig.BlobBackend.AWS, cfg.getBlobBackend());
+    }
+
+    @Test
+    public void testBlobBackendIsRequired() {
+        try {
+            StorageBackendConfig.load();
+            fail("Expected IllegalStateException");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage().contains("OAK_BLOB_BACKEND"));
+        }
+    }
+
+    @Test
+    public void testLegacyBlobstoreTypeIsNotRead() {
+        System.setProperty("blobstore.type", "aws");
+        try {
+            StorageBackendConfig.load();
+            fail("Expected IllegalStateException");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage().contains("blobstore.type"));
+        }
+    }
+
+    @Test
+    public void testIpfsBlobBackendRejected() {
+        System.setProperty("oak.blob.backend", "ipfs");
+        try {
+            StorageBackendConfig.load();
+            fail("Expected IllegalStateException");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage().contains("ipfs"));
+        }
     }
 
     // ── segment backend: azure ───────────────────────────────────────────────
@@ -106,6 +172,7 @@ public class StorageBackendConfigTest {
         System.setProperty("oak.segment.azure.connection-string", "cs-value");
         System.setProperty("oak.segment.azure.container", "my-container");
         System.setProperty("oak.segment.azure.root-prefix", "prod");
+        azureBlob();
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
@@ -120,6 +187,7 @@ public class StorageBackendConfigTest {
         System.setProperty("oak.segment.backend", "azure");
         System.setProperty("oak.segment.azure.connection-string", "cs");
         System.setProperty("oak.segment.azure.container", "c");
+        azureBlob();
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
@@ -158,6 +226,7 @@ public class StorageBackendConfigTest {
         System.setProperty("oak.segment.aws.region", "eu-west-1");
         System.setProperty("oak.segment.aws.dynamodb-table", "oak-journal");
         System.setProperty("oak.segment.aws.endpoint", "http://localhost:4566");
+        awsBlob();
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
@@ -174,6 +243,7 @@ public class StorageBackendConfigTest {
         System.setProperty("oak.segment.backend", "aws");
         System.setProperty("oak.segment.aws.bucket", "b");
         System.setProperty("oak.segment.aws.dynamodb-table", "t");
+        awsBlob();
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
@@ -185,6 +255,7 @@ public class StorageBackendConfigTest {
         System.setProperty("oak.segment.backend", "aws");
         System.setProperty("oak.segment.aws.bucket", "b");
         System.setProperty("oak.segment.aws.dynamodb-table", "t");
+        awsBlob();
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
@@ -200,100 +271,6 @@ public class StorageBackendConfigTest {
         } catch (IllegalStateException e) {
             assertTrue(e.getMessage().contains("gcs"));
         }
-    }
-
-    // ── blob backend: ipfs ───────────────────────────────────────────────────
-
-    @Test
-    public void testIpfsBlobCustomEndpoint() {
-        System.setProperty("ipfs.api.endpoint", "/ip4/10.0.0.5/tcp/5001");
-
-        StorageBackendConfig cfg = StorageBackendConfig.load();
-
-        assertEquals(StorageBackendConfig.BlobBackend.IPFS, cfg.getBlobBackend());
-        assertEquals("/ip4/10.0.0.5/tcp/5001", cfg.getBlobIpfsEndpoint());
-    }
-
-    @Test
-    public void testIpfsClientDefaultsAndOverrides() {
-        StorageBackendConfig defaults = StorageBackendConfig.load();
-        assertNull(defaults.getBlobIpfsAuthorization());
-        assertEquals(10_000, defaults.getBlobIpfsConnectTimeoutMs());
-        assertEquals(60_000, defaults.getBlobIpfsRequestTimeoutMs());
-        assertEquals(3, defaults.getBlobIpfsMaxAttempts());
-
-        System.setProperty("ipfs.api.authorization", " Bearer abc ");
-        System.setProperty("ipfs.api.connect-timeout-ms", "1500");
-        System.setProperty("ipfs.api.request-timeout-ms", "2500");
-        System.setProperty("ipfs.api.max-attempts", "5");
-        StorageBackendConfig cfg = StorageBackendConfig.load();
-
-        assertEquals("Bearer abc", cfg.getBlobIpfsAuthorization());
-        assertEquals(1500, cfg.getBlobIpfsConnectTimeoutMs());
-        assertEquals(2500, cfg.getBlobIpfsRequestTimeoutMs());
-        assertEquals(5, cfg.getBlobIpfsMaxAttempts());
-    }
-
-    @Test
-    public void testIpfsClusterIsOffByDefaultAndConfigurable() {
-        StorageBackendConfig defaults = StorageBackendConfig.load();
-        assertNull(defaults.getBlobIpfsClusterEndpoint());
-        assertEquals(2, defaults.getBlobIpfsClusterReplicationMin());
-        assertEquals(3, defaults.getBlobIpfsClusterReplicationMax());
-        assertEquals(120_000, defaults.getBlobIpfsClusterPinTimeoutMs());
-
-        System.setProperty("ipfs.cluster.endpoint", " /dns4/cluster0/tcp/9094 ");
-        System.setProperty("ipfs.cluster.authorization", "Basic abc");
-        System.setProperty("ipfs.cluster.replication-min", "3");
-        System.setProperty("ipfs.cluster.replication-max", "5");
-        System.setProperty("ipfs.cluster.pin-timeout-ms", "30000");
-        StorageBackendConfig cfg = StorageBackendConfig.load();
-
-        assertEquals("/dns4/cluster0/tcp/9094", cfg.getBlobIpfsClusterEndpoint());
-        assertEquals("Basic abc", cfg.getBlobIpfsClusterAuthorization());
-        assertEquals(3, cfg.getBlobIpfsClusterReplicationMin());
-        assertEquals(5, cfg.getBlobIpfsClusterReplicationMax());
-        assertEquals(30_000, cfg.getBlobIpfsClusterPinTimeoutMs());
-    }
-
-    @Test
-    public void testIpfsEncryptionIsOffByDefaultAndConfigurable() {
-        assertNull(StorageBackendConfig.load().getBlobIpfsEncryptionKeys());
-
-        System.setProperty("ipfs.encryption.keys", " k1;k1:AAAA ");
-        assertEquals("k1;k1:AAAA", StorageBackendConfig.load().getBlobIpfsEncryptionKeys());
-    }
-
-    @Test
-    public void testIpfsNetworkPolicyWarnsByDefault() {
-        StorageBackendConfig defaults = StorageBackendConfig.load();
-        assertEquals("warn", defaults.getBlobIpfsNetworkPolicy());
-        assertNull(defaults.getBlobIpfsSwarmProbeAddress());
-
-        System.setProperty("ipfs.network.policy", "private");
-        System.setProperty("ipfs.swarm.probe-address", " kubo:4001 ");
-        StorageBackendConfig cfg = StorageBackendConfig.load();
-        assertEquals("private", cfg.getBlobIpfsNetworkPolicy());
-        assertEquals("kubo:4001", cfg.getBlobIpfsSwarmProbeAddress());
-    }
-
-    @Test
-    public void testLegacyBlobstoreTypeAliasToIpfs() {
-        System.setProperty("blobstore.type", "ipfs");
-
-        StorageBackendConfig cfg = StorageBackendConfig.load();
-
-        assertEquals(StorageBackendConfig.BlobBackend.IPFS, cfg.getBlobBackend());
-    }
-
-    @Test
-    public void testOakBlobBackendTakesPrecedenceOverLegacyAlias() {
-        System.setProperty("blobstore.type", "ipfs");
-        System.setProperty("oak.blob.backend", "ipfs");
-
-        StorageBackendConfig cfg = StorageBackendConfig.load();
-
-        assertEquals(StorageBackendConfig.BlobBackend.IPFS, cfg.getBlobBackend());
     }
 
     // ── blob backend: azure ──────────────────────────────────────────────────
@@ -361,6 +338,39 @@ public class StorageBackendConfigTest {
         assertEquals("ap-southeast-1", cfg.getBlobAwsRegion());
         assertEquals("http://localhost:4566", cfg.getBlobAwsEndpoint());
         assertTrue(cfg.hasBlobAwsEndpointOverride());
+        assertNull(cfg.getBlobAwsAccessKeyId());
+        assertNull(cfg.getBlobAwsSecretAccessKey());
+    }
+
+    @Test
+    public void testCloudflareR2ProfileUsesAwsBackendWithEndpointAndKeys() {
+        System.setProperty("oak.blob.backend", "aws");
+        System.setProperty("oak.blob.aws.bucket", "oak-dev");
+        System.setProperty("oak.blob.aws.region", "auto");
+        System.setProperty("oak.blob.aws.endpoint", "https://acct.r2.cloudflarestorage.com");
+        System.setProperty("oak.blob.aws.access-key-id", " key-id ");
+        System.setProperty("oak.blob.aws.secret-access-key", " secret ");
+
+        StorageBackendConfig cfg = StorageBackendConfig.load();
+
+        assertEquals(StorageBackendConfig.BlobBackend.AWS, cfg.getBlobBackend());
+        assertEquals("auto", cfg.getBlobAwsRegion());
+        assertEquals("https://acct.r2.cloudflarestorage.com", cfg.getBlobAwsEndpoint());
+        assertEquals("key-id", cfg.getBlobAwsAccessKeyId());
+        assertEquals("secret", cfg.getBlobAwsSecretAccessKey());
+    }
+
+    @Test
+    public void testAwsBlobKeysMustBeSetTogether() {
+        awsBlob();
+        System.setProperty("oak.blob.aws.access-key-id", "key-id");
+        try {
+            StorageBackendConfig.load();
+            fail("Expected IllegalStateException");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage().contains("OAK_BLOB_AWS_SECRET_ACCESS_KEY"));
+            assertFalse(e.getMessage().contains("key-id"));
+        }
     }
 
     @Test
@@ -428,27 +438,13 @@ public class StorageBackendConfigTest {
     }
 
     @Test
-    public void testValidAzureSegmentWithIpfsBlobAllowed() {
-        System.setProperty("oak.segment.backend", "azure");
-        System.setProperty("oak.segment.azure.connection-string", "cs");
-        System.setProperty("oak.segment.azure.container", "seg");
+    public void testValidLocalSegmentWithAzureBlobAllowed() {
+        azureBlob();
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
-        assertEquals(StorageBackendConfig.SegmentBackend.AZURE, cfg.getSegmentBackend());
-        assertEquals(StorageBackendConfig.BlobBackend.IPFS, cfg.getBlobBackend());
-    }
-
-    @Test
-    public void testValidAwsSegmentWithIpfsBlobAllowed() {
-        System.setProperty("oak.segment.backend", "aws");
-        System.setProperty("oak.segment.aws.bucket", "b");
-        System.setProperty("oak.segment.aws.dynamodb-table", "t");
-
-        StorageBackendConfig cfg = StorageBackendConfig.load();
-
-        assertEquals(StorageBackendConfig.SegmentBackend.AWS, cfg.getSegmentBackend());
-        assertEquals(StorageBackendConfig.BlobBackend.IPFS, cfg.getBlobBackend());
+        assertEquals(StorageBackendConfig.SegmentBackend.LOCAL, cfg.getSegmentBackend());
+        assertEquals(StorageBackendConfig.BlobBackend.AZURE, cfg.getBlobBackend());
     }
 
     @Test
@@ -484,7 +480,8 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testUnusedBackendParamsAreNull() {
-        // LOCAL segment + IPFS blob — azure/aws params should all be null
+        // LOCAL segment + Azure blob: segment and AWS blob params should all be null
+        azureBlob();
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
         assertNull(cfg.getSegmentAzureConnectionString());
@@ -494,10 +491,9 @@ public class StorageBackendConfigTest {
         assertNull(cfg.getSegmentAwsRegion());
         assertNull(cfg.getSegmentAwsDynamoTable());
         assertNull(cfg.getSegmentAwsEndpoint());
-        assertNull(cfg.getBlobAzureConnectionString());
-        assertNull(cfg.getBlobAzureContainer());
         assertNull(cfg.getBlobAwsBucket());
         assertNull(cfg.getBlobAwsRegion());
         assertNull(cfg.getBlobAwsEndpoint());
+        assertNull(cfg.getBlobAwsAccessKeyId());
     }
 }

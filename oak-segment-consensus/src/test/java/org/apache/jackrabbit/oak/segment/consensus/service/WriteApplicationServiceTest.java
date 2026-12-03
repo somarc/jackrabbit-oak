@@ -18,19 +18,24 @@ package org.apache.jackrabbit.oak.segment.consensus.service;
 
 import org.apache.jackrabbit.oak.api.PropertyState;
 import org.apache.jackrabbit.oak.api.Type;
-import org.apache.jackrabbit.oak.blob.cloud.ipfs.CidResolver;
-import org.apache.jackrabbit.oak.blob.cloud.ipfs.IPFSDataStore;
 import org.apache.jackrabbit.oak.commons.json.JsopBuilder;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
+import org.apache.jackrabbit.oak.plugins.blob.datastore.OakFileDataStore;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.federation.FederationFixtures;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
+import org.apache.jackrabbit.oak.spi.blob.data.DataStore;
 import org.apache.jackrabbit.oak.spi.state.NodeState;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -40,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -58,6 +64,9 @@ public class WriteApplicationServiceTest {
 
     private static final String WALLET = "0x1234567890abcdef1234567890abcdef12345678";
     private static final String PATH = "/oak-chain/aa/bb/cc/" + WALLET + "/Acme/content/doc-1";
+
+    @Rule
+    public TemporaryFolder temp = new TemporaryFolder();
 
     @Test
     public void testApplyWriteCreatesWalletAndContentNodesAndInvokesCallbacks() {
@@ -96,7 +105,7 @@ public class WriteApplicationServiceTest {
             }
 
             @Override
-            public void emitBinaryUpload(String path, String wallet, String org, String message, String ipfsCid, String mimeType) {
+            public void emitBinaryUpload(String path, String wallet, String org, String message, String blobId, String mimeType) {
                 sseEvent.set("binary");
             }
         });
@@ -107,7 +116,6 @@ public class WriteApplicationServiceTest {
             "page",
             "{\"title\":\"Hello\",\"body\":\"World\",\"tags\":[\"one\",\"two\"],\"meta\":{\"published\":true},\"payload\":{\"kind\":\"note\"}}",
             "0xsig",
-            null,
             null,
             null,
             MutationAuditMetadata.write(null, null, "proposal-1", null, null, null, null));
@@ -171,7 +179,6 @@ public class WriteApplicationServiceTest {
             "0xsig",
             null,
             null,
-            null,
             MutationAuditMetadata.write("tx-1", "corr-1", "proposal-audit", "0xeth", null, null, null)
         );
 
@@ -183,7 +190,7 @@ public class WriteApplicationServiceTest {
     @Test
     public void writeTypesEveryContainerOnThePathAndTheRecordAsNames() {
         MemoryNodeStore nodeStore = new MemoryNodeStore();
-        writeService(nodeStore).applyWriteWithAuditMetadata(WALLET, PATH, "page", "hello", "0xsig", null, null, null, MutationAuditMetadata.write(null, null, null, null, null, null, null));
+        writeService(nodeStore).applyWriteWithAuditMetadata(WALLET, PATH, "page", "hello", "0xsig", null, null, MutationAuditMetadata.write(null, null, null, null, null, null, null));
 
         NodeState node = nodeStore.getRoot();
         String[] parts = PATH.substring(1).split("/");
@@ -198,8 +205,8 @@ public class WriteApplicationServiceTest {
     public void writeKeepsTheTypeOfAnExistingNodeOnThePath() {
         MemoryNodeStore nodeStore = new MemoryNodeStore();
         WriteApplicationService service = writeService(nodeStore);
-        service.applyWriteWithAuditMetadata(WALLET, PATH, "page", "parent", "0xsig", null, null, null, MutationAuditMetadata.write(null, null, "proposal-1", null, null, null, null));
-        service.applyWriteWithAuditMetadata(WALLET, PATH + "/child", "page", "child", "0xsig", null, null, null, MutationAuditMetadata.write(null, null, "proposal-2", null, null, null, null));
+        service.applyWriteWithAuditMetadata(WALLET, PATH, "page", "parent", "0xsig", null, null, MutationAuditMetadata.write(null, null, "proposal-1", null, null, null, null));
+        service.applyWriteWithAuditMetadata(WALLET, PATH + "/child", "page", "child", "0xsig", null, null, MutationAuditMetadata.write(null, null, "proposal-2", null, null, null, null));
 
         assertEquals(WalletPathUtil.RECORD_TYPE, contentNode(nodeStore, PATH).getName("jcr:primaryType"));
         assertEquals(WalletPathUtil.RECORD_TYPE, contentNode(nodeStore, PATH + "/child").getName("jcr:primaryType"));
@@ -212,66 +219,26 @@ public class WriteApplicationServiceTest {
     }
 
     @Test
-    public void testApplyWriteStoresClientIpfsReference() {
+    public void testTextWriteCarriesNoBinaryProperties() {
         FileStore fileStore = fileStoreWithHeads("prev-head", "new-head");
         MemoryNodeStore nodeStore = new MemoryNodeStore();
         FileStoreFlushService flushService = mock(FileStoreFlushService.class);
         doAnswer(invocation -> true).when(flushService).onChangeApplied(any());
         WriteApplicationService service = new WriteApplicationService(fileStore, () -> nodeStore, () -> null, flushService);
 
-        service.applyWriteWithAuditMetadata(
-            WALLET,
-            PATH,
-            "asset",
-            "plain-text",
-            "0xsig",
-            null,
-            null,
-            "bafybeigdyrzt5",
+        service.applyWriteWithAuditMetadata(WALLET, PATH, "asset", "plain-text", "0xsig", null, null,
             MutationAuditMetadata.write(null, null, null, null, null, null, null));
 
         NodeState contentNode = contentNode(nodeStore, PATH);
-        assertEquals("client", stringProperty(contentNode, "oak:binaryStorageMode"));
-        assertEquals("bafybeigdyrzt5", stringProperty(contentNode, "ipfsCid"));
-        assertFalse("gateway URLs are node-local and stay out of replicated state",
-            contentNode.hasProperty("ipfsGateway"));
+        for (String property : new String[] {"oak:binaryStorageMode", "jcr:data", "jcr:blobId", "ipfsCid",
+                "ipfsGateway", "jcr:intentToken", "jcr:pendingBinary"}) {
+            assertFalse(property, contentNode.hasProperty(property));
+        }
+        assertFalse(nodeStore.getRoot().hasChildNode(ReplicatedBinaryIndex.ROOT));
     }
 
     @Test
-    public void testApplyWriteIsIndependentOfTheNodesGatewaySettings() throws Exception {
-        NodeState[] applied = new NodeState[2];
-        String[] gateways = {"http://127.0.0.1:8099/ipfs/", "https://gateway.example/ipfs/"};
-        for (int i = 0; i < gateways.length; i++) {
-            int member = i;
-            withProperty("ipfs.gateway.base", gateways[i], () -> {
-                FileStore fileStore = fileStoreWithHeads("prev-head", "new-head");
-                MemoryNodeStore nodeStore = new MemoryNodeStore();
-                WriteApplicationService service = new WriteApplicationService(fileStore, () -> nodeStore, () -> null,
-                    mock(FileStoreFlushService.class));
-
-                service.applyWriteWithAuditMetadata(WALLET, PATH, "asset", "plain-text", "0xsig", null, null,
-                    "bafybeigdyrzt5", MutationAuditMetadata.write(null, null, null, null, null, null, null));
-
-                applied[member] = contentNode(nodeStore, PATH);
-            });
-        }
-        assertFalse(applied[0].hasProperty("ipfsGateway"));
-        assertEquals("bafybeigdyrzt5", stringProperty(applied[1], "ipfsCid"));
-        java.util.Set<String> first = new java.util.TreeSet<>();
-        java.util.Set<String> second = new java.util.TreeSet<>();
-        applied[0].getProperties().forEach(property -> first.add(property.getName()));
-        applied[1].getProperties().forEach(property -> second.add(property.getName()));
-        assertEquals(first, second);
-        for (String name : first) {
-            // Only wall-clock times may differ between the two runs.
-            if (!name.equals("timestamp") && !name.startsWith("jcr:created") && !name.startsWith("jcr:lastModified")) {
-                assertEquals(name, applied[0].getProperty(name), applied[1].getProperty(name));
-            }
-        }
-    }
-
-    @Test
-    public void testApplyWriteUsesLateBoundNodeStoreWhenResolvingBinaryEventCid() {
+    public void testApplyWriteUsesLateBoundNodeStoreAndEmitsTheBlobIdWithTheBinaryEvent() {
         FileStore fileStore = fileStoreWithHeads("prev-head", "new-head");
         FileStoreFlushService flushService = mock(FileStoreFlushService.class);
         AtomicReference<MemoryNodeStore> nodeStoreRef = new AtomicReference<>();
@@ -290,8 +257,8 @@ public class WriteApplicationServiceTest {
             }
 
             @Override
-            public void emitBinaryUpload(String path, String wallet, String org, String message, String ipfsCid, String mimeType) {
-                binaryEvent.set(path + "|" + wallet + "|" + org + "|" + ipfsCid + "|" + mimeType);
+            public void emitBinaryUpload(String path, String wallet, String org, String message, String blobId, String mimeType) {
+                binaryEvent.set(path + "|" + wallet + "|" + org + "|" + blobId + "|" + mimeType);
             }
         });
 
@@ -306,11 +273,10 @@ public class WriteApplicationServiceTest {
             "0xsig",
             "deadbeef#123",
             "image/jpeg",
-            null,
             MutationAuditMetadata.write(null, null, "proposal-binary", null, null, null, null));
 
         assertEquals("new-head", newHead);
-        assertEquals(PATH + "|" + WALLET + "|Acme|null|image/jpeg", binaryEvent.get());
+        assertEquals(PATH + "|" + WALLET + "|Acme|deadbeef#123|image/jpeg", binaryEvent.get());
         assertEquals("deadbeef#123", stringProperty(contentNode(authoritativeStore, PATH), "jcr:blobId"));
         verify(flushService).onChangeApplied(any());
     }
@@ -323,7 +289,7 @@ public class WriteApplicationServiceTest {
             fileStoreWithHeads("prev-head", "new-head"), () -> nodeStore, () -> (BlobStore) null, flushService);
 
         RuntimeException failure = assertThrows(RuntimeException.class, () -> service.applyWriteWithAuditMetadata(
-            WALLET, PATH, "file", "m", "0xsig", "deadbeef#123", "image/jpeg", null, MutationAuditMetadata.write(null, null, "proposal-binary", null, null, null, null)));
+            WALLET, PATH, "file", "m", "0xsig", "deadbeef#123", "image/jpeg", MutationAuditMetadata.write(null, null, "proposal-binary", null, null, null, null)));
 
         assertFalse("a node-local failure must not be a deterministic rejection",
             MutationRejectedException.isCauseOf(failure));
@@ -334,45 +300,32 @@ public class WriteApplicationServiceTest {
     }
 
     @Test
-    public void binaryWriteStoresTheSameContentOnMembersWithDifferentIpfsIndexesAndNeverAsksIpfs() {
-        IPFSDataStore indexed = mock(IPFSDataStore.class);
-        when(indexed.getCID(any())).thenReturn("bafyIndexedOnlyHere");
-        IPFSDataStore notIndexed = mock(IPFSDataStore.class);
+    public void binaryWriteStoresTheSameContentOnEveryMemberAndNeverAsksTheDataStore() {
+        DataStore first = mock(DataStore.class);
+        DataStore second = mock(DataStore.class);
 
-        NodeState memberA = applyBinaryWrite(indexed, null);
-        NodeState memberB = applyBinaryWrite(notIndexed, null);
+        NodeState memberA = applyBinaryWrite(first);
+        NodeState memberB = applyBinaryWrite(second);
 
         assertEquals(nonBinaryProperties(memberA), nonBinaryProperties(memberB));
+        assertEquals("validator", stringProperty(memberA, "oak:binaryStorageMode"));
         assertFalse(memberA.hasProperty("ipfsCid"));
-        verifyNoInteractions(indexed, notIndexed);
+        verifyNoInteractions(first, second);
     }
 
     @Test
-    public void binaryWriteStoresTheCidCarriedInTheProposal() {
-        IPFSDataStore dataStore = mock(IPFSDataStore.class);
-        when(dataStore.getCID(any())).thenReturn("bafyLocal");
-
-        NodeState content = applyBinaryWrite(dataStore, "bafyFromProposal");
-
-        assertEquals("bafyFromProposal", stringProperty(content, "ipfsCid"));
-        verifyNoInteractions(dataStore);
-    }
-
-    @Test
-    public void binaryWriteRecordsTheProposalCidInTheReplicatedIndex() {
+    public void binaryWriteRecordsTheBlobInTheReplicatedIndex() {
         String identifier = "ab".repeat(32);
-        MemoryNodeStore member = applyIndexedBinaryWrite(identifier + "#3", INDEXED_CID);
+        MemoryNodeStore member = applyIndexedBinaryWrite(identifier + "#3");
 
-        assertEquals(new CidResolver.Resolution(INDEXED_CID, 3), new ReplicatedBinaryIndex(member).resolve(identifier));
+        assertTrue(ReplicatedBinaryIndex.contains(member.getRoot(), identifier));
     }
 
     @Test
     public void writesWithoutAStoredBinaryRecordNothingInTheReplicatedIndex() {
-        assertFalse(applyIndexedBinaryWrite("ab".repeat(32) + "#3", null).getRoot()
+        assertFalse(applyIndexedBinaryWrite("0x010203").getRoot()
             .hasChildNode(ReplicatedBinaryIndex.ROOT));
-        assertFalse(applyIndexedBinaryWrite("0x010203", INDEXED_CID).getRoot()
-            .hasChildNode(ReplicatedBinaryIndex.ROOT));
-        assertFalse(applyIndexedBinaryWrite(null, INDEXED_CID).getRoot()
+        assertFalse(applyIndexedBinaryWrite(null).getRoot()
             .hasChildNode(ReplicatedBinaryIndex.ROOT));
     }
 
@@ -381,17 +334,17 @@ public class WriteApplicationServiceTest {
         String identifier = "cd".repeat(32);
         MemoryNodeStore nodeStore = new MemoryNodeStore();
         DataStoreBlobStore blobStore = mock(DataStoreBlobStore.class);
-        when(blobStore.getDataStore()).thenReturn(mock(IPFSDataStore.class));
+        when(blobStore.getDataStore()).thenReturn(mock(DataStore.class));
         WriteApplicationService service = new WriteApplicationService(
             fileStoreWithHeads("prev-head", "new-head"), () -> nodeStore, () -> blobStore, mock(FileStoreFlushService.class));
         MutationAuditMetadata audit = MutationAuditMetadata.write(null, null, "p-replay", null, null, null, null)
             .withAppliedAt(1_000L);
 
         service.applyWriteWithAuditMetadata(WALLET, PATH, "file", "m", "0xsig", identifier + "#3",
-            "image/png", INDEXED_CID, audit);
+            "image/png", audit);
         NodeState afterFirst = nodeStore.getRoot().getChildNode(ReplicatedBinaryIndex.ROOT);
         service.applyWriteWithAuditMetadata(WALLET, PATH, "file", "m", "0xsig", identifier + "#3",
-            "image/png", "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi", audit);
+            "image/png", audit);
 
         assertEquals(afterFirst, nodeStore.getRoot().getChildNode(ReplicatedBinaryIndex.ROOT));
     }
@@ -430,7 +383,6 @@ public class WriteApplicationServiceTest {
             "0xsig",
             null,
             null,
-            null,
             MutationAuditMetadata.write(null, null, "proposal-replay", null, null, null, null));
 
         service.applyWriteWithAuditMetadata(
@@ -439,7 +391,6 @@ public class WriteApplicationServiceTest {
             "page",
             "body",
             "0xsig",
-            null,
             null,
             null,
             MutationAuditMetadata.write(null, null, "proposal-replay", null, null, null, null));
@@ -488,7 +439,6 @@ public class WriteApplicationServiceTest {
             "0xsig",
             null,
             null,
-            null,
             MutationAuditMetadata.write(null, null, "proposal-deferred", null, null, null, null));
 
         assertEquals("new-head", newHead);
@@ -529,7 +479,6 @@ public class WriteApplicationServiceTest {
                 "page",
                 "body",
                 "0xsig",
-                null,
                 null,
                 null,
                 MutationAuditMetadata.write(null, null, "proposal-fail", null, null, null, null));
@@ -596,7 +545,7 @@ public class WriteApplicationServiceTest {
         MemoryNodeStore nodeStore = new MemoryNodeStore();
         WriteApplicationService service = new WriteApplicationService(
             fileStoreWithHeads("prev-head", "new-head"), () -> nodeStore, () -> null, mock(FileStoreFlushService.class));
-        service.applyWriteWithAuditMetadata(WALLET, PATH, "page", message, "0xsig", null, null, null, MutationAuditMetadata.write(null, null, "proposal-1", null, null, null, null));
+        service.applyWriteWithAuditMetadata(WALLET, PATH, "page", message, "0xsig", null, null, MutationAuditMetadata.write(null, null, "proposal-1", null, null, null, null));
         return contentNode(nodeStore, PATH);
     }
 
@@ -608,7 +557,7 @@ public class WriteApplicationServiceTest {
             fileStoreWithHeads("prev-head", "new-head"), () -> nodeStore, () -> null, mock(FileStoreFlushService.class));
         String delegated = FederationFixtures.pathUnder(FederationFixtures.NAMESPACE_A2);
 
-        service.applyWriteWithAuditMetadata(FederationFixtures.WRITER_A, delegated, "page", "{\"t\":1}", "0xsig", null, null, null, MutationAuditMetadata.write(null, null, "p-1", null, null, null, null));
+        service.applyWriteWithAuditMetadata(FederationFixtures.WRITER_A, delegated, "page", "{\"t\":1}", "0xsig", null, null, MutationAuditMetadata.write(null, null, "p-1", null, null, null, null));
         assertTrue(contentNode(nodeStore, delegated).exists());
         NodeState walletNode = contentNode(nodeStore, WalletPathUtil.getShardRoot(FederationFixtures.NAMESPACE_A2));
         assertEquals("the namespace, not the delegated writer, owns the wallet node",
@@ -620,32 +569,30 @@ public class WriteApplicationServiceTest {
             {FederationFixtures.STRANGER, FederationFixtures.pathUnder(FederationFixtures.STRANGER)},
             {FederationFixtures.WRITER_A, "/oak-chain/aa/bb/cc/" + FederationFixtures.NAMESPACE_A + "/content/x"}}) {
             assertThrows(MutationRejectedException.class, () -> service.applyWriteWithAuditMetadata(attempt[0], attempt[1], "page",
-                "{\"t\":1}", "0xsig", null, null, null, MutationAuditMetadata.write(null, null, "p-2", null, null, null, null)));
+                "{\"t\":1}", "0xsig", null, null, MutationAuditMetadata.write(null, null, "p-2", null, null, null, null)));
             assertFalse(contentNode(nodeStore, attempt[1]).exists());
         }
     }
 
-    private static NodeState applyBinaryWrite(IPFSDataStore localIpfs, String proposalCid) {
+    private static NodeState applyBinaryWrite(DataStore dataStore) {
         DataStoreBlobStore blobStore = mock(DataStoreBlobStore.class);
-        when(blobStore.getDataStore()).thenReturn(localIpfs);
+        when(blobStore.getDataStore()).thenReturn(dataStore);
         MemoryNodeStore nodeStore = new MemoryNodeStore();
         WriteApplicationService service = new WriteApplicationService(
             fileStoreWithHeads("prev-head", "new-head"), () -> nodeStore, () -> blobStore, mock(FileStoreFlushService.class));
         service.applyWriteWithAuditMetadata(WALLET, PATH, "file", "m", "0xsig", "blob-1#3", "image/png",
-            proposalCid, MutationAuditMetadata.write(null, null, "p-1", null, null, null, null).withAppliedAt(1_000L));
+            MutationAuditMetadata.write(null, null, "p-1", null, null, null, null).withAppliedAt(1_000L));
         return contentNode(nodeStore, PATH);
     }
 
-    private static final String INDEXED_CID = "Qma7P9KW6iSj5e9J6b4HSzAtzmy9WS69YsxNKktQX88H4i";
-
-    private static MemoryNodeStore applyIndexedBinaryWrite(String blobId, String proposalCid) {
+    private static MemoryNodeStore applyIndexedBinaryWrite(String blobId) {
         DataStoreBlobStore blobStore = mock(DataStoreBlobStore.class);
-        when(blobStore.getDataStore()).thenReturn(mock(IPFSDataStore.class));
+        when(blobStore.getDataStore()).thenReturn(mock(DataStore.class));
         MemoryNodeStore nodeStore = new MemoryNodeStore();
         WriteApplicationService service = new WriteApplicationService(
             fileStoreWithHeads("prev-head", "new-head"), () -> nodeStore, () -> blobStore, mock(FileStoreFlushService.class));
         service.applyWriteWithAuditMetadata(WALLET, PATH, "file", "m", "0xsig", blobId, "image/png",
-            proposalCid, MutationAuditMetadata.write(null, null, "p-1", null, null, null, null).withAppliedAt(1_000L));
+            MutationAuditMetadata.write(null, null, "p-1", null, null, null, null).withAppliedAt(1_000L));
         return nodeStore;
     }
 
@@ -657,6 +604,31 @@ public class WriteApplicationServiceTest {
             }
         }
         return properties;
+    }
+
+    @Test
+    public void testFollowerSharingTheFileStoreReadsTheBinaryTheLeaderStored() throws Exception {
+        File shared = temp.newFolder("cluster-blobs");
+        byte[] bytes = new byte[16 * 1024];
+        new java.util.Random(7).nextBytes(bytes);
+        String blobId = fileBlobStore(shared, temp.newFolder("leader")).writeBlob(new ByteArrayInputStream(bytes));
+
+        BlobStore followerBlobs = fileBlobStore(shared, temp.newFolder("follower"));
+        MemoryNodeStore follower = new MemoryNodeStore();
+        new WriteApplicationService(fileStoreWithHeads("prev-head", "new-head"), () -> follower, () -> followerBlobs,
+            mock(FileStoreFlushService.class)).applyWriteWithAuditMetadata(WALLET, PATH, "file", "m", "0xsig", blobId,
+            "application/octet-stream", MutationAuditMetadata.write(null, null, "p-1", null, null, null, null));
+
+        try (InputStream in = contentNode(follower, PATH).getProperty("jcr:data").getValue(Type.BINARY).getNewStream()) {
+            assertArrayEquals(bytes, in.readAllBytes());
+        }
+    }
+
+    private static BlobStore fileBlobStore(File sharedDirectory, File validatorHome) throws Exception {
+        OakFileDataStore dataStore = new OakFileDataStore();
+        dataStore.setPath(sharedDirectory.getAbsolutePath());
+        dataStore.init(validatorHome.getAbsolutePath());
+        return new DataStoreBlobStore(dataStore);
     }
 
     private static FileStore fileStoreWithHeads(String previousHead, String newHead) {
@@ -689,28 +661,5 @@ public class WriteApplicationServiceTest {
             values.add(value);
         }
         return values;
-    }
-
-    private static void withProperty(String key, String value, ThrowingRunnable runnable) throws Exception {
-        String previous = System.getProperty(key);
-        try {
-            if (value == null) {
-                System.clearProperty(key);
-            } else {
-                System.setProperty(key, value);
-            }
-            runnable.run();
-        } finally {
-            if (previous == null) {
-                System.clearProperty(key);
-            } else {
-                System.setProperty(key, previous);
-            }
-        }
-    }
-
-    @FunctionalInterface
-    private interface ThrowingRunnable {
-        void run() throws Exception;
     }
 }

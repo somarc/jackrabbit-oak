@@ -55,7 +55,7 @@ final class QueueTestSupport {
         @Override
         public boolean tryAppendProposalWithId(String unusedProposalId, String walletAddress, String path,
                                                String contentType, String message, String signature,
-                                               String unusedBlobId, String unusedMimeType, String unusedIpfsCid,
+                                               String unusedBlobId, String unusedMimeType,
                                                MutationAuditMetadata unusedAudit) {
             return true;
         }

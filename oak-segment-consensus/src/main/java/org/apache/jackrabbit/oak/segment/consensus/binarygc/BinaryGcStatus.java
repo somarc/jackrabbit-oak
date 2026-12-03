@@ -27,7 +27,6 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class BinaryGcStatus {
 
     private final BinaryGcConfig config;
-    private final boolean unpinOnDelete;
     private volatile Map<String, Object> lastMark;
     private volatile Map<String, Object> lastRelease;
     private volatile long nextMarkAtMs;
@@ -38,9 +37,8 @@ public final class BinaryGcStatus {
     private final AtomicLong skippedReferenced = new AtomicLong();
     private final AtomicLong absent = new AtomicLong();
 
-    public BinaryGcStatus(BinaryGcConfig config, boolean unpinOnDelete) {
+    public BinaryGcStatus(BinaryGcConfig config) {
         this.config = config;
-        this.unpinOnDelete = unpinOnDelete;
     }
 
     void markCompleted(long atMs, long markedAtPosition, long references, long candidates, long proposed,
@@ -104,7 +102,6 @@ public final class BinaryGcStatus {
         map.put("intervalMs", config.intervalMs());
         map.put("graceMs", config.graceMs());
         map.put("deleteDelayMs", config.deleteDelayMs());
-        map.put("unpinOnDelete", unpinOnDelete);
         map.put("nextMarkAt", nextMarkAtMs > 0 ? nextMarkAtMs : null);
         map.put("lastMark", lastMark);
         map.put("lastRelease", lastRelease);

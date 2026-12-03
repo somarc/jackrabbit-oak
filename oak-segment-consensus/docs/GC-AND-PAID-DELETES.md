@@ -14,6 +14,10 @@ Update: D1 is decided and section 4.1 is implemented (phase 1a). Section 1 descr
 Update: segment GC (section 4.2, phase 2) is implemented and on by default, as the owner decided.
 The 3x2 harness run in section 5 passed on `1900068ce6` (see Evidence).
 
+Update (2026-11-08): IPFS was removed. Binaries live in the cluster's S3, Cloudflare R2 or Azure Blob
+store, and every stored binary is indexed when its write applies, so binary GC (section 4.4) covers all
+of them. The IPFS research in 4.4, the IPFS Cluster settings and the section 5 evidence are history.
+
 This note explains how deletes, garbage and GC work today, then proposes a simpler model: validators
 run GC as routine maintenance, and only writes and deletes are paid on chain. Section 6 lists the
 decisions needed before code.
@@ -201,7 +205,8 @@ the owner, those segments are gone.
 
 ### 4.4 Binary GC
 
-Research on Oak's own blob GC (shared-DataStore mark-sweep) with `IPFSDataStore`:
+Research on Oak's own blob GC (shared-DataStore mark-sweep) with `IPFSDataStore` (historical; IPFS
+was removed):
 
 - `IPFSDataStore` already implements what Oak's mark-sweep needs (`SharedDataStore` metadata
   records, record enumeration with last-modified times, `deleteRecord`), and
@@ -222,16 +227,10 @@ position, and member-local deletes. Reference counts were not needed: Oak's own 
 on the leader's `FileStore` already answers "is it referenced", and log positions answer "was it
 referenced since".
 
-- **Stamps.** Every replicated apply that stores or references an indexed binary sets `refPosition`
-  (the entry's log position, as recorded in the applied watermark) and `refTime` (Aeron cluster time)
-  on its index entry. Both come from the log entry, so every member writes the same values. Entries
-  without stamps read as position 0 and time 0. A binary write without a CID stamps an existing entry
-  and creates none.
-- **Client CIDs.** At ingress, a client `ipfsCid` that the CID mappings resolve to a blob id, and that
-  the replicated index records for that blob id, is proposed with `blobId` (with its length from the
-  index). Apply then stores a real binary reference and stamps the entry, exactly as for an upload.
-  Any other `ipfsCid`, and every log entry written before this change, keeps the string reference and
-  replays unchanged. CIDs the validator never stored have no index entry and are never released.
+- **Stamps.** Every replicated apply that stores a binary records its index entry and sets
+  `refPosition` (the entry's log position, as recorded in the applied watermark) and `refTime` (Aeron
+  cluster time) on it. Both come from the log entry, so every member writes the same values. Entries
+  without stamps read as position 0 and time 0. Binaries inlined in their blob id are not indexed.
 - **Mark.** `BinaryGcCoordinator` runs on its own thread on every member and acts only when a mark is
   due (`oak.gc.binary.interval.ms`, default one day; the first at most ten minutes after start) and the
   member may propose cluster commands (leader, genesis verified, no apply failure). It reads the
@@ -249,13 +248,9 @@ referenced since".
   `oak.gc.binary.delete.delay.ms` (default ten minutes), `deleteRecord` on its DataStore for each
   released id. It keeps a record whose index entry exists again, whose last-modified time is after
   `maxLastModified` (the same bytes were uploaded again and their write is still on its way to the
-  log), or that it does not hold. Failures are logged and counted and never affect the apply. The
-  CID mapping of a deleted record is dropped, so ingress stops accepting that CID.
-- **IPFS Cluster.** `ipfs.cluster.unpin-on-delete` (`IPFS_CLUSTER_UNPIN_ON_DELETE`, default `false`)
-  is passed to `IPFSDataStore` as `ipfsClusterUnpinOnDelete`. Without it a delete drops the member's
-  IPFS Files entries and leaves the cluster pin; with it the cluster pin goes too. Turn it on only
-  when the IPFS Cluster is dedicated to this enterprise cluster. Kubo reclaims unpinned blocks with
-  its own GC (`--enable-gc`, `Datastore.GCPeriod`); the validator does not call `repo/gc`.
+  log), or that it does not hold. Members share the cluster's bucket or container, so most find a
+  record already deleted by another member and count it as absent. Failures are logged and counted
+  and never affect the apply.
 - **Status.** `ServerContext.binaryGcStatus` supplies the member's settings, last mark, last release
   and delete counters, or is null when binary GC is disabled.
 
@@ -269,9 +264,8 @@ Deviations from the original sketch, and why:
 - The payload carries `maxLastModified`. Ordering by log position cannot see an upload whose write is
   not committed yet; the record's last-modified time can, as in Oak's own mark-sweep
   (`maxLastModifiedInterval`). The grace must exceed the longest wait between upload and commit.
-- Deletes wait `oak.gc.binary.delete.delay.ms` and re-check the index, so a write admitted with a
-  mapped `ipfsCid` just before the release, which touches no record, keeps its bytes if it commits
-  within the delay.
+- Deletes wait `oak.gc.binary.delete.delay.ms` and re-check the index, so a write of the same bytes
+  that commits within the delay keeps them.
 - `oak.gc.binary.enabled=false` stops this member from proposing and deleting; it still applies
   releases, which must not depend on node-local settings.
 
@@ -280,8 +274,6 @@ Open risks:
 - A release that commits and is then followed by a crash before the delay has run leaves that
   member's records in place: replay skips the release and nothing proposes those ids again. The space
   is lost, not content. Oak's per-validator mark-sweep against the local DataStore could recover it.
-- A client `ipfsCid` write admitted before a release and committed after the delete delay references
-  deleted bytes on members that deleted them.
 - The mark keeps every referenced blob id in memory.
 - Releases are ordered against writes on this enterprise cluster only. A remote reader holding an
   old head is already bounded by segment GC: two full compactions after a delete remove the segments
@@ -292,8 +284,8 @@ Open risks:
 - **Deletes.** A delete leaves about a kilobyte of dead records per member, almost regardless of
   what it removes. A flat delete fee fits.
 - **Writes without binaries.** The same reasoning applies; a flat fee fits.
-- **Writes with validator-hosted binaries.** A flat fee buys unbounded bytes, stored on every IPFS
-  Cluster peer that holds a replica. Either enforce a size cap at ingress (no contract change), or
+- **Writes with validator-hosted binaries.** A flat fee buys unbounded bytes, stored in the
+  cluster's blob store. Either enforce a size cap at ingress (no contract change), or
   price by size in a new contract version. The recommendation is a cap now and a pricing decision for
   the next contract version.
 

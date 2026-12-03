@@ -113,7 +113,6 @@ final class ProposalPersistenceStore {
         private final org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier tier;
         private final String blobId;
         private final String mimeType;
-        private final String ipfsCid;
         private final int retryCount;
         private final long lastRetryTimestamp;
         private final long verifiedTimestampMs;
@@ -142,7 +141,6 @@ final class ProposalPersistenceStore {
                                org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier tier,
                                String blobId,
                                String mimeType,
-                               String ipfsCid,
                                int retryCount,
                                long lastRetryTimestamp,
                                long verifiedTimestampMs,
@@ -169,7 +167,6 @@ final class ProposalPersistenceStore {
             this.tier = tier;
             this.blobId = blobId;
             this.mimeType = mimeType;
-            this.ipfsCid = ipfsCid;
             this.retryCount = retryCount;
             this.lastRetryTimestamp = lastRetryTimestamp;
             this.verifiedTimestampMs = verifiedTimestampMs;
@@ -200,7 +197,6 @@ final class ProposalPersistenceStore {
                 proposal.getTier(),
                 proposal.getBlobId(),
                 proposal.getMimeType(),
-                proposal.getIpfsCid(),
                 proposal.getRetryCount(),
                 proposal.getLastRetryTimestamp(),
                 proposal.getVerifiedTimestampMs(),
@@ -235,7 +231,6 @@ final class ProposalPersistenceStore {
             proposal.setTier(tier);
             proposal.setBlobId(blobId);
             proposal.setMimeType(mimeType);
-            proposal.setIpfsCid(ipfsCid);
             proposal.setPayloadRef(payloadRef);
             proposal.setPayloadSizeBytes(payloadSizeBytes);
             proposal.setPayloadSha256(payloadSha256);

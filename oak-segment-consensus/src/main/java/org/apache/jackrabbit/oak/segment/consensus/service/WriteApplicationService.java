@@ -58,8 +58,6 @@ import java.util.function.Supplier;
  *   <li>Handle binary content with BlobStore</li>
  *   <li>Enrich wallet nodes with metadata</li>
  *   <li>Extract organization from paths (ADR 037)</li>
- *   <li>Store IPFS CIDs (ADR 016)</li>
- *   <li>Handle intent tokens for lazy uploads (ADR 020)</li>
  * </ul>
  */
 public class WriteApplicationService {
@@ -75,7 +73,6 @@ public class WriteApplicationService {
     // Optional callbacks for integration
     private HeadUpdateCallback headUpdateCallback;
     private SSEEventCallback sseEventCallback;
-    private CidMappingCallback cidMappingCallback;
     private DurabilityCallback durabilityCallback;
     
     public WriteApplicationService(
@@ -101,10 +98,6 @@ public class WriteApplicationService {
         this.sseEventCallback = callback;
     }
     
-    public void setCidMappingCallback(CidMappingCallback callback) {
-        this.cidMappingCallback = callback;
-    }
-
     public void setDurabilityCallback(DurabilityCallback callback) {
         this.durabilityCallback = callback;
     }
@@ -129,7 +122,6 @@ public class WriteApplicationService {
      * @param signature Cryptographic signature (required)
      * @param blobId Blob ID for binary content
      * @param mimeType MIME type for binary content
-     * @param ipfsCid IPFS CID from client-side upload (ADR 016)
      * @param auditMetadata proposal id (durability tracking, ADR 026), command time and applied log position
      * @return The new HEAD after the write
      * @throws MutationRejectedException if the write is rejected deterministically (e.g. null signature)
@@ -144,7 +136,6 @@ public class WriteApplicationService {
             @NotNull String signature,
             @Nullable String blobId,
             @Nullable String mimeType,
-            @Nullable String ipfsCid,
             @Nullable MutationAuditMetadata auditMetadata) {
         String proposalId = auditMetadata != null ? auditMetadata.getProposalId() : null;
         // Replicated writes carry Aeron's command timestamp; only legacy direct calls fall back to the local clock.
@@ -153,8 +144,7 @@ public class WriteApplicationService {
         
         try {
             CanonicalGenesisContent.requireMutable(walletAddress, path);
-            log.debug("✈️  APPLYING REPLICATED WRITE: wallet={}, path={}, blobId={}, ipfsCid={}",
-                     walletAddress, path, blobId, ipfsCid);
+            log.debug("✈️  APPLYING REPLICATED WRITE: wallet={}, path={}, blobId={}", walletAddress, path, blobId);
             NodeStore nodeStore = MutationApplySupport.requireNodeStore(nodeStoreSupplier);
             NodeState root = nodeStore.getRoot();
             if (AppliedProposalIndex.find(root, proposalId) != null) {
@@ -221,28 +211,14 @@ public class WriteApplicationService {
             // Set properties
             setContentProperties(contentNode, walletAddress, contentType, message, signature, path, proposalId, appliedAt);
             
-            // ADR 059: Record binary storage mode (client vs validator)
+            // Handle binary content (ADR 059: validator-hosted storage)
             if (blobId != null && !blobId.isEmpty()) {
                 contentNode.setProperty("oak:binaryStorageMode", "validator");
-            } else if (ipfsCid != null && !ipfsCid.isEmpty()) {
-                contentNode.setProperty("oak:binaryStorageMode", "client");
-            }
-
-            // Handle binary content
-            if (blobId != null && !blobId.isEmpty()) {
-                handleBinaryContent(contentNode, blobStore, blobId, mimeType, ipfsCid);
-                if (ipfsCid != null && !ipfsCid.isEmpty()) {
-                    // Lets every validator resolve the binary, whichever IPFS node stored it.
-                    ReplicatedBinaryIndex.record(rootBuilder, blobId, ipfsCid);
-                }
-                // Binary GC never releases an entry referenced at or after its mark.
+                handleBinaryContent(contentNode, blobStore, blobId, mimeType);
+                // Registers the binary for binary GC, which never releases an entry referenced at or after its mark.
+                ReplicatedBinaryIndex.record(rootBuilder, blobId);
                 ReplicatedBinaryIndex.stamp(rootBuilder, blobId,
                     auditMetadata != null ? auditMetadata.getAppliedLogPosition() : null, appliedAt);
-            } else if (ipfsCid != null && !ipfsCid.isEmpty()) {
-                // Pure IPFS reference without local blob
-                // No gateway URL: it depends on this node's settings, and replicated state must not.
-                contentNode.setProperty("ipfsCid", ipfsCid);
-                log.debug("🔗 Stored pure IPFS reference (no local blob): ipfsCid={}", ipfsCid);
             }
             
             AppliedProposalIndex.record(rootBuilder, proposalId, MutationAuditMetadata.Operation.WRITE, path, appliedAt);
@@ -266,8 +242,7 @@ public class WriteApplicationService {
             if (sseEventCallback != null) {
                 String extractedOrg = MutationApplySupport.extractOrganizationFromPath(path);
                 if (blobId != null && !blobId.isEmpty()) {
-                    String eventCid = resolveIpfsCid(blobId, ipfsCid, path);
-                    sseEventCallback.emitBinaryUpload(path, walletAddress, extractedOrg, message, eventCid, mimeType);
+                    sseEventCallback.emitBinaryUpload(path, walletAddress, extractedOrg, message, blobId, mimeType);
                 } else {
                     sseEventCallback.emitContentWrite(path, walletAddress, extractedOrg, message, signature, contentType);
                 }
@@ -412,8 +387,7 @@ public class WriteApplicationService {
             NodeBuilder contentNode,
             BlobStore blobStore,
             String blobId,
-            String mimeType,
-            String ipfsCid) {
+            String mimeType) {
         
         if (blobStore == null) {
             throw new IllegalStateException("BlobStore unavailable on this member: cannot apply replicated binary "
@@ -432,14 +406,7 @@ public class WriteApplicationService {
         
         // Store raw blob ID
         contentNode.setProperty("jcr:blobId", blobId);
-        
-        // Only the CID carried in the proposal (decided by the ingesting node): a lookup here would differ per node.
-        if (ipfsCid != null && !ipfsCid.isEmpty()) {
-            contentNode.setProperty("ipfsCid", ipfsCid);
-            log.info("✅ Binary stored with proposal IPFS CID: jcr:blobId={}, ipfsCid={}", blobId, ipfsCid);
-        } else {
-            log.info("✅ Binary stored (proposal carries no IPFS CID): jcr:blobId={}", blobId);
-        }
+        log.info("✅ Binary stored: jcr:blobId={}", blobId);
     }
     
     /**
@@ -484,46 +451,6 @@ public class WriteApplicationService {
         }
     }
     
-    /**
-     * Resolve IPFS CID from various sources.
-     */
-    @Nullable
-    private String resolveIpfsCid(String blobId, String ipfsCid, String path) {
-        // Prefer client-provided CID
-        if (ipfsCid != null && !ipfsCid.isEmpty()) {
-            return ipfsCid;
-        }
-        
-        // Try CID mapping service
-        if (cidMappingCallback != null) {
-            String mappedCid = cidMappingCallback.getCid(blobId);
-            if (mappedCid != null) {
-                log.debug("📡 Got CID from mapping service: {}", mappedCid);
-                return mappedCid;
-            }
-        }
-        
-        // Try reading from node
-        try {
-            NodeState current = MutationApplySupport.requireNodeStore(nodeStoreSupplier).getRoot();
-            for (String part : path.substring(1).split("/")) {
-                if (!part.isEmpty() && current.hasChildNode(part)) {
-                    current = current.getChildNode(part);
-                }
-            }
-            PropertyState cidProp = current.getProperty("ipfsCid");
-            if (cidProp != null) {
-                return cidProp.getValue(Type.STRING);
-            }
-        } catch (AgentTerminationException e) {
-            throw e;
-        } catch (Exception e) {
-            log.debug("Node CID lookup failed: {}", e.getMessage());
-        }
-        
-        return null;
-    }
-    
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     // Callback Interfaces
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -541,17 +468,9 @@ public class WriteApplicationService {
      */
     public interface SSEEventCallback {
         void emitContentWrite(String path, String wallet, String org, String message, String signature, String contentType);
-        void emitBinaryUpload(String path, String wallet, String org, String message, String ipfsCid, String mimeType);
+        void emitBinaryUpload(String path, String wallet, String org, String message, String blobId, String mimeType);
     }
     
-    /**
-     * Callback for CID mapping lookups.
-     */
-    @FunctionalInterface
-    public interface CidMappingCallback {
-        @Nullable String getCid(String blobId);
-    }
-
     /**
      * Callback for durability confirmation (ADR 026).
      */
