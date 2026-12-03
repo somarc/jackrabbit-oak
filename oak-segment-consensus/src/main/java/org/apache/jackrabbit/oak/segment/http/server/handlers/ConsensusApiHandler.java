@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.segment.consensus.queue.DurabilityState;
+import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 import org.apache.jackrabbit.oak.segment.consensus.service.DeleteApplicationService;
 import org.apache.jackrabbit.oak.segment.consensus.service.FileStoreFlushService;
@@ -55,6 +56,10 @@ public class ConsensusApiHandler implements AutoCloseable {
             () -> context.authoritativeNodeStore != null ? context.authoritativeNodeStore : context.nodeStore,
             flushService
         );
+        ReplicatedSignatureCheck signatureCheck = ReplicatedSignatureCheck.fromConfig();
+        writeApplicationService.setSignatureCheck(signatureCheck);
+        deleteApplicationService.setSignatureCheck(signatureCheck);
+        log.info("Replicated signature check on apply: {}", signatureCheck.isEnabled() ? "enabled" : "DISABLED");
         
         // Wire callbacks for integration
         wireServiceCallbacks();

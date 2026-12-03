@@ -105,18 +105,9 @@ public class MessageDispatcher {
                                 long clusterTime);
     }
 
-    /**
-     * Callback interface for explicit transaction boundary messages.
-     */
-    public interface TransactionCallback {
-        void onStartTransaction(String transactionId, String correlationId, long timeoutMs, String initiatorWallet);
-        void onCommitTransaction(String transactionId, String correlationId);
-        void onAbortTransaction(String transactionId, String correlationId, String reason);
-    }
     
     private WriteCallback writeCallback;
     private DurabilityCallback durabilityCallback;
-    private TransactionCallback transactionCallback;
     private FederationCallback federationCallback;
     private BinaryReleaseCallback binaryReleaseCallback;
     private LongSupplier termProvider;
@@ -141,7 +132,6 @@ public class MessageDispatcher {
     public MessageDispatcher(WriteCallback writeCallback) {
         this.writeCallback = writeCallback;
         this.durabilityCallback = null;
-        this.transactionCallback = null;
     }
     
     public void setDurabilityCallback(DurabilityCallback durabilityCallback) {
@@ -155,11 +145,6 @@ public class MessageDispatcher {
 
     public void setBinaryReleaseCallback(BinaryReleaseCallback binaryReleaseCallback) {
         this.binaryReleaseCallback = binaryReleaseCallback;
-    }
-
-    public void setTransactionCallback(TransactionCallback transactionCallback) {
-        this.transactionCallback = transactionCallback;
-        log.info("✅ MessageDispatcher transaction callback set");
     }
 
     public void setTermProvider(LongSupplier termProvider) {
@@ -192,9 +177,9 @@ public class MessageDispatcher {
      * Sets the applied watermark read from the Oak store at startup. Oak mutations of log entries at or below
      * it are already in the store, so replay skips them: WRITE_PROPOSAL, DELETE_PROPOSAL, WRITE_BATCH items and
      * GENESIS_PROPOSAL, CHARTER, DIRECTORY_UPDATE and BINARY_RELEASE, which record the watermark in their own merge.
-     * Entries that rebuild in-memory or derived state are always processed: SEGMENT_PERSISTED and the transaction
-     * commands. Retired entries (QUEUE_SEGMENT, ACK_SEGMENT_PERSISTED and the paid-GC market's GC_PROPOSAL,
-     * GC_VOTE and GC_EXECUTE) are accepted and ignored at any position, so they have no floor to respect.
+     * Entries that rebuild in-memory or derived state are always processed: SEGMENT_PERSISTED. Retired entries
+     * (QUEUE_SEGMENT, ACK_SEGMENT_PERSISTED and the paid-GC market's GC_PROPOSAL, GC_VOTE and GC_EXECUTE) are
+     * accepted and ignored at any position, so they have no floor to respect.
      */
     public void setReplayFloor(AppliedLogPosition floor) {
         this.replayFloor = floor != null ? floor : AppliedLogPosition.NONE;
@@ -278,18 +263,6 @@ public class MessageDispatcher {
                 // No longer sent: durability is decided from SEGMENT_PERSISTED; older logs may still hold them
                 log.debug("Ignoring legacy durability entry templateId={}", header.templateId);
                 return true;
-
-            case SimpleMessageHeader.TEMPLATE_ID_START_TRANSACTION:
-                return handleControl(transactionCallback, "Transaction", "start transaction", buffer, payloadOffset,
-                    payloadLength, this::applyStartTransaction);
-
-            case SimpleMessageHeader.TEMPLATE_ID_COMMIT_TRANSACTION:
-                return handleControl(transactionCallback, "Transaction", "commit transaction", buffer, payloadOffset,
-                    payloadLength, this::applyCommitTransaction);
-
-            case SimpleMessageHeader.TEMPLATE_ID_ABORT_TRANSACTION:
-                return handleControl(transactionCallback, "Transaction", "abort transaction", buffer, payloadOffset,
-                    payloadLength, this::applyAbortTransaction);
 
             case SimpleMessageHeader.TEMPLATE_ID_CHARTER:
                 return handleFederation(logPosition, buffer, payloadOffset, payloadLength, "charter",
@@ -635,7 +608,7 @@ public class MessageDispatcher {
     }
 
     /**
-     * Shared guard for the durability and transaction commands: without a callback the entry is rejected; a
+     * Shared guard for the durability commands: without a callback the entry is rejected; a
      * parse or callback failure is logged and rejected, except agent termination, which stops the member.
      */
     private boolean handleControl(Object callback, String callbackName, String what, DirectBuffer buffer,
@@ -678,69 +651,6 @@ public class MessageDispatcher {
             error,
             timestamp
         );
-        return true;
-    }
-
-    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    // TRANSACTION MESSAGE HANDLERS
-    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-    private boolean applyStartTransaction(Map<String, Object> json) {
-        String transactionId = stringField(json, "transactionId");
-        String correlationId = stringField(json, "correlationId");
-        Long timeoutMs = longField(json, "timeoutMs");
-        String initiatorWallet = stringField(json, "initiatorWallet");
-        Long proposalTerm = longField(json, "term");
-
-        if (transactionId == null) {
-            log.warn("Invalid start transaction: missing transactionId");
-            return false;
-        }
-        if (isStaleTerm(proposalTerm)) {
-            return false;
-        }
-
-        transactionCallback.onStartTransaction(
-            transactionId,
-            correlationId,
-            timeoutMs != null ? timeoutMs : 30000L,
-            initiatorWallet
-        );
-        return true;
-    }
-
-    private boolean applyCommitTransaction(Map<String, Object> json) {
-        String transactionId = stringField(json, "transactionId");
-        String correlationId = stringField(json, "correlationId");
-        Long proposalTerm = longField(json, "term");
-
-        if (transactionId == null) {
-            log.warn("Invalid commit transaction: missing transactionId");
-            return false;
-        }
-        if (isStaleTerm(proposalTerm)) {
-            return false;
-        }
-
-        transactionCallback.onCommitTransaction(transactionId, correlationId);
-        return true;
-    }
-
-    private boolean applyAbortTransaction(Map<String, Object> json) {
-        String transactionId = stringField(json, "transactionId");
-        String correlationId = stringField(json, "correlationId");
-        String reason = stringField(json, "reason");
-        Long proposalTerm = longField(json, "term");
-
-        if (transactionId == null) {
-            log.warn("Invalid abort transaction: missing transactionId");
-            return false;
-        }
-        if (isStaleTerm(proposalTerm)) {
-            return false;
-        }
-
-        transactionCallback.onAbortTransaction(transactionId, correlationId, reason);
         return true;
     }
 }

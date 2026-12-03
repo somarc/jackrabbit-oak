@@ -342,11 +342,9 @@ public class MessageDispatcherTest {
     public void retiredGcEntriesAreAcceptedAndChangeNoState() {
         MessageDispatcher.WriteCallback writes = mock(MessageDispatcher.WriteCallback.class);
         MessageDispatcher.DurabilityCallback durability = mock(MessageDispatcher.DurabilityCallback.class);
-        MessageDispatcher.TransactionCallback transactions = mock(MessageDispatcher.TransactionCallback.class);
         MessageDispatcher.FederationCallback federation = mock(MessageDispatcher.FederationCallback.class);
         MessageDispatcher dispatcher = new MessageDispatcher(writes);
         dispatcher.setDurabilityCallback(durability);
-        dispatcher.setTransactionCallback(transactions);
         dispatcher.setFederationCallback(federation);
         dispatcher.setTermProvider(() -> 4L);
         AppliedLogPosition floor = new AppliedLogPosition(960, 0, 4);
@@ -360,7 +358,7 @@ public class MessageDispatcherTest {
         assertTrue(dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_GC_VOTE, "{\"proposalId\":\"gc-3\"}"));
         assertTrue(dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_GC_EXECUTE, "not json"));
 
-        Mockito.verifyNoInteractions(writes, durability, transactions, federation);
+        Mockito.verifyNoInteractions(writes, durability, federation);
         assertSame(floor, dispatcher.getReplayFloor());
 
         assertTrue(dispatchAt(dispatcher, SimpleMessageHeader.TEMPLATE_ID_WRITE_PROPOSAL,
@@ -462,148 +460,6 @@ public class MessageDispatcherTest {
     }
 
     @Test
-    public void testStartTransactionDispatch() {
-        AtomicReference<String> started = new AtomicReference<>(null);
-        MessageDispatcher dispatcher = new MessageDispatcher();
-        dispatcher.setTransactionCallback(new MessageDispatcher.TransactionCallback() {
-            @Override
-            public void onStartTransaction(String transactionId, String correlationId, long timeoutMs, String initiatorWallet) {
-                started.set(transactionId + "|" + correlationId + "|" + timeoutMs + "|" + initiatorWallet);
-            }
-
-            @Override
-            public void onCommitTransaction(String transactionId, String correlationId) {
-            }
-
-            @Override
-            public void onAbortTransaction(String transactionId, String correlationId, String reason) {
-            }
-        });
-        dispatcher.setTermProvider(() -> 11L);
-
-        String payload = "{\"transactionId\":\"tx-1\",\"correlationId\":\"corr-1\",\"timeoutMs\":15000,\"initiatorWallet\":\"0xabc\",\"term\":11}";
-        DirectBuffer buffer = bufferFor(buildMessageBytes(SimpleMessageHeader.TEMPLATE_ID_START_TRANSACTION, payload));
-
-        boolean result = dispatcher.dispatch(System.currentTimeMillis(), buffer, 0,
-            SimpleMessageHeader.ENCODED_LENGTH + payload.getBytes(StandardCharsets.UTF_8).length);
-
-        assertTrue(result);
-        assertEquals("tx-1|corr-1|15000|0xabc", started.get());
-    }
-
-    @Test
-    public void testStartTransactionUsesDefaultTimeoutWhenMissing() {
-        AtomicReference<String> started = new AtomicReference<>(null);
-        MessageDispatcher dispatcher = new MessageDispatcher();
-        dispatcher.setTransactionCallback(new MessageDispatcher.TransactionCallback() {
-            @Override
-            public void onStartTransaction(String transactionId, String correlationId, long timeoutMs, String initiatorWallet) {
-                started.set(transactionId + "|" + correlationId + "|" + timeoutMs + "|" + initiatorWallet);
-            }
-
-            @Override
-            public void onCommitTransaction(String transactionId, String correlationId) {
-            }
-
-            @Override
-            public void onAbortTransaction(String transactionId, String correlationId, String reason) {
-            }
-        });
-
-        assertTrue(dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_START_TRANSACTION,
-            "{\"transactionId\":\"tx-4\",\"correlationId\":\"corr-4\",\"initiatorWallet\":\"0xdef\"}"));
-        assertEquals("tx-4|corr-4|30000|0xdef", started.get());
-    }
-
-    @Test
-    public void testCommitTransactionDispatch() {
-        AtomicReference<String> committed = new AtomicReference<>(null);
-        MessageDispatcher dispatcher = new MessageDispatcher();
-        dispatcher.setTransactionCallback(new MessageDispatcher.TransactionCallback() {
-            @Override
-            public void onStartTransaction(String transactionId, String correlationId, long timeoutMs, String initiatorWallet) {
-            }
-
-            @Override
-            public void onCommitTransaction(String transactionId, String correlationId) {
-                committed.set(transactionId + "|" + correlationId);
-            }
-
-            @Override
-            public void onAbortTransaction(String transactionId, String correlationId, String reason) {
-            }
-        });
-
-        String payload = "{\"transactionId\":\"tx-2\",\"correlationId\":\"corr-2\"}";
-        DirectBuffer buffer = bufferFor(buildMessageBytes(SimpleMessageHeader.TEMPLATE_ID_COMMIT_TRANSACTION, payload));
-
-        boolean result = dispatcher.dispatch(System.currentTimeMillis(), buffer, 0,
-            SimpleMessageHeader.ENCODED_LENGTH + payload.getBytes(StandardCharsets.UTF_8).length);
-
-        assertTrue(result);
-        assertEquals("tx-2|corr-2", committed.get());
-    }
-
-    @Test
-    public void testTransactionHandlersRejectMissingCallbackOrTransactionId() {
-        MessageDispatcher dispatcher = new MessageDispatcher();
-
-        assertFalse(dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_COMMIT_TRANSACTION,
-            "{\"transactionId\":\"tx-5\",\"correlationId\":\"corr-5\"}"));
-
-        dispatcher.setTransactionCallback(new MessageDispatcher.TransactionCallback() {
-            @Override
-            public void onStartTransaction(String transactionId, String correlationId, long timeoutMs, String initiatorWallet) {
-            }
-
-            @Override
-            public void onCommitTransaction(String transactionId, String correlationId) {
-            }
-
-            @Override
-            public void onAbortTransaction(String transactionId, String correlationId, String reason) {
-            }
-        });
-
-        assertFalse(dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_START_TRANSACTION,
-            "{\"correlationId\":\"corr-6\"}"));
-        assertFalse(dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_COMMIT_TRANSACTION,
-            "{\"correlationId\":\"corr-6\"}"));
-        assertFalse(dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_ABORT_TRANSACTION,
-            "{\"reason\":\"timeout\"}"));
-    }
-
-    @Test
-    public void testAbortTransactionStaleTermRejected() {
-        AtomicReference<String> aborted = new AtomicReference<>(null);
-        MessageDispatcher dispatcher = new MessageDispatcher();
-        dispatcher.setTransactionCallback(new MessageDispatcher.TransactionCallback() {
-            @Override
-            public void onStartTransaction(String transactionId, String correlationId, long timeoutMs, String initiatorWallet) {
-            }
-
-            @Override
-            public void onCommitTransaction(String transactionId, String correlationId) {
-            }
-
-            @Override
-            public void onAbortTransaction(String transactionId, String correlationId, String reason) {
-                aborted.set(transactionId);
-            }
-        });
-        dispatcher.setTermProvider(() -> 20L);
-
-        String payload = "{\"transactionId\":\"tx-3\",\"correlationId\":\"corr-3\",\"reason\":\"timeout\",\"term\":19}";
-        DirectBuffer buffer = bufferFor(buildMessageBytes(SimpleMessageHeader.TEMPLATE_ID_ABORT_TRANSACTION, payload));
-
-        boolean result = dispatcher.dispatch(System.currentTimeMillis(), buffer, 0,
-            SimpleMessageHeader.ENCODED_LENGTH + payload.getBytes(StandardCharsets.UTF_8).length);
-
-        assertFalse(result);
-        assertNull(aborted.get());
-    }
-
-    @Test
     public void testDispatchRejectsPayloadShorterThanHeaderBlockLength() {
         MessageDispatcher dispatcher = new MessageDispatcher();
         byte[] bytes = buildMessageBytes(SimpleMessageHeader.TEMPLATE_ID_WRITE_PROPOSAL, "{}");
@@ -612,6 +468,19 @@ public class MessageDispatcherTest {
         boolean result = dispatcher.dispatch(System.currentTimeMillis(), buffer, 0, SimpleMessageHeader.ENCODED_LENGTH + 1);
 
         assertFalse(result);
+    }
+
+    /** 111-113 were transaction start/commit/abort, never sent; such an entry is skipped the same way everywhere. */
+    @Test
+    public void retiredTransactionTemplatesAreSkippedWithoutCallbacks() {
+        MessageDispatcher.WriteCallback writes = mock(MessageDispatcher.WriteCallback.class);
+        MessageDispatcher.DurabilityCallback durability = mock(MessageDispatcher.DurabilityCallback.class);
+        MessageDispatcher dispatcher = new MessageDispatcher(writes);
+        dispatcher.setDurabilityCallback(durability);
+        for (int templateId = 111; templateId <= 113; templateId++) {
+            assertFalse(dispatch(dispatcher, templateId, "{\"transactionId\":\"t\"}"));
+        }
+        Mockito.verifyNoInteractions(writes, durability);
     }
 
     @Test
@@ -628,19 +497,6 @@ public class MessageDispatcherTest {
             @Override
             public void onSegmentPersisted(String proposalId, int memberId, String durableHead, boolean success, String error,
                                            long clusterTime) {
-            }
-        });
-        dispatcher.setTransactionCallback(new MessageDispatcher.TransactionCallback() {
-            @Override
-            public void onStartTransaction(String transactionId, String correlationId, long timeoutMs, String initiatorWallet) {
-            }
-
-            @Override
-            public void onCommitTransaction(String transactionId, String correlationId) {
-            }
-
-            @Override
-            public void onAbortTransaction(String transactionId, String correlationId, String reason) {
             }
         });
         dispatcher.setTermProvider(() -> 3L);
@@ -670,23 +526,6 @@ public class MessageDispatcherTest {
                 throw termination;
             }
         });
-        dispatcher.setTransactionCallback(new MessageDispatcher.TransactionCallback() {
-            @Override
-            public void onStartTransaction(String transactionId, String correlationId, long timeoutMs,
-                                           String initiatorWallet) {
-                throw termination;
-            }
-
-            @Override
-            public void onCommitTransaction(String transactionId, String correlationId) {
-                throw termination;
-            }
-
-            @Override
-            public void onAbortTransaction(String transactionId, String correlationId, String reason) {
-                throw termination;
-            }
-        });
         String write = "\"walletAddress\":\"0xabc\",\"path\":\"/oak-chain/test\"";
         String[][] messages = {
             {String.valueOf(SimpleMessageHeader.TEMPLATE_ID_WRITE_PROPOSAL), "{" + write + "}"},
@@ -694,9 +533,6 @@ public class MessageDispatcherTest {
             {String.valueOf(SimpleMessageHeader.TEMPLATE_ID_WRITE_BATCH), "{\"batch\":[{" + write + "}]}"},
             {String.valueOf(SimpleMessageHeader.TEMPLATE_ID_SEGMENT_PERSISTED),
                 "{\"proposalId\":\"p\",\"memberId\":1,\"success\":true}"},
-            {String.valueOf(SimpleMessageHeader.TEMPLATE_ID_START_TRANSACTION), "{\"transactionId\":\"t\"}"},
-            {String.valueOf(SimpleMessageHeader.TEMPLATE_ID_COMMIT_TRANSACTION), "{\"transactionId\":\"t\"}"},
-            {String.valueOf(SimpleMessageHeader.TEMPLATE_ID_ABORT_TRANSACTION), "{\"transactionId\":\"t\"}"},
         };
 
         for (String[] message : messages) {

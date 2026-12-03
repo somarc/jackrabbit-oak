@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
 import io.aeron.cluster.service.Cluster;
+import org.apache.jackrabbit.oak.segment.http.server.AuthTokenValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -331,6 +332,7 @@ public class LeaderDiscoveryService {
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
         conn.setReadTimeout(HTTP_READ_TIMEOUT_MS);
+        AuthTokenValidator.authorizePeerRequest(conn);
         if (peerUrl.contains("ngrok")) {
             conn.setRequestProperty("ngrok-skip-browser-warning", "true");
         }

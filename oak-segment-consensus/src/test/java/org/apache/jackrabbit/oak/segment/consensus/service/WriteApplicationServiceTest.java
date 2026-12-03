@@ -23,6 +23,8 @@ import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.OakFileDataStore;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.federation.FederationFixtures;
+import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
+import org.apache.jackrabbit.oak.segment.consensus.security.TestSigner;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
@@ -572,6 +574,47 @@ public class WriteApplicationServiceTest {
                 "{\"t\":1}", "0xsig", null, null, MutationAuditMetadata.write(null, null, "p-2", null, null, null, null)));
             assertFalse(contentNode(nodeStore, attempt[1]).exists());
         }
+    }
+
+    @Test
+    public void signedWriteAppliesWhenSignaturesAreCheckedOnApply() {
+        MemoryNodeStore nodeStore = new MemoryNodeStore();
+        WriteApplicationService service = new WriteApplicationService(
+            fileStoreWithHeads("prev-head", "new-head"), () -> nodeStore, () -> null, mock(FileStoreFlushService.class));
+        service.setSignatureCheck(ReplicatedSignatureCheck.ON);
+        String path = "/oak-chain/aa/bb/cc/" + TestSigner.ADDRESS + "/Acme/content/doc-1";
+
+        service.applyWriteWithAuditMetadata(TestSigner.ADDRESS, path, "page", "{\"t\":1}", TestSigner.sign("{\"t\":1}"),
+            null, null, MutationAuditMetadata.write(null, null, "p-1", null, null, null, null));
+
+        assertTrue(contentNode(nodeStore, path).exists());
+    }
+
+    @Test
+    public void writeTheWalletDidNotSignIsRejectedOnApplyAndReportedAsFailed() {
+        MemoryNodeStore nodeStore = new MemoryNodeStore();
+        WriteApplicationService service = new WriteApplicationService(
+            fileStoreWithHeads("prev-head", "new-head"), () -> nodeStore, () -> null, mock(FileStoreFlushService.class));
+        service.setSignatureCheck(ReplicatedSignatureCheck.ON);
+        AtomicReference<String> failure = new AtomicReference<>();
+        service.setDurabilityCallback(new WriteApplicationService.DurabilityCallback() {
+            @Override
+            public void onDurable(String proposalId, String head) {
+            }
+
+            @Override
+            public void onFailure(String proposalId, String error) {
+                failure.set(proposalId + ": " + error);
+            }
+        });
+        String path = "/oak-chain/aa/bb/cc/" + TestSigner.ADDRESS + "/Acme/content/doc-1";
+
+        assertThrows(MutationRejectedException.class, () -> service.applyWriteWithAuditMetadata(TestSigner.ADDRESS, path,
+            "page", "{\"t\":2}", TestSigner.sign("{\"t\":1}"), null, null,
+            MutationAuditMetadata.write(null, null, "p-2", null, null, null, null)));
+
+        assertFalse(contentNode(nodeStore, path).exists());
+        assertEquals("p-2: Signature verification failed for wallet " + TestSigner.ADDRESS, failure.get());
     }
 
     private static NodeState applyBinaryWrite(DataStore dataStore) {

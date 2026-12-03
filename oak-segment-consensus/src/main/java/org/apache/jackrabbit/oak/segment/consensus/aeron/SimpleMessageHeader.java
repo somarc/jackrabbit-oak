@@ -53,10 +53,7 @@ public class SimpleMessageHeader {
     public static final int TEMPLATE_ID_SEGMENT_PERSISTED = 109;
     /** Legacy: no longer sent, ignored when an older log is replayed. */
     public static final int TEMPLATE_ID_ACK_SEGMENT_PERSISTED = 110;
-    // Transaction boundary protocol messages (OakRS parity gap closure)
-    public static final int TEMPLATE_ID_START_TRANSACTION = 111;
-    public static final int TEMPLATE_ID_COMMIT_TRANSACTION = 112;
-    public static final int TEMPLATE_ID_ABORT_TRANSACTION = 113;
+    // 111-113: retired transaction start/commit/abort, never sent. Reserved, never reuse.
     /** One proposal tracked by the durability tally; snapshot stream only. */
     public static final int TEMPLATE_ID_SNAPSHOT_DURABILITY = 114;
     /**

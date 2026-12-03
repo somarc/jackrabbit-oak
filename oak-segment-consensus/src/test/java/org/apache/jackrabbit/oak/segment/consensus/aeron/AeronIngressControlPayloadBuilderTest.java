@@ -29,46 +29,6 @@ public class AeronIngressControlPayloadBuilderTest {
     private final AeronIngressControlPayloadBuilder builder = new AeronIngressControlPayloadBuilder();
 
     @Test
-    public void startTransactionDefaultsTimeoutAndEscapesOptionalFields() {
-        AeronEncodedMessage encoded = builder.buildStartTransaction("tx\"1", "corr\n1", 0L, "0xabc", 9);
-
-        assertEquals(SimpleMessageHeader.TEMPLATE_ID_START_TRANSACTION, encoded.templateId);
-        assertTrue(encoded.json.contains("\"transactionId\":\"tx\\\"1\""));
-        assertTrue(encoded.json.contains("\"correlationId\":\"corr\\n1\""));
-        assertTrue(encoded.json.contains("\"initiatorWallet\":\"0xabc\""));
-        assertTrue(encoded.json.contains("\"timeoutMs\":30000"));
-        assertTrue(encoded.json.contains("\"term\":9"));
-        assertPayloadMatches(encoded);
-    }
-
-    @Test
-    public void commitTransactionOmitsMissingCorrelationId() {
-        AeronEncodedMessage encoded = builder.buildCommitTransaction("tx-2", null, 4);
-
-        assertEquals(SimpleMessageHeader.TEMPLATE_ID_COMMIT_TRANSACTION, encoded.templateId);
-        assertFalse(encoded.json.contains("\"correlationId\""));
-        assertTrue(encoded.json.contains("\"term\":4"));
-        assertPayloadMatches(encoded);
-    }
-
-    @Test
-    public void transactionCommandsOmitUnknownTerm() {
-        assertFalse(builder.buildStartTransaction("tx-4", null, 0L, null, null).json.contains("\"term\""));
-        assertFalse(builder.buildCommitTransaction("tx-4", null, null).json.contains("\"term\""));
-        assertFalse(builder.buildAbortTransaction("tx-4", null, null, null).json.contains("\"term\""));
-    }
-
-    @Test
-    public void abortTransactionIncludesReasonWhenPresent() {
-        AeronEncodedMessage encoded = builder.buildAbortTransaction("tx-3", "corr-3", "quota exceeded", 7);
-
-        assertEquals(SimpleMessageHeader.TEMPLATE_ID_ABORT_TRANSACTION, encoded.templateId);
-        assertTrue(encoded.json.contains("\"reason\":\"quota exceeded\""));
-        assertTrue(encoded.json.contains("\"term\":7"));
-        assertPayloadMatches(encoded);
-    }
-
-    @Test
     public void durabilityMessagesEncodeOptionalFields() {
         AeronEncodedMessage persisted = builder.buildSegmentPersisted("proposal-1", 4, false, "head-1", "disk full");
         AeronEncodedMessage withoutError = builder.buildSegmentPersisted("proposal-1", 5, true, "head-2", null);

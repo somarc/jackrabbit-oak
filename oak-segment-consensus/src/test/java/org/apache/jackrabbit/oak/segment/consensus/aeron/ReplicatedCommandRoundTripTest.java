@@ -190,21 +190,6 @@ public class ReplicatedCommandRoundTripTest {
     }
 
     @Test
-    public void transactionCommandsRoundTripEveryStringField() {
-        for (String s : SAMPLES) {
-            List<String> calls = new ArrayList<>();
-            MessageDispatcher d = dispatcher(calls);
-            assertTrue(dispatch(d, controls.buildStartTransaction("tx" + s, "corr" + s, 5000L, "0xw" + s, 7)));
-            assertTrue(dispatch(d, controls.buildCommitTransaction("tx" + s, "corr" + s, 7)));
-            assertTrue(dispatch(d, controls.buildAbortTransaction("tx" + s, "corr" + s, "why" + s, 7)));
-            assertEquals(Arrays.asList(
-                String.join("|", "start", "tx" + s, "corr" + s, "5000", "0xw" + s),
-                String.join("|", "commit", "tx" + s, "corr" + s),
-                String.join("|", "abort", "tx" + s, "corr" + s, "why" + s)), calls);
-        }
-    }
-
-    @Test
     public void binaryReleaseRoundTripsEveryBlobIdAndItsNumbers() {
         List<String> ids = new ArrayList<>();
         for (String s : SAMPLES) {
@@ -246,7 +231,7 @@ public class ReplicatedCommandRoundTripTest {
         for (char c = 0; c < 0x20; c++) {
             all.append(c);
         }
-        String json = controls.buildAbortTransaction("t", "c", all.toString(), 1).json;
+        String json = controls.buildSegmentPersisted("p", 1, false, "head", all.toString()).json;
         for (int i = 0; i < json.length(); i++) {
             assertTrue("raw control char at " + i + " in " + json, json.charAt(i) >= 0x20);
         }
@@ -300,24 +285,6 @@ public class ReplicatedCommandRoundTripTest {
                                            String error, long clusterTime) {
                 calls.add(String.join("|", "persisted", proposalId, String.valueOf(memberId), durableHead,
                     String.valueOf(success), error));
-            }
-        });
-        dispatcher.setTransactionCallback(new MessageDispatcher.TransactionCallback() {
-            @Override
-            public void onStartTransaction(String transactionId, String correlationId, long timeoutMs,
-                                           String initiatorWallet) {
-                calls.add(String.join("|", "start", transactionId, correlationId, String.valueOf(timeoutMs),
-                    initiatorWallet));
-            }
-
-            @Override
-            public void onCommitTransaction(String transactionId, String correlationId) {
-                calls.add(String.join("|", "commit", transactionId, correlationId));
-            }
-
-            @Override
-            public void onAbortTransaction(String transactionId, String correlationId, String reason) {
-                calls.add(String.join("|", "abort", transactionId, correlationId, reason));
             }
         });
         return dispatcher;

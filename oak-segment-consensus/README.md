@@ -180,6 +180,7 @@ the environment variable wins. Settings listed without an environment variable a
 | `consensus.self.url`, `consensus.peers` | | `http://127.0.0.1:<port>`, none | This validator's HTTP URL and its peers'. Every member must be configured with the same URL set; genesis records it. |
 | `http.bind.host` | | all interfaces | Bind address for every HTTP connector. |
 | `oak.validator.auth.token` | `OAK_VALIDATOR_AUTH_TOKEN` | unset (auth off) | See [Security](#security). |
+| `oak.consensus.verifySignaturesOnApply` | `OAK_CONSENSUS_VERIFY_SIGNATURES_ON_APPLY` | `true` | Every member checks, when it applies a write or delete, that the wallet signed it (a write's `message`, a delete's path), in every blockchain mode. Use the same value on every validator; anything but `true` or `false` fails startup. See [Security](#security). |
 | `tls.enabled` | | `false` | With TLS, `--port` serves HTTPS. Also `tls.keystore.path`, `tls.keystore.password`, `tls.keystore.type` (`PKCS12`), `tls.truststore.*`, `tls.client.auth` (`none`/`want`/`need`), and `http.port` for an extra plain-HTTP connector. PEM files are not loaded; convert them to a PKCS12 keystore. |
 | `oak.blob.backend` | `OAK_BLOB_BACKEND` | required | `file` (validators on one host), `aws` (Amazon S3, Cloudflare R2, other S3-compatible stores) or `azure`. The validator does not start without it; see [Binary storage](#binary-storage). |
 | `oak.gc.binary.enabled` | `OAK_GC_BINARY_ENABLED` | `true` | Whether this validator runs [binary GC](#binary-garbage-collection): as leader it marks and proposes releases, and it deletes the records it releases. Every validator applies replicated releases regardless. |
@@ -259,9 +260,17 @@ waited, and the process exits. Stop that process instead of deleting the file.
   `Authorization` header. Every route except `/health*` and
   `/v1/ops/snapshots/{health,runtime,storage}` then requires it, including
   `/metrics` and `/v1/index`.
-- **Token auth is untested between validators.** Validators call each other over
-  HTTP (for example `/v1/aeron/cluster-state` for leader discovery) without sending
-  a token, so with a token set those calls are rejected.
+- **Validators send the token to each other.** Calls between members of one
+  cluster (leader discovery, `/v1/aeron/cluster-state`) carry the configured
+  token, so every member needs the same one. Calls to other clusters (mounts,
+  federation identity) never carry it. Unit-tested; not yet run on a live cluster
+  with a token.
+- **Every member verifies write signatures.** A replicated write or delete applies
+  only if its wallet's EIP-191 signature matches the signed text: a write's
+  `message`, a delete's path. A bad signature is rejected the same way on every
+  member and the operation ends `FAILED`; a member that cannot verify signatures
+  stops rather than skip what the others apply. The signature does not cover the
+  proposal id, the write path or a binary.
 - **Signed blob URLs** work like S3 presigned URLs. With `oak.blob.url.keys`
   set, `GET /v1/binary/download-url/{blobId}?ttl=300` (a guarded route) returns
   `/api/blob/{blobId}?exp=…&kid=…&sig=…`, an HMAC-SHA256 signature over the
@@ -277,8 +286,9 @@ waited, and the process exits. Stop that process instead of deleting the file.
   details are logged.
 - **Bind to loopback for local work** with `-Dhttp.bind.host=127.0.0.1`. Do not
   expose a validator without a token to an untrusted network.
-- **Mock mode is not payment verification.** Signatures are format-checked only and
-  payments are simulated. Production use needs a reviewed security boundary, not
+- **Mock mode is not payment verification.** Payments are simulated. Signatures are
+  only format-checked when a write arrives, so a bad one is accepted (`202`) and then
+  ends `FAILED` when the members apply it. Production use needs a reviewed security boundary, not
   just a different `oak.blockchain.mode`.
 
 See the repository [security policy](../SECURITY.md).

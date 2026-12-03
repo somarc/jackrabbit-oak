@@ -23,6 +23,7 @@ import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueManagerOptimized;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalState;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalStatus;
+import org.apache.jackrabbit.oak.segment.consensus.security.TestSigner;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.junit.After;
 import org.junit.Before;
@@ -67,6 +68,10 @@ import static org.mockito.Mockito.*;
  * @see ConsensusApiHandler
  */
 public class ConsensusApiHandlerTest {
+
+    /** Production wiring verifies replicated signatures, so these writes are signed for real. */
+    private static final String SIGNED_WALLET = TestSigner.ADDRESS;
+    private static final String SIGNED_PATH = "/oak-chain/aa/bb/cc/" + SIGNED_WALLET + "/Acme/content/doc-1";
 
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
@@ -571,11 +576,11 @@ public class ConsensusApiHandlerTest {
                 lateContext.setProposalQueueManager(queueManager);
 
                 lateHandler.applyReplicatedWriteWithAuditMetadata(
-                    "0x1234567890abcdef1234567890abcdef12345678",
-                    "/oak-chain/aa/bb/cc/0x1234567890abcdef1234567890abcdef12345678/Acme/content/doc-1",
+                    SIGNED_WALLET,
+                    SIGNED_PATH,
                     "page",
                     "{\"title\":\"Hello\"}",
-                    "0xsig",
+                    TestSigner.sign("{\"title\":\"Hello\"}"),
                     null,
                     null,
                     MutationAuditMetadata.write(null, null, "proposal-1", null, null, null, null)
@@ -597,7 +602,7 @@ public class ConsensusApiHandlerTest {
 
             MemoryNodeStore nodeStore = new MemoryNodeStore();
             seedNode(nodeStore,
-                "/oak-chain/aa/bb/cc/0x1234567890abcdef1234567890abcdef12345678/Acme/content/doc-1");
+                SIGNED_PATH);
 
             ServerContext lateContext = new ServerContext(
                 fileStore,
@@ -616,15 +621,15 @@ public class ConsensusApiHandlerTest {
                 lateContext.setProposalQueueManager(queueManager);
 
                 lateHandler.applyReplicatedDeleteWithAuditMetadata(
-                    "0x1234567890abcdef1234567890abcdef12345678",
-                    "/oak-chain/aa/bb/cc/0x1234567890abcdef1234567890abcdef12345678/Acme/content/doc-1",
-                    "0xsig",
+                    SIGNED_WALLET,
+                    SIGNED_PATH,
+                    TestSigner.sign(SIGNED_PATH),
                     MutationAuditMetadata.delete(null, null, "proposal-delete-1", null, null, null, null)
                 );
 
                 verify(aeronEngine).sendSegmentPersisted("proposal-delete-1", "delete-head", true, null);
                 assertFalse(nodeExists(nodeStore,
-                    "/oak-chain/aa/bb/cc/0x1234567890abcdef1234567890abcdef12345678/Acme/content/doc-1"));
+                    SIGNED_PATH));
             } finally {
                 lateHandler.close();
             }
@@ -650,24 +655,24 @@ public class ConsensusApiHandlerTest {
         lateContext.blobStore = mock(BlobStore.class);
 
         lateHandler.applyReplicatedWriteWithAuditMetadata(
-            "0x1234567890abcdef1234567890abcdef12345678",
-            "/oak-chain/aa/bb/cc/0x1234567890abcdef1234567890abcdef12345678/Acme/content/doc-1",
+            SIGNED_WALLET,
+            SIGNED_PATH,
             "file",
             "{\"title\":\"Hello\"}",
-            "0xsig",
+            TestSigner.sign("{\"title\":\"Hello\"}"),
             "blob-123#42",
             "image/jpeg",
             MutationAuditMetadata.write(null, null, null, null, null, null, null)
         );
 
         assertFalse(nodeExists(readViewStore,
-            "/oak-chain/aa/bb/cc/0x1234567890abcdef1234567890abcdef12345678/Acme/content/doc-1"));
+            SIGNED_PATH));
         assertTrue(nodeExists(authoritativeStore,
-            "/oak-chain/aa/bb/cc/0x1234567890abcdef1234567890abcdef12345678/Acme/content/doc-1"));
+            SIGNED_PATH));
 
         org.apache.jackrabbit.oak.spi.state.NodeState contentNode = nodeAt(
             authoritativeStore,
-            "/oak-chain/aa/bb/cc/0x1234567890abcdef1234567890abcdef12345678/Acme/content/doc-1"
+            SIGNED_PATH
         );
         assertEquals(Type.BINARY, contentNode.getProperty("jcr:data").getType());
         assertEquals("blob-123#42", contentNode.getProperty("jcr:blobId").getValue(Type.STRING));

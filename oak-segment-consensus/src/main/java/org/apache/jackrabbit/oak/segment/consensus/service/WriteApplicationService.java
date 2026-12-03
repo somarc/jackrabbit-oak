@@ -24,6 +24,7 @@ import org.apache.jackrabbit.oak.plugins.blob.BlobStoreBlob;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.consensus.federation.NamespaceAuthority;
 import org.apache.jackrabbit.oak.segment.consensus.genesis.CanonicalGenesisContent;
+import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonParser;
@@ -74,6 +75,7 @@ public class WriteApplicationService {
     private HeadUpdateCallback headUpdateCallback;
     private SSEEventCallback sseEventCallback;
     private DurabilityCallback durabilityCallback;
+    private ReplicatedSignatureCheck signatureCheck = ReplicatedSignatureCheck.OFF;
     
     public WriteApplicationService(
             @NotNull FileStore fileStore,
@@ -100,6 +102,10 @@ public class WriteApplicationService {
     
     public void setDurabilityCallback(DurabilityCallback callback) {
         this.durabilityCallback = callback;
+    }
+
+    public void setSignatureCheck(@NotNull ReplicatedSignatureCheck signatureCheck) {
+        this.signatureCheck = signatureCheck;
     }
     
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -169,6 +175,7 @@ public class WriteApplicationService {
                     "Path: " + path + ", Wallet: " + walletAddress
                 );
             }
+            signatureCheck.require(message != null ? message : "", signature, walletAddress);
             
             // Build node structure
             NodeBuilder rootBuilder = root.builder();

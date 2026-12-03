@@ -23,54 +23,6 @@ import static org.apache.jackrabbit.oak.segment.consensus.aeron.AeronIngressPayl
 
 final class AeronIngressControlPayloadBuilder {
 
-    AeronEncodedMessage buildStartTransaction(String transactionId,
-                                              String correlationId,
-                                              long timeoutMs,
-                                              String initiatorWallet,
-                                              Integer term) {
-        StringBuilder json = new StringBuilder();
-        json.append("{");
-        json.append("\"transactionId\":\"").append(escapeJson(transactionId)).append("\"");
-        appendOptional(json, "correlationId", correlationId);
-        appendOptional(json, "initiatorWallet", initiatorWallet);
-        json.append(",\"timeoutMs\":").append(timeoutMs > 0 ? timeoutMs : 30000L);
-        appendTerm(json, term);
-        json.append("}");
-        return AeronIngressPayloadSupport.encode(SimpleMessageHeader.TEMPLATE_ID_START_TRANSACTION, json.toString());
-    }
-
-    AeronEncodedMessage buildCommitTransaction(String transactionId,
-                                               String correlationId,
-                                               Integer term) {
-        StringBuilder json = new StringBuilder();
-        json.append("{");
-        json.append("\"transactionId\":\"").append(escapeJson(transactionId)).append("\"");
-        appendOptional(json, "correlationId", correlationId);
-        appendTerm(json, term);
-        json.append("}");
-        return AeronIngressPayloadSupport.encode(SimpleMessageHeader.TEMPLATE_ID_COMMIT_TRANSACTION, json.toString());
-    }
-
-    AeronEncodedMessage buildAbortTransaction(String transactionId,
-                                              String correlationId,
-                                              String reason,
-                                              Integer term) {
-        StringBuilder json = new StringBuilder();
-        json.append("{");
-        json.append("\"transactionId\":\"").append(escapeJson(transactionId)).append("\"");
-        appendOptional(json, "correlationId", correlationId);
-        appendOptional(json, "reason", reason);
-        appendTerm(json, term);
-        json.append("}");
-        return AeronIngressPayloadSupport.encode(SimpleMessageHeader.TEMPLATE_ID_ABORT_TRANSACTION, json.toString());
-    }
-
-    private static void appendTerm(StringBuilder json, Integer term) {
-        if (term != null) {
-            json.append(",\"term\":").append(term.intValue());
-        }
-    }
-
     AeronEncodedMessage buildBinaryRelease(long markedAtPosition, long maxLastModified, List<String> blobIds) {
         StringBuilder json = new StringBuilder();
         json.append("{\"markedAtPosition\":").append(markedAtPosition);

@@ -128,6 +128,17 @@ public class AuthTokenValidator {
     }
 
     /**
+     * Sends the configured token on a request to another member of this cluster, which shares it. Never use it
+     * for another cluster or an external service.
+     */
+    public static void authorizePeerRequest(java.net.URLConnection connection) {
+        String token = RuntimeConfigValueResolver.readString(TOKEN_PROPERTY_NAME, TOKEN_ENV_VAR_NAME, null);
+        if (token != null && !token.trim().isEmpty()) {
+            connection.setRequestProperty(AUTHORIZATION_HEADER, token.trim());
+        }
+    }
+
+    /**
      * Send 401 Unauthorized response.
      */
     private void sendUnauthorized(HttpServletResponse response, String message) throws IOException {
