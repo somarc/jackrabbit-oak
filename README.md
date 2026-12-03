@@ -16,7 +16,7 @@ merges into the Somarc product line.
   that orders repository commands through Aeron Cluster and applies them to local
   Oak Segment/TAR stores.
 - [`oak-blob-cloud-ipfs`](oak-blob-cloud-ipfs/README.md): the optional IPFS-backed
-  binary storage integration.
+  binary storage integration; `oak-segment-consensus` does not use it.
 - Required Segment Tar, build, and packaging adaptations, kept explicit and small.
 
 The product's permanent status is separate from capability maturity. Local

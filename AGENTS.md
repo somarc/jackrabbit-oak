@@ -3,7 +3,9 @@
 ## Project Overview
 
 This is Somarc's permanent downstream Oak distribution, whose product is
-`oak-segment-consensus` and its required IPFS/Segment Tar integration. Apache
+`oak-segment-consensus` and its required Segment Tar integration; binaries live in
+one shared local directory (validators on one host) or cloud object storage
+(Amazon S3, Cloudflare R2 or Azure Blob). Apache
 Jackrabbit Oak supplies the inherited hierarchical content repository platform.
 The reactor targets Java 17; product CI validates JDK 17 and 21.
 
