@@ -66,7 +66,7 @@ flowchart TD
 
 Poll `GET /v1/ops/operations/{proposalId}` on **the validator that returned `202`**.
 Its ledger of queued proposals is local to that validator, and terminal records are
-kept for 10 minutes (`oak.proposal.processed.retention.ms`). When a validator's
+kept for 10 minutes (`processed.retention.ms` of `ProposalQueueTuningConfig`). When a validator's
 ledger does not hold the proposal (it was accepted by a previous leader, or the
 record has expired) but its repository records the proposal as applied, it answers
 `state=COMMITTED`, `sourceState=APPLIED`, `answeredFrom=replicated-state` and the
@@ -93,7 +93,7 @@ stateDiagram-v2
 | `PROCESSING` | no | Verified, being replicated, or awaiting durability votes. |
 | `COMMITTED` | yes | Applied and flushed by a majority of validators. |
 | `FAILED` | yes | Rejected, or durability can no longer reach a majority. See `error`. |
-| `TIMED_OUT` | yes | Not confirmed within `oak.proposal.confirmation.timeout.ms` (default 300 s). Retryable. |
+| `TIMED_OUT` | yes | Not confirmed within `confirmation.timeout.ms` (default 300 s). Retryable. |
 
 The response also carries the underlying fields `sourceState` and `durabilityState`.
 `GET /v1/proposals/{id}/status` returns only those raw fields:
