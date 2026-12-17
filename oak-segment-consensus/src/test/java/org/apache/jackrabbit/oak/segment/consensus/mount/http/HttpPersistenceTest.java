@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.mount.http;
 
+import com.sun.net.httpserver.HttpServer;
 import org.apache.jackrabbit.oak.segment.spi.persistence.GCJournalFile;
 import org.apache.jackrabbit.oak.segment.spi.persistence.JournalFile;
 import org.apache.jackrabbit.oak.segment.spi.persistence.ManifestFile;
@@ -26,6 +27,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 
 import static org.junit.Assert.*;
 
@@ -48,6 +50,25 @@ public class HttpPersistenceTest {
         // No cleanup needed - HttpPersistence doesn't hold resources
     }
     
+    /** A validator that requires its token (as #28 does for segment routes) is readable only with it. */
+    @Test
+    public void testTokenOpensGuardedJournal() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/journal.log", exchange -> {
+            int status = "Bearer secret-token".equals(exchange.getRequestHeaders().getFirst("Authorization")) ? 200 : 401;
+            exchange.sendResponseHeaders(status, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            assertTrue(new HttpPersistence(url, "secret-token").getJournalFile().exists());
+            assertFalse(new HttpPersistence(url).getJournalFile().exists());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     /**
      * Test URL normalization - trailing slash removed.
      */
