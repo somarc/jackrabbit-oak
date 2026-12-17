@@ -182,6 +182,9 @@ the environment variable wins. Settings listed without an environment variable a
 | `oak.validator.auth.token` | `OAK_VALIDATOR_AUTH_TOKEN` | required | API token; every validator of a cluster needs the same one. Set it through the environment variable: a `-D` option shows in `ps`. See [Security](#security). |
 | `oak.validator.auth.required` | `OAK_VALIDATOR_AUTH_REQUIRED` | `true` | Without a token the validator refuses to start. `false` runs it without authentication. Anything but `true` or `false` fails startup. |
 | `oak.consensus.verifySignaturesOnApply` | `OAK_CONSENSUS_VERIFY_SIGNATURES_ON_APPLY` | `true` | Every member checks, when it applies a write or delete, that the wallet signed it (a write's `message`, a delete's path), in every blockchain mode. Use the same value on every validator; anything but `true` or `false` fails startup. See [Security](#security). |
+| `oak.consensus.ingressAuth` | `OAK_CONSENSUS_INGRESS_AUTH` | `off` | `ml-dsa-65` admits an Aeron ingress session only from a trusted member that proves its ML-DSA-65 key; see [Security](#security). Use the same value on every validator; anything but `off` or `ml-dsa-65` fails startup. |
+| `oak.consensus.ingressAuth.identity` | `OAK_CONSENSUS_INGRESS_AUTH_IDENTITY` | `<store>/pq-identity.properties` | This member's ML-DSA-65 identity, sealed like the wallet keystore. |
+| `oak.consensus.ingressAuth.trustedKeys` | `OAK_CONSENSUS_INGRESS_AUTH_TRUSTED_KEYS` | `<store>/../pq-trusted-keys.txt` | One `<label> <base64 public key>` line per member; the same file on every member. |
 | `tls.enabled` | | `false` | With TLS, `--port` serves HTTPS. Also `tls.keystore.path`, `tls.keystore.password`, `tls.keystore.type` (`PKCS12`), `tls.truststore.*`, `tls.client.auth` (`none`/`want`/`need`), and `http.port` for an extra plain-HTTP connector. PEM files are not loaded; convert them to a PKCS12 keystore. |
 | `oak.blob.backend` | `OAK_BLOB_BACKEND` | required | `file` (validators on one host), `aws` (Amazon S3, Cloudflare R2, other S3-compatible stores) or `azure`. The validator does not start without it; see [Binary storage](#binary-storage). |
 | `oak.gc.binary.enabled` | `OAK_GC_BINARY_ENABLED` | `true` | Whether this validator runs [binary GC](#binary-garbage-collection): as leader it marks and proposes releases, and it deletes the records it releases. Every validator applies replicated releases regardless. |
@@ -275,6 +278,21 @@ waited, and the process exits. Stop that process instead of deleting the file.
   member and the operation ends `FAILED`; a member that cannot verify signatures
   stops rather than skip what the others apply. The signature does not cover the
   proposal id, the write path or a binary.
+- **Cluster ingress can require post-quantum member authentication.** With
+  `oak.consensus.ingressAuth=ml-dsa-65` the consensus module admits an Aeron
+  ingress session only from a member listed in the trusted keys file, after it
+  signs a fresh 32-byte challenge with its ML-DSA-65 (FIPS 204) key; anything else
+  is rejected before it can append to the log. Create each member's identity, then
+  list every printed line in the trusted keys file:
+  `java -cp oak-segment-consensus.jar org.apache.jackrabbit.oak.segment.consensus.security.ValidatorPqIdentity <store>/pq-identity.properties validator-0 | tail -n 1 >> pq-trusted-keys.txt`.
+  A validator whose own key is not listed refuses to start. The member-to-member
+  consensus, log and archive channels are not authenticated or encrypted (Aeron
+  offers no transport security); keep the Aeron ports on a private network.
+- **Validator key files** (wallet keystore, ML-DSA identity) are written
+  atomically and owner-only. With `VALIDATOR_WALLET_PASSPHRASE` they are sealed
+  with AES-256-GCM under PBKDF2-HMAC-SHA256: 600,000 iterations for new files,
+  while each file's stored count is honoured, so older 310,000-iteration
+  keystores still open.
 - **Signed blob URLs** work like S3 presigned URLs. With `oak.blob.url.keys`
   set, `GET /v1/binary/download-url/{blobId}?ttl=300` (a guarded route) returns
   `/api/blob/{blobId}?exp=…&kid=…&sig=…`, an HMAC-SHA256 signature over the
