@@ -197,38 +197,50 @@ public class WalletQueryHandler {
      * Query content items for a wallet.
      */
     private Map<String, Object> queryWalletContent(String walletAddress) {
-        List<Map<String, Object>> content = new ArrayList<>();
-
-        // Build wallet path
         String[] levels = WalletPathUtil.getShardLevels(walletAddress);
-
-        // Get wallet content node
-        NodeState root = context.nodeStore.getRoot();
-        NodeState contentNode = root.getChildNode("oak-chain")
+        NodeState walletNode = context.nodeStore.getRoot().getChildNode("oak-chain")
             .getChildNode(levels[0])
             .getChildNode(levels[1])
             .getChildNode(levels[2])
-            .getChildNode(walletAddress)
-            .getChildNode("content");
-
-        if (contentNode.exists()) {
-            // Traverse content children
-            for (ChildNodeEntry entry : contentNode.getChildNodeEntries()) {
-                NodeState item = entry.getNodeState();
-
-                Map<String, Object> itemJson = new LinkedHashMap<>();
-                itemJson.put("name", entry.getName());
-
-                copyProperty(itemJson, item, "contentType", Type.STRING);
-                copyProperty(itemJson, item, "timestamp", Type.LONG);
-                copyProperty(itemJson, item, "message", Type.STRING);
-                content.add(itemJson);
-            }
-        }
+            .getChildNode(walletAddress);
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("content", content);
+        out.put("content", walletContent(walletNode, Integer.MAX_VALUE));
         return out;
+    }
+
+    /**
+     * Up to {@code limit} items directly under the wallet's content roots: {@code <wallet>/content} and
+     * each {@code <wallet>/<organization>/content}; items under an organization name it.
+     */
+    static List<Map<String, Object>> walletContent(NodeState walletNode, int limit) {
+        List<Map<String, Object>> content = new ArrayList<>();
+        addContent(content, walletNode.getChildNode("content"), null, limit);
+        for (ChildNodeEntry child : walletNode.getChildNodeEntries()) {
+            if (!"content".equals(child.getName())) {
+                addContent(content, child.getNodeState().getChildNode("content"), child.getName(), limit);
+            }
+        }
+        return content;
+    }
+
+    private static void addContent(List<Map<String, Object>> content, NodeState contentNode, String organization,
+                                   int limit) {
+        for (ChildNodeEntry entry : contentNode.getChildNodeEntries()) {
+            if (content.size() >= limit) {
+                return;
+            }
+            NodeState item = entry.getNodeState();
+            Map<String, Object> itemJson = new LinkedHashMap<>();
+            itemJson.put("name", entry.getName());
+            if (organization != null) {
+                itemJson.put("organization", organization);
+            }
+            copyProperty(itemJson, item, "contentType", Type.STRING);
+            copyProperty(itemJson, item, "timestamp", Type.LONG);
+            copyProperty(itemJson, item, "message", Type.STRING);
+            content.add(itemJson);
+        }
     }
 
     private static boolean rejectInvalidWallet(HttpServletResponse response, String wallet) throws IOException {

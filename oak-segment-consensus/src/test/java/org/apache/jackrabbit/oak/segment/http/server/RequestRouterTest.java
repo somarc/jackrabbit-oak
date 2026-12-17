@@ -45,6 +45,7 @@ import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.binary.BlobUrlSigner;
 import org.apache.jackrabbit.oak.segment.http.server.binary.BlobUrlTuningConfig;
+import org.apache.jackrabbit.oak.segment.http.server.handlers.DashboardHandler;
 import org.apache.jackrabbit.oak.segment.http.server.model.ClientRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.model.ValidatorRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.sse.ContentEvent;
@@ -306,7 +307,30 @@ public class RequestRouterTest {
             router.route(request, response);
 
             verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"contractVersion\":\"index.v1\""));
+            String json = body.toString();
+            assertTrue(json.contains("\"contractVersion\":\"index.v1\""));
+            assertTrue(json, json.contains("\"path\":\"/health\",\"description\":\"Shallow health\",\"category\":\"Health\","
+                + "\"surfaceClass\":\"local-diagnostic\",\"upstreamAllowed\":false,\"replacement\":\"/ops/v1/health\",\"auth\":\"none\""));
+            assertTrue(json, json.contains("\"path\":\"/v1/index\",\"description\":\"Live validator surface manifest\",\"category\":\"Discovery\","
+                + "\"surfaceClass\":\"local-diagnostic\",\"upstreamAllowed\":false,\"replacement\":null,\"auth\":\"token\""));
+            assertTrue(json, json.contains("\"path\":\"/segments/{segmentId}\""));
+            assertFalse(json, json.contains("\"surfaceClass\":\"undocumented\""));
+        });
+    }
+
+    @Test
+    public void everyRouteIsCataloguedAndEveryCatalogEntryIsRouted() throws Exception {
+        withRoutingProperties(true, () -> {
+            List<RequestRouter.Route> routes = new RequestRouter(newContext()).declaredRoutes();
+            List<Map<String, Object>> catalog = DashboardHandler.apiCatalog();
+            for (RequestRouter.Route route : routes) {
+                assertTrue("not catalogued: " + route, catalog.stream()
+                    .anyMatch(entry -> route.serves((String) entry.get("method"), (String) entry.get("path"))));
+            }
+            for (Map<String, Object> entry : catalog) {
+                assertTrue("no route serves " + entry.get("method") + " " + entry.get("path"), routes.stream()
+                    .anyMatch(route -> route.serves((String) entry.get("method"), (String) entry.get("path"))));
+            }
         });
     }
 
@@ -326,8 +350,6 @@ public class RequestRouterTest {
             when(context.aeronConsensusEngine.getReachableValidatorCount()).thenReturn(3);
             when(context.aeronConsensusEngine.getTotalMemberCount()).thenReturn(3);
             when(context.aeronConsensusEngine.getQuorumSize()).thenReturn(2);
-            when(context.aeronConsensusEngine.getHeartbeatAgeMs()).thenReturn(12L);
-            when(context.aeronConsensusEngine.getLastHeartbeatTime()).thenReturn(1234L);
             when(context.aeronConsensusEngine.getAllFollowers()).thenReturn(Arrays.asList("http://localhost:8092"));
             when(context.aeronConsensusEngine.getNativeClusterState()).thenReturn(Collections.singletonMap("memberId", 0));
             when(context.aeronConsensusEngine.getReplicationLagStatus()).thenReturn(Collections.singletonMap("healthy", true));
@@ -399,8 +421,6 @@ public class RequestRouterTest {
             when(engine.getTotalMemberCount()).thenReturn(3);
             when(engine.getQuorumSize()).thenReturn(2);
             when(engine.hasQuorum()).thenReturn(true);
-            when(engine.getLastHeartbeatTime()).thenReturn(1234L);
-            when(engine.getHeartbeatAgeMs()).thenReturn(56L);
             when(engine.getCurrentLeader()).thenReturn("http://validator-2:8090");
             context.aeronConsensusEngine = engine;
             RequestRouter router = new RequestRouter(context);
@@ -1190,6 +1210,7 @@ public class RequestRouterTest {
             HttpServletResponse response = responseWithBody();
             router.route(request("GET", "/v1/federation"), response);
             verify(response).setStatus(HttpServletResponse.SC_OK);
+            verify(response).setContentType("application/json");
             assertTrue(body.toString(), body.toString().contains("\"charter\":null"));
             assertTrue(body.toString(), body.toString().contains("\"directory\":null"));
             assertTrue(body.toString(), body.toString().contains("\"gc\":null"));
@@ -1231,6 +1252,7 @@ public class RequestRouterTest {
             router.route(request("GET", "/v1/gc/status"), response);
 
             verify(response).setStatus(HttpServletResponse.SC_OK);
+            verify(response).setContentType("application/json");
             assertEquals("{\"contractVersion\":\"gc.status.v2\",\"segment\":null,\"binary\":{\"enabled\":false}}", body.toString());
         });
     }
@@ -1754,7 +1776,6 @@ public class RequestRouterTest {
             AeronConsensusEngine engine = baseEngine();
             when(engine.getCurrentLeader()).thenReturn("http://validator-1:8090");
             when(engine.getAllFollowers()).thenReturn(Arrays.asList("http://validator-1:8090", "http://validator-3:8090"));
-            when(engine.getLastHeartbeatTime()).thenReturn(9876L);
             context.aeronConsensusEngine = engine;
 
             RequestRouter router = new RequestRouter(context);
@@ -1849,7 +1870,6 @@ public class RequestRouterTest {
         when(engine.getWalletAddress()).thenReturn("0x2222222222222222222222222222222222222222");
         when(engine.getPublicKeyHex()).thenReturn("0xabc123");
         when(engine.getReachableValidatorCount()).thenReturn(3);
-        when(engine.getLastHeartbeatTime()).thenReturn(1234L);
         when(engine.getCurrentLeader()).thenReturn("http://validator-2:8090");
         when(engine.getAllFollowers()).thenReturn(new ArrayList<>());
         when(engine.isLeader()).thenReturn(false);

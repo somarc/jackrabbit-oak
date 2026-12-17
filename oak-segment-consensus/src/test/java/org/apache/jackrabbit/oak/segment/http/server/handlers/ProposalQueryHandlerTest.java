@@ -49,6 +49,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -286,6 +287,8 @@ public class ProposalQueryHandlerTest {
         assertTrue(json.contains("\"state\":\"COMMITTED\""));
         assertTrue(json.contains("\"durabilityState\":\"ACKED\""));
         assertTrue(json.contains("\"error\":null"));
+        assertTrue(json, json.contains("\"updatedAtMs\":2345,\"completedAtMs\":2345,\"deadlineMs\":1234"));
+        assertFalse(json, json.contains("startedAtMs"));
     }
 
     @Test
@@ -319,6 +322,7 @@ public class ProposalQueryHandlerTest {
         verify(response).setStatus(HttpServletResponse.SC_OK);
         String json = body.toString();
         assertTrue(json.contains("\"state\":\"QUEUED\""));
+        assertTrue(json, json.contains("\"updatedAtMs\":null"));
         assertTrue(json.contains("\"completedAtMs\":null"));
         assertTrue(json.contains("\"error\":null"));
     }
@@ -549,6 +553,43 @@ public class ProposalQueryHandlerTest {
             .handleGetOperationStatus(request, leaderResponse);
         assertTrue(leaderBody.toString(), leaderBody.toString().contains("\"sourceState\":\"PROCESSED\""));
         assertTrue(leaderBody.toString(), leaderBody.toString().contains("\"state\":\"PROCESSING\""));
+    }
+
+    @Test
+    public void testGetProposalStatusAfterFailoverAnswersFromReplicatedState() throws Exception {
+        String id = "0x13be91ab" + "ef".repeat(28);
+        String path = "/oak-chain/12/34/56/" + WALLET + "/acme/content/page-1793586396590-13be91ab";
+        ServerContext context = contextWithAppliedWrite(queueManager, path, id);
+        AeronConsensusEngine engine = mock(AeronConsensusEngine.class);
+        when(engine.durabilityDecision(id)).thenReturn(new ReplicatedDurability.Decision(true, "head-9", null));
+        context.aeronConsensusEngine = engine;
+        when(request.getRequestURI()).thenReturn("/v1/proposals/" + id + "/status");
+
+        new ProposalQueryHandler(context).handleGetProposalStatus(request, response);
+
+        verify(response).setStatus(HttpServletResponse.SC_OK);
+        String json = body.toString();
+        assertTrue(json, json.contains("\"proposalId\":\"" + id + "\""));
+        assertTrue(json, json.contains("\"state\":\"PROCESSED\""));
+        assertTrue(json, json.contains("\"type\":\"WRITE\""));
+        assertTrue(json, json.contains("\"path\":\"" + path + "\""));
+        assertTrue(json, json.contains("\"appliedAt\":" + AppliedProposals.APPLIED_AT));
+        assertTrue(json, json.contains("\"durabilityState\":\"ACKED\""));
+        assertTrue(json, json.contains("\"durableHead\":\"head-9\""));
+        assertTrue(json, json.contains("\"answeredFrom\":\"replicated-state\""));
+    }
+
+    @Test
+    public void testGetProposalStatusFromReplicatedStateNeedsNoQueue() throws Exception {
+        String id = "0x88" + "ab".repeat(31);
+        String path = "/oak-chain/12/34/56/" + WALLET + "/acme/content/page-1-88abab";
+        when(request.getRequestURI()).thenReturn("/v1/proposals/" + id + "/status");
+
+        new ProposalQueryHandler(contextWithAppliedWrite(null, path, id)).handleGetProposalStatus(request, response);
+
+        verify(response).setStatus(HttpServletResponse.SC_OK);
+        assertTrue(body.toString(), body.toString().contains("\"durabilityState\":\"UNKNOWN\""));
+        assertFalse(body.toString(), body.toString().contains("durableHead"));
     }
 
     private static ServerContext contextWithAppliedWrite(ProposalQueueManagerOptimized queueManager, String path,

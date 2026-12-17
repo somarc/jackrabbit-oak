@@ -145,7 +145,6 @@ public class AeronConsensusEngine implements ClusteredService {
     private static final long LEADER_LOG_POSITION_TTL_MS = 5000;
     private volatile long lastLeaderLogPositionFetchMs = 0;
     private volatile String currentLeader = null;
-    // Heartbeat tracking handled by AeronHealthService
     private final long reachabilityCacheMs;
     private final int reachabilityConnectTimeoutMs;
     private final int reachabilityReadTimeoutMs;
@@ -315,7 +314,6 @@ public class AeronConsensusEngine implements ClusteredService {
             }
         });
         this.ingressHandler = new AeronIngressHandler(messageDispatcher);
-        this.ingressHandler.setHeartbeatCallback(this::markHeartbeat);
         this.ingressHandler.setGenesisCallback(this::applyGenesisCreation);
         this.leaderTracker = new AeronLeaderTracker(leaderDiscoveryService);
         
@@ -510,13 +508,11 @@ public class AeronConsensusEngine implements ClusteredService {
         log.info("Client session opened: {} (timestamp: {}, principal: {})", session.id(), timestamp,
             principal != null && principal.length > 0
                 ? HexFormat.of().formatHex(principal, 0, Math.min(8, principal.length)) : "none");
-        markHeartbeat();
     }
     
     @Override
     public void onSessionClose(ClientSession session, long timestamp, CloseReason closeReason) {
         log.info("Client session closed: {} (reason: {}, timestamp: {})", session.id(), closeReason, timestamp);
-        markHeartbeat();
         internalIngressClientManager.handleClusterSessionClose(session.id(), closeReason);
     }
     
@@ -890,7 +886,6 @@ public class AeronConsensusEngine implements ClusteredService {
     public void onRoleChange(Cluster.Role newRole) {
         publishedRole = newRole;
         log.info("Role change: {} -> {}", currentRole, newRole.name());
-        markHeartbeat();
         
         // Track leadership rotation history
         // Note: onRoleChange() is called with the NEW role, so we need to track previous role
@@ -1353,7 +1348,7 @@ public class AeronConsensusEngine implements ClusteredService {
      * Get latest epoch seen (current Ethereum epoch).
      */
     public int getLatestEpochSeen() {
-        return currentEthereumEpoch;
+        return getCurrentEthereumEpoch();
     }
     
     /**
@@ -1489,17 +1484,6 @@ public class AeronConsensusEngine implements ClusteredService {
     }
     
     /**
-     * Get last heartbeat time (for metrics).
-     */
-    public long getLastHeartbeatTime() {
-        return healthService.getLastHeartbeatTime();
-    }
-    
-    public long getHeartbeatAgeMs() {
-        return healthService.getHeartbeatAgeMs();
-    }
-    
-    /**
      * Sets the size of the configured Aeron cluster membership, the basis of every replicated quorum.
      */
     public void setClusterMemberCount(int clusterMembers) {
@@ -1592,10 +1576,6 @@ public class AeronConsensusEngine implements ClusteredService {
         return leaderLogPosition >= 0
             && leaderLogPositionObservedAtMs > 0
             && (System.currentTimeMillis() - leaderLogPositionObservedAtMs) <= (LEADER_LOG_POSITION_TTL_MS * 2L);
-    }
-    
-    private void markHeartbeat() {
-        healthService.markHeartbeat();
     }
     
     private static PeerProbeMode parsePeerProbeMode(String raw) {

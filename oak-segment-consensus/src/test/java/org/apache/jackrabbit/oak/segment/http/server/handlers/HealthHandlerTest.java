@@ -20,6 +20,7 @@ import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.CrashHandler;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.MediaDriverHealthMonitor;
+import org.apache.jackrabbit.oak.segment.consensus.federation.FederationCoordinator;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcConfig;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcMonitor;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcScheduler;
@@ -32,6 +33,7 @@ import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.model.ClientRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.model.ValidatorRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
+import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.spi.state.NodeState;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.junit.Test;
@@ -106,7 +108,9 @@ public class HealthHandlerTest {
         verify(response).setStatus(HttpServletResponse.SC_OK);
         String json = body.toString();
         assertTrue(json.contains("\"status\":\"UP\""));
-        assertTrue(json.contains("\"store\":"));
+        assertFalse(json, json.contains("\"store\""));
+        assertFalse(json, json.contains("\"internalIngressClient\""));
+        assertFalse(json, json.contains("\"federation\""));
     }
 
     @Test
@@ -241,8 +245,6 @@ public class HealthHandlerTest {
         when(engine.getTotalMemberCount()).thenReturn(3);
         when(engine.getQuorumSize()).thenReturn(2);
         when(engine.hasQuorum()).thenReturn(false);
-        when(engine.getLastHeartbeatTime()).thenReturn(1234L);
-        when(engine.getHeartbeatAgeMs()).thenReturn(5678L);
         when(engine.getCurrentLeaderHint()).thenReturn("http://leader:8090");
         context.aeronConsensusEngine = engine;
 
@@ -269,8 +271,6 @@ public class HealthHandlerTest {
         when(engine.getTotalMemberCount()).thenReturn(3);
         when(engine.getQuorumSize()).thenReturn(2);
         when(engine.hasQuorum()).thenReturn(true);
-        when(engine.getLastHeartbeatTime()).thenReturn(4321L);
-        when(engine.getHeartbeatAgeMs()).thenReturn(55L);
         when(engine.getCurrentLeaderHint()).thenReturn("http://leader:8090");
         context.aeronConsensusEngine = engine;
 
@@ -320,7 +320,6 @@ public class HealthHandlerTest {
         when(engine.getTotalMemberCount()).thenReturn(3);
         when(engine.getQuorumSize()).thenReturn(2);
         when(engine.getCurrentRole()).thenReturn(ValidatorRole.LEADER);
-        when(engine.getHeartbeatAgeMs()).thenReturn(11L);
         when(engine.getCurrentLeaderHint()).thenReturn("http://leader:8090");
         when(engine.isLeader()).thenReturn(true);
         when(engine.getCurrentEpoch()).thenReturn(21);
@@ -436,7 +435,6 @@ public class HealthHandlerTest {
         when(engine.getTotalMemberCount()).thenReturn(3);
         when(engine.getQuorumSize()).thenReturn(2);
         when(engine.getCurrentRole()).thenReturn(ValidatorRole.FOLLOWER);
-        when(engine.getHeartbeatAgeMs()).thenReturn(444L);
         when(engine.getCurrentLeaderHint()).thenReturn(null);
         when(engine.isLeader()).thenReturn(false);
         when(engine.getCurrentEpoch()).thenReturn(9);
@@ -497,7 +495,7 @@ public class HealthHandlerTest {
     }
 
     @Test
-    public void testHealthAndDeepHealthReportGcState() throws Exception {
+    public void testDeepHealthReportsGcStateAndPublicHealthDoesNot() throws Exception {
         ServerContext context = newContext(Files.createTempDirectory("health-gc"));
         context.segmentGcStatus = new RevisionGcScheduler(new RevisionGcConfig(true, 86_400_000L, 604_800_000L,
             2, 0, 0, 15), context.fileStore, new RevisionGcMonitor(), () -> true)::status;
@@ -508,12 +506,44 @@ public class HealthHandlerTest {
         StringWriter deep = new StringWriter();
         handler.handleDeepHealth(responseWithBody(deep));
 
-        for (String json : new String[] {shallow.toString(), deep.toString()}) {
-            assertTrue(json, json.contains("\"gc\":{\"segment\":{\"enabled\":true,\"retainedGenerations\":2,"));
-            assertTrue(json, json.contains("\"readerWindowMs\":86400000"));
-            assertTrue(json, json.contains("\"oakStatus\":\"idle\""));
-            assertTrue(json, json.contains("\"binary\":null}"));
-        }
+        String json = deep.toString();
+        assertTrue(json, json.contains("\"gc\":{\"segment\":{\"enabled\":true,\"retainedGenerations\":2,"));
+        assertTrue(json, json.contains("\"readerWindowMs\":86400000"));
+        assertTrue(json, json.contains("\"oakStatus\":\"idle\""));
+        assertTrue(json, json.contains("\"binary\":null}"));
+        assertFalse(shallow.toString(), shallow.toString().contains("\"gc\""));
+    }
+
+    @Test
+    public void testDeepHealthReportsAnUnfederatedClusterWithoutNulls() throws Exception {
+        ServerContext context = newContext(Files.createTempDirectory("health-federation"));
+        context.setAuthoritativeNodeStore(new MemoryNodeStore());
+        FederationCoordinator coordinator = new FederationCoordinator(null, null, context::authoritativeRoot,
+            new FederationCoordinator.Proposer() {
+                @Override
+                public boolean canPropose() {
+                    return false;
+                }
+
+                @Override
+                public boolean propose(int templateId, String json) {
+                    return false;
+                }
+            }, System::currentTimeMillis, 1000L);
+        coordinator.tick();
+        context.federationCoordinator = coordinator;
+        StringWriter body = new StringWriter();
+
+        newHandler(context).handleDeepHealth(responseWithBody(body));
+
+        String json = body.toString();
+        String federation = json.substring(json.indexOf("\"federation\":{"));
+        federation = federation.substring(0, federation.indexOf('}') + 1);
+        assertTrue(federation, federation.contains("\"federated\":false"));
+        assertTrue(federation, federation.contains("\"available\":true"));
+        assertFalse(federation, federation.contains("null"));
+        assertFalse(json, json.contains("\"directoryEpoch\""));
+        assertTrue(json, json.matches("(?s).*\"overall\":\\{\"status\":\"[A-Z]+\"}.*"));
     }
 
     @Test
@@ -617,8 +647,6 @@ public class HealthHandlerTest {
         when(engine.getReachableValidatorCount()).thenReturn(3);
         when(engine.getTotalMemberCount()).thenReturn(3);
         when(engine.getQuorumSize()).thenReturn(2);
-        when(engine.getLastHeartbeatTime()).thenReturn(1234L);
-        when(engine.getHeartbeatAgeMs()).thenReturn(55L);
         when(engine.getWalletAddress()).thenReturn("0xabc");
         when(engine.getPublicKeyHex()).thenReturn("0xpub");
         when(engine.getAllFollowers()).thenReturn(Collections.singletonList("http://localhost:8092"));

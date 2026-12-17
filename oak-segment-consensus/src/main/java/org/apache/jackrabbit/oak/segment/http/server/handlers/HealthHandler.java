@@ -41,6 +41,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -78,10 +79,9 @@ public class HealthHandler {
     }
     
     /**
-     * Handle simple health check endpoint.
-     * 
-     * <p>🔄 FINALITY-AWARE: Includes committedHead vs latestHead for clients to know what is safe.</p>
-     * 
+     * Handle the public health check: cluster verdict, role, quorum counts, blob store and head.
+     * Unauthenticated, so it carries no filesystem paths, session internals, federation or GC detail.
+     *
      * <p>ADR 028: Returns 503 if cluster is unhealthy (no leader, session timeout, etc.)</p>
      */
     public void handleHealth(HttpServletResponse response) throws IOException {
@@ -108,7 +108,6 @@ public class HealthHandler {
         if (!isClusterHealthy && unhealthyReason != null) {
             payload.put("unhealthyReason", unhealthyReason);
         }
-        payload.put("store", String.valueOf(storeDirectory));
 
         if (context != null && context.blobStoreType != null) {
             payload.put("blobStoreType", context.blobStoreType);
@@ -121,14 +120,11 @@ public class HealthHandler {
             payload.put("totalMembers", context.aeronConsensusEngine.getTotalMemberCount());
             payload.put("quorumSize", context.aeronConsensusEngine.getQuorumSize());
             payload.put("currentRole", context.aeronConsensusEngine.getCurrentRole().name());
-            payload.put("internalIngressClient", context.aeronConsensusEngine.getInternalIngressClientDiagnostics());
 
             putHeadState(payload, context.aeronConsensusEngine);
         }
 
         payload.put("sharding", buildShardingPayload());
-        payload.put("federation", buildFederationPayload());
-        payload.put("gc", context != null ? context.gcStatusPayload() : null);
 
         response.getWriter().write(JsonOutputUtil.toJson(payload));
     }
@@ -151,7 +147,6 @@ public class HealthHandler {
         payload.put("status", localReady ? "UP" : "DOWN");
         payload.put("scope", "local");
         payload.put("timestamp", System.currentTimeMillis());
-        payload.put("store", String.valueOf(storeDirectory));
 
         if (context != null && context.blobStoreType != null) {
             payload.put("blobStoreType", context.blobStoreType);
@@ -187,7 +182,6 @@ public class HealthHandler {
                 cluster.put("totalMembers", aeronEngine.getTotalMemberCount());
                 cluster.put("quorumSize", aeronEngine.getQuorumSize());
                 cluster.put("currentRole", aeronEngine.getCurrentRole().name());
-                cluster.put("heartbeatAgeMs", aeronEngine.getHeartbeatAgeMs());
                 cluster.put("internalIngressClient", aeronEngine.getInternalIngressClientDiagnostics());
                 if (!clusterHealthy && aeronEngine.getUnhealthyReason() != null) {
                     cluster.put("unhealthyReason", aeronEngine.getUnhealthyReason());
@@ -262,7 +256,6 @@ public class HealthHandler {
 
         Map<String, Object> overall = new HashMap<>();
         overall.put("status", allHealthy ? "UP" : "DEGRADED");
-        overall.put("timestamp", new java.util.Date().toString());
         payload.put("overall", overall);
         payload.put("timestamp", System.currentTimeMillis());
         payload.put("success", allHealthy);
@@ -291,7 +284,7 @@ public class HealthHandler {
     /**
      * Handle cluster-only health check endpoint.
      * 
-     * <p>ADR 028: Exposes quorum + heartbeat + leader status for pre-flight checks.</p>
+     * <p>ADR 028: Exposes quorum and leader status for pre-flight checks.</p>
      */
     public void handleClusterHealth(HttpServletResponse response) throws IOException {
         response.setContentType("application/json");
@@ -323,8 +316,6 @@ public class HealthHandler {
         payload.put("totalMembers", context.aeronConsensusEngine.getTotalMemberCount());
         payload.put("quorumSize", context.aeronConsensusEngine.getQuorumSize());
         payload.put("hasQuorum", context.aeronConsensusEngine.hasQuorum());
-        payload.put("lastHeartbeatTime", context.aeronConsensusEngine.getLastHeartbeatTime());
-        payload.put("heartbeatAgeMs", context.aeronConsensusEngine.getHeartbeatAgeMs());
         payload.put("leaderUrl", context.aeronConsensusEngine.getCurrentLeaderHint());
         response.getWriter().write(JsonOutputUtil.toJson(payload));
     }
@@ -465,8 +456,6 @@ public class HealthHandler {
         payload.put("reachableValidators", aeronEngine.getReachableValidatorCount());
         payload.put("totalMembers", aeronEngine.getTotalMemberCount());
         payload.put("quorumSize", aeronEngine.getQuorumSize());
-        payload.put("lastHeartbeatTime", aeronEngine.getLastHeartbeatTime());
-        payload.put("heartbeatAgeMs", aeronEngine.getHeartbeatAgeMs());
         payload.put("unhealthyReason", aeronEngine.getUnhealthyReason());
 
         Map<String, Object> nativeClusterState = aeronEngine.getNativeClusterState();
@@ -564,10 +553,7 @@ public class HealthHandler {
             payload.put("status", "UP");
             payload.put("head", headId);
             if (context != null && context.aeronConsensusEngine != null) {
-                payload.put("committedHead", context.aeronConsensusEngine.getCommittedHead());
-                payload.put("latestHead", context.aeronConsensusEngine.getLatestHead());
-                payload.put("latestEpochSeen", context.aeronConsensusEngine.getLatestEpochSeen());
-                payload.put("committedEpoch", context.aeronConsensusEngine.getLastCommittedEpoch());
+                putHeadState(payload, context.aeronConsensusEngine);
             }
         } catch (Exception e) {
             payload.put("status", "DOWN");
@@ -705,7 +691,8 @@ public class HealthHandler {
             payload.put("available", false);
             return payload;
         }
-        Map<String, Object> payload = coordinator.getStatus().toMap();
+        Map<String, Object> payload = new LinkedHashMap<>(coordinator.getStatus().toMap());
+        payload.values().removeIf(Objects::isNull);
         payload.put("available", true);
         return payload;
     }
@@ -746,7 +733,9 @@ public class HealthHandler {
         }
         boolean fromDirectory = context.remoteMounts.fromDirectory();
         sharding.put("mountSource", fromDirectory ? "directory" : "static");
-        sharding.put("directoryEpoch", fromDirectory ? context.remoteMounts.directoryEpoch() : null);
+        if (fromDirectory) {
+            sharding.put("directoryEpoch", context.remoteMounts.directoryEpoch());
+        }
         sharding.put("remoteMountCount", fromDirectory ? namespaces
             : context.shardingRuntimeConfig.expandRemoteReadOnlyMounts().size());
         sharding.put("remoteEndpointCount", remoteMounts.size());

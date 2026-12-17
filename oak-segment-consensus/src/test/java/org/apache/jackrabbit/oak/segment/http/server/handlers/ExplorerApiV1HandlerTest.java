@@ -180,6 +180,39 @@ public class ExplorerApiV1HandlerTest {
     }
 
     @Test
+    public void testHandleProposalByIdAnswersFromReplicatedStateWhenNotQueuedHere() throws Exception {
+        MemoryNodeStore nodeStore = new MemoryNodeStore();
+        String id = "0x13be91ab" + "cd".repeat(28);
+        String path = "/oak-chain/12/34/56/" + WALLET + "/acme/content/page-1-13be91ab";
+        AppliedProposals.applyWrite(nodeStore, WALLET, path, id);
+        ServerContext context = newContext(nodeStore);
+        context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
+        StringWriter body = new StringWriter();
+        HttpServletResponse response = responseWithBody(body);
+
+        new ExplorerApiV1Handler(context).handleProposalById(response, id);
+
+        verify(response).setStatus(HttpServletResponse.SC_OK);
+        String json = body.toString();
+        assertTrue(json, json.contains("\"contractVersion\":\"explorer.v1\""));
+        assertTrue(json, json.contains("\"state\":\"PROCESSED\""));
+        assertTrue(json, json.contains("\"answeredFrom\":\"replicated-state\""));
+        assertTrue(json, json.contains("\"path\":\"" + path + "\""));
+    }
+
+    @Test
+    public void testHandleProposalByIdReturnsNotFoundWhenNeitherQueuedNorApplied() throws Exception {
+        ServerContext context = newContext(new MemoryNodeStore());
+        context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
+        StringWriter body = new StringWriter();
+        HttpServletResponse response = responseWithBody(body);
+
+        new ExplorerApiV1Handler(context).handleProposalById(response, "0xmissing");
+
+        verify(response).setStatus(HttpServletResponse.SC_NOT_FOUND);
+    }
+
+    @Test
     public void testHandleWalletByAddressReturnsWalletMetadataWithoutGcAccount() throws Exception {
         MemoryNodeStore nodeStore = new MemoryNodeStore();
         seedWallet(nodeStore, WALLET);

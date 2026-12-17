@@ -172,19 +172,25 @@ public class ExplorerApiV1Handler {
             ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "proposalId is required");
             return;
         }
-        if (context.proposalQueueManager == null) {
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Proposal queue not available");
-            return;
-        }
         try {
-            ProposalStatus status = context.proposalQueueManager.getProposalStatus(proposalId);
-            if (status == null) {
-                ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_NOT_FOUND, "Proposal not found");
+            ProposalStatus status = context.proposalQueueManager != null
+                ? context.proposalQueueManager.getProposalStatus(proposalId) : null;
+            Map<String, Object> applied = status == null ? ProposalQueryHandler.appliedStatus(context, proposalId) : null;
+            if (status == null && applied == null) {
+                if (context.proposalQueueManager == null) {
+                    ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Proposal queue not available");
+                } else {
+                    ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_NOT_FOUND, "Proposal not found");
+                }
                 return;
             }
 
             Map<String, Object> payload = explorerEnvelope();
-            ProposalQueryHandler.putStatusFields(payload, status, status.getConfirmedBlock());
+            if (status != null) {
+                ProposalQueryHandler.putStatusFields(payload, status, status.getConfirmedBlock());
+            } else {
+                payload.putAll(applied);
+            }
 
             JsonOutputUtil.write(response, HttpServletResponse.SC_OK, payload);
         } catch (Exception e) {
@@ -230,23 +236,7 @@ public class ExplorerApiV1Handler {
             if (walletNode.hasProperty("nodeType")) walletMeta.put("nodeType", walletNode.getProperty("nodeType").getValue(Type.STRING));
             payload.put("meta", walletMeta);
 
-            NodeState contentNode = walletNode.getChildNode("content");
-            List<Map<String, Object>> recentContent = new ArrayList<>();
-            if (contentNode.exists()) {
-                int i = 0;
-                for (ChildNodeEntry entry : contentNode.getChildNodeEntries()) {
-                    if (i >= 50) break;
-                    NodeState item = entry.getNodeState();
-                    Map<String, Object> content = new LinkedHashMap<>();
-                    content.put("name", entry.getName());
-                    if (item.hasProperty("contentType")) content.put("contentType", item.getProperty("contentType").getValue(Type.STRING));
-                    if (item.hasProperty("timestamp")) content.put("timestamp", item.getProperty("timestamp").getValue(Type.LONG));
-                    if (item.hasProperty("message")) content.put("message", item.getProperty("message").getValue(Type.STRING));
-                    recentContent.add(content);
-                    i++;
-                }
-            }
-            payload.put("recentContent", recentContent);
+            payload.put("recentContent", WalletQueryHandler.walletContent(walletNode, 50));
 
             JsonOutputUtil.write(response, HttpServletResponse.SC_OK, payload);
         } catch (Exception e) {

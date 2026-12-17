@@ -128,7 +128,6 @@ public class AeronApiHandlerTest {
         when(engine.getWalletAddress()).thenReturn(null);
         when(engine.getPublicKeyHex()).thenReturn(null);
         when(engine.getReachableValidatorCount()).thenReturn(1);
-        when(engine.getLastHeartbeatTime()).thenReturn(1234L);
         context.aeronConsensusEngine = engine;
 
         AeronClusterLauncher launcher = mock(AeronClusterLauncher.class);
@@ -276,7 +275,6 @@ public class AeronApiHandlerTest {
         AeronConsensusEngine engine = baseEngine();
         when(engine.getCurrentLeader()).thenReturn("http://validator-1:8090");
         when(engine.getAllFollowers()).thenReturn(Arrays.asList("http://validator-1:8090", "http://validator-3:8090"));
-        when(engine.getLastHeartbeatTime()).thenReturn(9876L);
         context.aeronConsensusEngine = engine;
 
         AeronApiHandler handler = new AeronApiHandler(context);
@@ -301,7 +299,6 @@ public class AeronApiHandlerTest {
         AeronConsensusEngine engine = baseEngine();
         when(engine.getCurrentLeader()).thenReturn("http://validator-1:8090");
         when(engine.getAllFollowers()).thenReturn(Arrays.asList("http://validator-2:8090", "http://validator-3:8090"));
-        when(engine.getLastHeartbeatTime()).thenReturn(9876L);
         context.aeronConsensusEngine = engine;
 
         AeronApiHandler handler = new AeronApiHandler(context);
@@ -324,7 +321,6 @@ public class AeronApiHandlerTest {
 
         ServerContext context = newContext();
         AeronConsensusEngine engine = baseEngine();
-        when(engine.getLastHeartbeatTime()).thenReturn(9876L);
         context.aeronConsensusEngine = engine;
 
         AeronApiHandler handler = new AeronApiHandler(context);
@@ -603,7 +599,6 @@ public class AeronApiHandlerTest {
         when(engine.getWalletAddress()).thenReturn("0x2222222222222222222222222222222222222222");
         when(engine.getPublicKeyHex()).thenReturn("0xabc123");
         when(engine.getReachableValidatorCount()).thenReturn(3);
-        when(engine.getLastHeartbeatTime()).thenReturn(1234L);
         when(engine.getCurrentLeader()).thenReturn("http://validator-2:8090");
         when(engine.getAllFollowers()).thenReturn(new ArrayList<>());
         when(engine.isLeader()).thenReturn(false);
