@@ -42,6 +42,7 @@ import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
@@ -55,6 +56,8 @@ public class Http2ClientPoolTest {
 
     private HttpServer server;
     private String baseUrl;
+    private final Queue<String> authorizations = new ConcurrentLinkedQueue<>();
+    private final Queue<String> redirectTargetHits = new ConcurrentLinkedQueue<>();
 
     @Before
     public void setUp() throws IOException {
@@ -64,6 +67,18 @@ public class Http2ClientPoolTest {
         server.createContext("/exists", exchange -> respond(exchange, 200, new byte[0]));
         server.createContext("/missing", exchange -> respond(exchange, 404, "missing".getBytes(StandardCharsets.UTF_8)));
         server.createContext("/error", exchange -> respond(exchange, 500, "boom".getBytes(StandardCharsets.UTF_8)));
+        server.createContext("/auth", exchange -> {
+            authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+            respond(exchange, 200, "ok".getBytes(StandardCharsets.UTF_8));
+        });
+        server.createContext("/redirect", exchange -> {
+            exchange.getResponseHeaders().add("Location", "/redirect-target");
+            respond(exchange, 302, new byte[0]);
+        });
+        server.createContext("/redirect-target", exchange -> {
+            redirectTargetHits.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+            respond(exchange, 200, "moved".getBytes(StandardCharsets.UTF_8));
+        });
         server.start();
         baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
     }
@@ -156,6 +171,45 @@ public class Http2ClientPoolTest {
         } catch (RuntimeException e) {
             assertTrue(e.getMessage().contains("HTTP 500"));
         }
+    }
+
+    @Test
+    public void testTokenIsSentAsBearerOnEveryRequest() throws Exception {
+        Http2ClientPool pool = new Http2ClientPool(" secret-token ");
+
+        pool.get(baseUrl + "/auth");
+        pool.getString(baseUrl + "/auth");
+        assertEquals(200, pool.headStatus(baseUrl + "/auth"));
+
+        assertArrayEquals(new String[] {"Bearer secret-token", "Bearer secret-token", "Bearer secret-token"},
+            authorizations.toArray(new String[0]));
+    }
+
+    @Test
+    public void testNoAuthorizationHeaderWithoutToken() throws Exception {
+        new Http2ClientPool().get(baseUrl + "/auth");
+        new Http2ClientPool("  ").get(baseUrl + "/auth");
+
+        assertArrayEquals(new String[] {"null", "null"}, authorizations.toArray(new String[0]));
+    }
+
+    @Test
+    public void testRedirectIsNotFollowedWithToken() {
+        Http2ClientPool pool = new Http2ClientPool("secret-token");
+
+        try {
+            pool.get(baseUrl + "/redirect");
+            fail("Expected the redirect to be refused");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("HTTP 302"));
+        }
+        assertTrue(redirectTargetHits.isEmpty());
+    }
+
+    @Test
+    public void testRedirectIsFollowedWithoutToken() throws Exception {
+        assertEquals("moved", new Http2ClientPool().getString(baseUrl + "/redirect"));
+        assertArrayEquals(new String[] {"null"}, redirectTargetHits.toArray(new String[0]));
     }
 
     private static void respond(HttpExchange exchange, int statusCode, byte[] body) throws IOException {
