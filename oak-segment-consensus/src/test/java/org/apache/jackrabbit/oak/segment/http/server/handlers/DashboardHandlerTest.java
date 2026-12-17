@@ -438,6 +438,15 @@ public class DashboardHandlerTest {
         assertFalse(renderDashboard(new DashboardHandler(newContext())).contains(signOut));
     }
 
+    @Test
+    public void noPageRunsAScriptFromElsewhere() throws Exception {
+        DashboardHandler handler = new DashboardHandler(newContext());
+        for (String page : new String[] {renderDashboard(handler), renderExplorer(handler), renderApiBrowser(handler),
+                renderConfigConsole(handler)}) {
+            assertFalse("a script from another origin would act with the browser session", page.contains("<script src"));
+        }
+    }
+
     private static String renderDashboard(DashboardHandler handler) throws Exception {
         StringWriter body = new StringWriter();
         HttpServletResponse response = mock(HttpServletResponse.class);

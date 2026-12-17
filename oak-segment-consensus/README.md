@@ -329,8 +329,9 @@ waited, and the process exits. Stop that process instead of deleting the file.
   origin, typed URLs and top-level navigations; writes (and sign-in or sign-out)
   only from its origin, by Fetch Metadata or, without it, `Origin`. Anything else
   is refused with 403 `cross_origin_refused`. Sign-in is rate limited like the
-  API; a wrong token is logged with the caller's address, never the attempt.
-  `auth.browserSession.enabled` set to `false` turns sign-in off.
+  API; a wrong token is logged with the caller's address, never the attempt. The
+  pages load no script from elsewhere. `auth.browserSession.enabled` set to
+  `false` turns sign-in off.
 - **Validators send the token to each other.** Calls between members of one
   cluster (leader discovery, `/v1/aeron/cluster-state`) carry the configured
   token, in the bare form members without `Bearer` support also accept, so every
