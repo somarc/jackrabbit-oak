@@ -423,6 +423,30 @@ public class DashboardHandlerTest {
         return body.toString();
     }
 
+    @Test
+    public void theHeaderOffersSignOutOnlyWhileBrowserSignInIsOn() throws Exception {
+        String signOut = "<form method=\"post\" action=\"/logout\" class=\"sign-out\">";
+        String open = renderDashboard(new DashboardHandler(newContext()));
+        assertFalse("no token, nothing to sign out of", open.contains(signOut));
+        assertFalse(open.contains("{{SIGN_OUT}}"));
+
+        config.set(TokenAuthTuningConfig.class, "auth.token", "secret-token");
+        assertTrue(renderDashboard(new DashboardHandler(newContext())).contains(signOut));
+        assertTrue(renderExplorer(new DashboardHandler(newContext())).contains(signOut));
+
+        config.set(TokenAuthTuningConfig.class, "auth.browserSession.enabled", false);
+        assertFalse(renderDashboard(new DashboardHandler(newContext())).contains(signOut));
+    }
+
+    @Test
+    public void noPageRunsAScriptFromElsewhere() throws Exception {
+        DashboardHandler handler = new DashboardHandler(newContext());
+        for (String page : new String[] {renderDashboard(handler), renderExplorer(handler), renderApiBrowser(handler),
+                renderConfigConsole(handler)}) {
+            assertFalse("a script from another origin would act with the browser session", page.contains("<script src"));
+        }
+    }
+
     private static String renderDashboard(DashboardHandler handler) throws Exception {
         StringWriter body = new StringWriter();
         HttpServletResponse response = mock(HttpServletResponse.class);

@@ -25,6 +25,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.jackrabbit.oak.segment.http.server.util.ApiErrorUtil;
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 
 /**
  * Simple token-based authentication validator for validator HTTP endpoints.
@@ -33,7 +36,8 @@ import java.io.IOException;
  * {@code $[env:OAK_VALIDATOR_AUTH_TOKEN]}. A validator without a token refuses to start unless
  * {@code auth.required} is {@code false}, which turns authentication off.
  * Clients send the token in the {@code Authorization} header, as the token itself or as
- * {@code Bearer <token>}.
+ * {@code Bearer <token>}. Browsers sign in once at {@code /login} instead and send a session cookie
+ * ({@link BrowserSession}) unless {@code auth.browserSession.enabled} is {@code false}.
  */
 public class AuthTokenValidator {
     
@@ -48,6 +52,7 @@ public class AuthTokenValidator {
     
     private final String expectedToken;
     private final boolean authEnabled;
+    private final BrowserSession browserSession;
     
     /**
      * Initialize the auth token validator from {@link TokenAuthTuningConfig}.
@@ -62,7 +67,11 @@ public class AuthTokenValidator {
         if (token != null && !token.trim().isEmpty()) {
             this.expectedToken = token.trim();
             this.authEnabled = true;
-            log.info("🔐 Token-based authentication ENABLED (token configured)");
+            this.browserSession = config.auth_browserSession_enabled()
+                ? BrowserSession.create(expectedToken, config.auth_browserSession_ttlSeconds())
+                : null;
+            log.info("🔐 Token-based authentication ENABLED (token configured, browser sign-in {})",
+                browserSession != null ? "on" : "off");
         } else if (required) {
             throw new IllegalStateException("No validator auth token: set auth.token of "
                 + ValidatorConfiguration.pid(TokenAuthTuningConfig.class)
@@ -71,6 +80,7 @@ public class AuthTokenValidator {
         } else {
             this.expectedToken = null;
             this.authEnabled = false;
+            this.browserSession = null;
             log.warn("🔓 Token-based authentication DISABLED (auth.required=false and no token configured)");
         }
     }
@@ -98,15 +108,10 @@ public class AuthTokenValidator {
         String authHeader = request.getHeader(AUTHORIZATION_HEADER);
         
         if (authHeader == null || authHeader.trim().isEmpty()) {
-            log.debug("Missing Authorization header");
-            sendUnauthorized(response, "Missing Authorization header");
-            return false;
+            return validateBrowser(request, response);
         }
         
-        // Compare token (exact match, case-sensitive, constant time)
-        String providedToken = presentedToken(authHeader);
-        if (!java.security.MessageDigest.isEqual(expectedToken.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                providedToken.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+        if (!tokenMatches(presentedToken(authHeader))) {
             log.debug("Invalid token provided");
             sendUnauthorized(response, "Invalid credentials");
             return false;
@@ -117,6 +122,38 @@ public class AuthTokenValidator {
         return true;
     }
     
+    private boolean validateBrowser(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        if (browserSession != null && browserSession.isSignedIn(request)) {
+            if (BrowserSession.allowsSessionUse(request)) {
+                return true;
+            }
+            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_FORBIDDEN, "cross_origin_refused",
+                "A browser session is used only by this validator's own pages");
+            return false;
+        }
+        if (browserSession != null && BrowserSession.wantsPage(request)) {
+            String query = request.getQueryString();
+            String next = request.getRequestURI() + (query == null ? "" : "?" + query);
+            response.setStatus(HttpServletResponse.SC_SEE_OTHER);
+            response.setHeader("Location", "/login?next=" + URLEncoder.encode(next, StandardCharsets.UTF_8));
+            return false;
+        }
+        log.debug("Missing Authorization header");
+        sendUnauthorized(response, "Missing Authorization header");
+        return false;
+    }
+
+    /** Whether {@code presented} is the token (exact match, case-sensitive, constant time). */
+    boolean tokenMatches(String presented) {
+        return authEnabled && presented != null && MessageDigest.isEqual(
+            expectedToken.getBytes(StandardCharsets.UTF_8), presented.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Browser sessions, or {@code null} when authentication or browser sign-in is off. */
+    BrowserSession browserSession() {
+        return browserSession;
+    }
+
     /**
      * Whether a token is required.
      */

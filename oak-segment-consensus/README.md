@@ -242,6 +242,8 @@ The main settings, by PID (`…` is `org.apache.jackrabbit.oak.segment.`):
 | | `consensus.safety.enabled` | `true` | `false` stops the validator from starting; genesis v2 requires the safety invariants on every member. |
 | `…consensus.config.TokenAuthTuningConfig` | `auth.token` | required | API token; every validator of a cluster needs the same one. Set it as `$[env:OAK_VALIDATOR_AUTH_TOKEN]`. See [Security](#security). |
 | | `auth.required` | `true` | Without a token the validator refuses to start. `false` runs it without authentication. |
+| | `auth.browserSession.enabled` | `true` | Browsers sign in at `/login` with the token and get a signed session cookie; `false` accepts the `Authorization` header only. See [Security](#security). |
+| | `auth.browserSession.ttlSeconds` | `28800` | Lifetime of a browser session (8 hours). |
 | `…consensus.config.HttpTlsTuningConfig` | `enabled` | `false` | With TLS, `--port` serves HTTPS. Also `keystore.path`, `keystore.password`, `keystore.type` (`PKCS12`), `truststore.*`, `client.auth` (`none`/`want`/`need`), `protocols`, `ciphers`; `http.port` of the node runtime adds a plain-HTTP connector. PEM files are not loaded; convert them to a PKCS12 keystore. |
 | `…consensus.config.StorageBackendTuningConfig` | `blob.backend` | required | `file` (validators on one host), `aws` (Amazon S3, Cloudflare R2, other S3-compatible stores) or `azure`. The validator does not start without it; see [Binary storage](#binary-storage). |
 | | `segment.backend` | `local` | `local`, `azure` or `aws`; the cloud backends take `segment.azure.*` or `segment.aws.*`. |
@@ -311,10 +313,25 @@ waited, and the process exits. Stop that process instead of deleting the file.
 - **Every validator requires a token.** Without `auth.token` the
   validator refuses to start, unless `auth.required` set to `false` turns
   authentication off. Clients send the token as the `Authorization` header, either
-  the token itself or `Bearer <token>`. Every route except `/health*` and
-  `/v1/ops/snapshots/{health,runtime,storage}` requires it, including `/metrics`
-  and `/v1/index`; `/v1/config` reports whether a token is configured and
+  the token itself or `Bearer <token>`. Every route except `/health`,
+  `/health/local` and browser sign-in (`/login`, `/logout`) requires it, including
+  `/metrics` and `/v1/index`; `/v1/config` reports whether a token is configured and
   required, never the token.
+- **Browsers sign in once.** A browser cannot send the header, so opening a page
+  without a session redirects to `/login`, where the token is entered once. The
+  validator answers with a session cookie holding an expiry and a nonce, signed with
+  HMAC-SHA256 under a key derived from the token; it never contains the token.
+  Every validator that shares the token accepts it, a restart keeps it, and
+  changing the token ends every session; sign-out clears it in that browser only.
+  The cookie is `HttpOnly` and `SameSite=Strict`, and over TLS also `Secure` with
+  the `__Host-` prefix (TLS terminated in front of the validator gets the plain
+  cookie). A session is used only by the validator's own pages: reads from its
+  origin, typed URLs and top-level navigations; writes (and sign-in or sign-out)
+  only from its origin, by Fetch Metadata or, without it, `Origin`. Anything else
+  is refused with 403 `cross_origin_refused`. Sign-in is rate limited like the
+  API; a wrong token is logged with the caller's address, never the attempt. The
+  pages load no script from elsewhere. `auth.browserSession.enabled` set to
+  `false` turns sign-in off.
 - **Validators send the token to each other.** Calls between members of one
   cluster (leader discovery, `/v1/aeron/cluster-state`) carry the configured
   token, in the bare form members without `Bearer` support also accept, so every

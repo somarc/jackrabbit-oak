@@ -34,4 +34,13 @@ public @interface TokenAuthTuningConfig {
     @AttributeDefinition(name = "Auth Required",
         description = "Without a token the validator refuses to start. False runs it without authentication.")
     boolean auth_required() default true;
+
+    @AttributeDefinition(name = "Browser Sign-in",
+        description = "Browsers sign in once at /login with the token and get a session cookie signed with a key "
+            + "derived from it, accepted by every validator that shares the token. False: the Authorization header only.")
+    boolean auth_browserSession_enabled() default true;
+
+    @AttributeDefinition(name = "Browser Session Lifetime (seconds)",
+        description = "How long a browser session lasts. Changing the token ends every session.")
+    long auth_browserSession_ttlSeconds() default 28_800;
 }

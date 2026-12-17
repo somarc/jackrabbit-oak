@@ -56,10 +56,12 @@ import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.junit.Rule;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayInputStream;
@@ -339,11 +341,11 @@ public class RequestRouterTest {
     }
 
     @Test
-    public void testOnlyHealthAndLocalHealthAreServedWithoutAToken() throws Exception {
+    public void testOnlyHealthAndBrowserSignInAreServedWithoutAToken() throws Exception {
         withRoutingProperties(true, () -> {
             config.set(TokenAuthTuningConfig.class, "auth.token", "secret-token");
             RequestRouter router = new RequestRouter(newContext());
-            for (String path : List.of("/health", "/health/local")) {
+            for (String path : List.of("/health", "/health/local", "/login")) {
                 HttpServletResponse response = responseWithBody();
                 router.route(request("GET", path), response);
                 verify(response, never()).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
@@ -355,7 +357,10 @@ public class RequestRouterTest {
                 verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             }
             assertEquals(List.of(new RequestRouter.Route("GET", "/health", false, true),
-                    new RequestRouter.Route("GET", "/health/local", false, true)),
+                    new RequestRouter.Route("GET", "/health/local", false, true),
+                    new RequestRouter.Route("GET", "/login", false, true),
+                    new RequestRouter.Route("POST", "/login", false, true),
+                    new RequestRouter.Route("POST", "/logout", false, true)),
                 router.declaredRoutes().stream().filter(RequestRouter.Route::isPublic).toList());
         });
     }
@@ -1076,6 +1081,62 @@ public class RequestRouterTest {
         } finally {
             deleteRecursively(storeDirectory);
         }
+    }
+
+    @Test
+    public void aBrowserIsSentToSignInAndItsSessionThenReachesThePages() throws Exception {
+        withRoutingProperties(true, () -> {
+            config.set(TokenAuthTuningConfig.class, "auth.token", "secret-token");
+            RequestRouter router = new RequestRouter(newContext());
+
+            HttpServletRequest page = request("GET", "/v1/index");
+            when(page.getHeader("Accept")).thenReturn("text/html");
+            HttpServletResponse redirected = responseWithBody();
+            router.route(page, redirected);
+            verify(redirected).setStatus(HttpServletResponse.SC_SEE_OTHER);
+            verify(redirected).setHeader("Location", "/login?next=%2Fv1%2Findex");
+
+            HttpServletRequest signIn = request("POST", "/login");
+            when(signIn.getHeader("Sec-Fetch-Site")).thenReturn("same-origin");
+            when(signIn.getParameter("token")).thenReturn("secret-token");
+            when(signIn.getParameter("next")).thenReturn("/v1/index");
+            HttpServletResponse signedIn = responseWithBody();
+            router.route(signIn, signedIn);
+            ArgumentCaptor<String> setCookie = ArgumentCaptor.forClass(String.class);
+            verify(signedIn).addHeader(eq("Set-Cookie"), setCookie.capture());
+            verify(signedIn).setHeader("Location", "/v1/index");
+            String session = setCookie.getValue().substring("oak-session=".length(), setCookie.getValue().indexOf(';'));
+
+            HttpServletRequest withSession = request("GET", "/v1/index");
+            when(withSession.getHeader("Sec-Fetch-Site")).thenReturn("same-origin");
+            when(withSession.getCookies()).thenReturn(new Cookie[] {new Cookie("oak-session", session)});
+            HttpServletResponse index = responseWithBody();
+            router.route(withSession, index);
+            verify(index).setStatus(HttpServletResponse.SC_OK);
+            assertTrue(body.toString().contains("\"path\":\"/login\""));
+        });
+    }
+
+    @Test
+    public void signInIsRateLimitedButHealthIsNot() throws Exception {
+        config.set(TokenAuthTuningConfig.class, "auth.token", "secret-token");
+        strictRateLimit();
+        RequestRouter router = new RequestRouter(newContext());
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            HttpServletResponse health = responseWithBody();
+            router.route(request("GET", "/health/local"), health);
+            verify(health, never()).setStatus(429);
+        }
+        HttpServletRequest guess = request("POST", "/login");
+        when(guess.getHeader("Sec-Fetch-Site")).thenReturn("same-origin");
+        when(guess.getParameter("token")).thenReturn("guess");
+        HttpServletResponse first = responseWithBody();
+        router.route(guess, first);
+        verify(first).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        HttpServletResponse second = responseWithBody();
+        router.route(guess, second);
+        verify(second).setStatus(429);
     }
 
     private void strictRateLimit() {

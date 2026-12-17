@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.http.server.RequestRouter;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
@@ -225,6 +226,8 @@ public class DashboardHandler {
         entry(endpoints, "local-ui", "GET", "/api-browser", "Validator-local diagnostic API browser", "UI", null, LOCAL_UI_REPLACEMENT);
         entry(endpoints, "local-ui", "GET", "/console/configMgr", "Read-only configuration manager (every PID, its values and their sources)", "Configuration", null, LOCAL_UI_REPLACEMENT);
         entry(endpoints, "local-ui", "GET", "/", "Control-plane landing page", "UI", null, LOCAL_UI_REPLACEMENT);
+        entry(endpoints, "local-ui", "GET|POST", "/login", "Browser sign-in with the API token; sets a signed session cookie", "UI", null, LOCAL_UI_REPLACEMENT);
+        entry(endpoints, "local-ui", "POST", "/logout", "Browser sign-out; clears the session cookie", "UI", null, LOCAL_UI_REPLACEMENT);
 
         entry(endpoints, "internal", "GET", "/v1/federation", "Committed charter and directory with this member's federation status", "Federation", null, null);
 
@@ -414,7 +417,15 @@ public class DashboardHandler {
             .replace("{{NAV_API_BROWSER_CLASS}}", apiBrowserActive ? "nav-link active" : "nav-link")
             .replace("{{NAV_API_BROWSER_CURRENT}}", apiBrowserActive ? "aria-current=\"page\"" : "")
             .replace("{{MODE_CLASS}}", modeClass)
-            .replace("{{MODE_LABEL}}", modeLabel);
+            .replace("{{MODE_LABEL}}", modeLabel)
+            .replace("{{SIGN_OUT}}", browserSignInEnabled()
+                ? "<form method=\"post\" action=\"/logout\" class=\"sign-out\"><button type=\"submit\" class=\"nav-link\">Sign out</button></form>"
+                : "");
+    }
+
+    private static boolean browserSignInEnabled() {
+        TokenAuthTuningConfig auth = ValidatorConfiguration.current().get(TokenAuthTuningConfig.class);
+        return !auth.auth_token().isBlank() && auth.auth_browserSession_enabled();
     }
 
     private String[] resolvePosture(boolean quorumKnown, boolean hasQuorum, int reachable, int members) {
