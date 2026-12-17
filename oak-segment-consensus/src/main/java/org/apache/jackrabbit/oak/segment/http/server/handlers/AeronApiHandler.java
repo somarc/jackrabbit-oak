@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
+import org.apache.jackrabbit.oak.segment.consensus.aeron.IngressAuth;
 import org.apache.jackrabbit.oak.segment.consensus.server.ServerNetworkUtil;
 import org.apache.jackrabbit.oak.segment.http.server.AuthTokenValidator;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
@@ -105,6 +106,7 @@ public class AeronApiHandler {
         if (!validatorIdentity.isEmpty()) {
             state.put("validatorIdentity", validatorIdentity);
         }
+        state.put("ingressAuth", IngressAuth.configured().status());
         
         // Enrich members list with wallet addresses (only self - fast, no network calls)
         // Peer wallet addresses are optional and can be fetched via separate endpoint if needed

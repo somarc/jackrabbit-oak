@@ -28,10 +28,12 @@ import io.aeron.cluster.service.ClusteredService;
 import io.aeron.cluster.service.ClusteredServiceContainer;
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
+import io.aeron.security.AuthenticatorSupplier;
 import org.agrona.ErrorHandler;
 import org.agrona.SemanticVersion;
 import org.agrona.concurrent.NoOpLock;
 import org.agrona.concurrent.ShutdownSignalBarrier;
+import org.jetbrains.annotations.Nullable;
 
 final class AeronClusterContextFactory {
 
@@ -65,7 +67,8 @@ final class AeronClusterContextFactory {
                                  AeronClusterLauncher.SessionTimeoutConfig sessionTimeoutConfig,
                                  ErrorHandler mediaDriverErrorHandler,
                                  ErrorHandler consensusModuleErrorHandler,
-                                 ErrorHandler clusteredServiceErrorHandler) {
+                                 ErrorHandler clusteredServiceErrorHandler,
+                                 @Nullable AuthenticatorSupplier ingressAuthenticator) {
         int clusterBasePort = AeronClusterTopology.getPortBase();
         MediaDriver.Context mediaDriverContext = new MediaDriver.Context()
                 .aeronDirectoryName(aeronDirName)
@@ -112,6 +115,10 @@ final class AeronClusterContextFactory {
                 .appVersion(APP_VERSION)
                 .terminationHook(() -> onTermination.accept("Consensus Module"))
                 .archiveContext(aeronArchiveContext.clone());
+
+        if (ingressAuthenticator != null) {
+            consensusModuleContext.authenticatorSupplier(ingressAuthenticator);
+        }
 
         int maxConcurrentSessions = Integer.getInteger(MAX_CONCURRENT_SESSIONS_PROPERTY, 0);
         if (maxConcurrentSessions > 0) {

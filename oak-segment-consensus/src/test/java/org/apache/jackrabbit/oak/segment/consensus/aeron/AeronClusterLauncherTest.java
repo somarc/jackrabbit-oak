@@ -140,7 +140,7 @@ public class AeronClusterLauncherTest {
             "127.0.0.1", List.of("127.0.0.1"), mock(org.agrona.concurrent.ShutdownSignalBarrier.class),
             component -> { }, 131072, 131072, 65536, 10_000, 65536,
             AeronClusterLauncher.resolveSessionTimeoutConfig(),
-            throwable -> { }, throwable -> { }, throwable -> { });
+            throwable -> { }, throwable -> { }, throwable -> { }, null);
 
         assertEquals(TimeUnit.SECONDS.toNanos(12), contexts.consensusModuleContext.sessionTimeoutNs());
         assertEquals(TimeUnit.SECONDS.toNanos(12), contexts.freshCopy().consensusModuleContext.sessionTimeoutNs());

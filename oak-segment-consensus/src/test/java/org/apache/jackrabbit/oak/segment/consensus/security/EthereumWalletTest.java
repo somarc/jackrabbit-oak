@@ -131,6 +131,25 @@ public class EthereumWalletTest {
     }
 
     @Test
+    public void testKeystoreSealedWithLegacyIterationCountStillLoads() throws Exception {
+        Path tempDir = Files.createTempDirectory("ethereum-wallet-legacy-kdf-test");
+        try {
+            Path keystore = tempDir.resolve("validator-keystore.properties");
+            EthereumWallet created = new EthereumWallet(keystore.toString(), "legacy-passphrase");
+            Properties props = loadProperties(keystore);
+            KeystoreCryptoTest.legacySealed(props, "encryptedPrivateKey", created.getPrivateKey().getEncoded(),
+                "legacy-passphrase", true);
+            storeProperties(keystore, props);
+
+            EthereumWallet reloaded = new EthereumWallet(keystore.toString(), "legacy-passphrase");
+            assertEquals(created.getWalletAddress(), reloaded.getWalletAddress());
+            assertEquals("310000", loadProperties(keystore).getProperty("kdfIterations"));
+        } finally {
+            deleteRecursively(tempDir);
+        }
+    }
+
+    @Test
     public void testEncryptedKeystoreRejectedWithoutPassphrase() throws Exception {
         Path tempDir = Files.createTempDirectory("ethereum-wallet-no-passphrase-test");
         Path keystore = tempDir.resolve("validator-keystore.properties");

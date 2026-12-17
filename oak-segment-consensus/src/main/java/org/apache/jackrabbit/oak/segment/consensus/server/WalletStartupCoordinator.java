@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Properties;
 
+import org.apache.jackrabbit.oak.segment.consensus.aeron.IngressAuth;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,6 +35,7 @@ final class WalletStartupCoordinator {
     StartupResult initialize(String storeDirectory, GlobalStoreServerComponentFactory componentFactory) throws IOException {
         String nodeKeystorePath = GlobalStoreRuntimeConfigUtil.resolveNodeKeystorePath(storeDirectory);
         EthereumWallet wallet = createNodeWallet(nodeKeystorePath, componentFactory);
+        IngressAuth.initialize(Paths.get(storeDirectory));
         String clusterWalletAddress = resolveClusterWalletAddress(storeDirectory, wallet);
         return new StartupResult(wallet, clusterWalletAddress);
     }

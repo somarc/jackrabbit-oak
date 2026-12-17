@@ -284,7 +284,8 @@ public class AeronClusterLauncher {
             sessionTimeoutConfig,
             failureCoordinator.decorate(errorHandler("Media Driver")),
             failureCoordinator.decorate(errorHandler("Consensus Module")),
-            failureCoordinator.decorate(errorHandler("Clustered Service"))
+            failureCoordinator.decorate(errorHandler("Clustered Service")),
+            IngressAuth.configured().authenticatorSupplier()
         );
         
         // Launch cluster

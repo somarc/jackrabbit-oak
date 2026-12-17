@@ -42,6 +42,7 @@ import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -500,7 +501,10 @@ public class AeronConsensusEngine implements ClusteredService {
     
     @Override
     public void onSessionOpen(ClientSession session, long timestamp) {
-        log.info("Client session opened: {} (timestamp: {})", session.id(), timestamp);
+        byte[] principal = session.encodedPrincipal();
+        log.info("Client session opened: {} (timestamp: {}, principal: {})", session.id(), timestamp,
+            principal != null && principal.length > 0
+                ? HexFormat.of().formatHex(principal, 0, Math.min(8, principal.length)) : "none");
     }
     
     @Override

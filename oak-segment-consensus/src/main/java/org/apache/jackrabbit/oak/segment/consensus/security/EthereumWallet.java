@@ -24,16 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.web3j.crypto.Hash;
 
-import javax.crypto.AEADBadTagException;
-import javax.crypto.Cipher;
-import javax.crypto.SecretKey;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.PBEKeySpec;
-import javax.crypto.spec.SecretKeySpec;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
@@ -56,8 +47,9 @@ import java.util.Properties;
  * - Consensus message authentication
  *
  * Key storage modes:
- * - Encrypted (recommended): AES-256-GCM with PBKDF2WithHmacSHA256 key derivation (310,000
- *   iterations). Enable by setting the VALIDATOR_WALLET_PASSPHRASE environment variable or
+ * - Encrypted (recommended): AES-256-GCM with PBKDF2WithHmacSHA256 key derivation (600,000
+ *   iterations for new files; each file's stored count is honoured). Enable by setting the
+ *   VALIDATOR_WALLET_PASSPHRASE environment variable or
  *   the {@code validator.wallet.passphrase} system property before starting the validator.
  *   Existing plaintext keystores are auto-migrated to encrypted format on first load with a
  *   passphrase set.
@@ -97,16 +89,6 @@ public class EthereumWallet {
     private static final String WALLET_FORMAT_ENCRYPTED = "encrypted-aes256-gcm-pbkdf2-v1";
     private static final String WALLET_FORMAT_PLAINTEXT = "plaintext";
     private static final String ENCRYPTED_PRIVATE_KEY_PROPERTY = "encryptedPrivateKey";
-    private static final String KDF_SALT_PROPERTY = "kdfSalt";
-    private static final String GCM_IV_PROPERTY = "gcmIv";
-    private static final String KDF_ITERATIONS_PROPERTY = "kdfIterations";
-
-    // OWASP-recommended iteration count for PBKDF2WithHmacSHA256 (as of 2023)
-    private static final int PBKDF2_ITERATIONS = 310_000;
-    private static final int SALT_BYTES = 16;
-    private static final int GCM_IV_BYTES = 12;
-    private static final int GCM_TAG_BITS = 128;
-    private static final int AES_KEY_BITS = 256;
 
     private final File keystoreFile;
     private final KeyPair keyPair;
@@ -124,7 +106,7 @@ public class EthereumWallet {
      * @throws Exception if key generation or loading fails
      */
     public EthereumWallet(String keystorePath) throws Exception {
-        this(keystorePath, resolvePassphrase());
+        this(keystorePath, KeystoreCrypto.resolvePassphrase());
     }
 
     /**
@@ -158,11 +140,6 @@ public class EthereumWallet {
         log.info("   Keystore: {}", keystoreFile.getAbsolutePath());
         log.info("   Encrypted: {}", this.passphrase != null);
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    }
-
-    private static String resolvePassphrase() {
-        String p = System.getenv("VALIDATOR_WALLET_PASSPHRASE");
-        return (p != null) ? p : System.getProperty("validator.wallet.passphrase");
     }
 
     /**
@@ -232,19 +209,8 @@ public class EthereumWallet {
         props.setProperty(KEYSTORE_WALLET_DERIVATION_PROPERTY, KEYSTORE_WALLET_DERIVATION_ETHEREUM_KECCAK);
 
         if (activePassphrase != null) {
-            byte[] salt = new byte[SALT_BYTES];
-            new SecureRandom().nextBytes(salt);
-            byte[] iv = new byte[GCM_IV_BYTES];
-            new SecureRandom().nextBytes(iv);
-
-            SecretKey kek = deriveKey(activePassphrase, salt);
-            byte[] encryptedKey = encryptPrivateKey(kp.getPrivate().getEncoded(), kek, iv);
-
+            KeystoreCrypto.seal(props, ENCRYPTED_PRIVATE_KEY_PROPERTY, kp.getPrivate().getEncoded(), activePassphrase);
             props.setProperty(WALLET_FORMAT_PROPERTY, WALLET_FORMAT_ENCRYPTED);
-            props.setProperty(KDF_SALT_PROPERTY, HexFormat.of().formatHex(salt));
-            props.setProperty(GCM_IV_PROPERTY, HexFormat.of().formatHex(iv));
-            props.setProperty(KDF_ITERATIONS_PROPERTY, String.valueOf(PBKDF2_ITERATIONS));
-            props.setProperty(ENCRYPTED_PRIVATE_KEY_PROPERTY, HexFormat.of().formatHex(encryptedKey));
         } else {
             props.setProperty(WALLET_FORMAT_PROPERTY, WALLET_FORMAT_PLAINTEXT);
             props.setProperty("privateKey", HexFormat.of().formatHex(kp.getPrivate().getEncoded()));
@@ -252,7 +218,6 @@ public class EthereumWallet {
                 "Set VALIDATOR_WALLET_PASSPHRASE to enable encryption at rest.");
         }
 
-        keystoreFile.getParentFile().mkdirs();
         storeKeystoreProperties(props);
         log.info("✅ Keystore saved to {}", keystoreFile.getAbsolutePath());
         log.info("🔑 Validator wallet address: {}", address);
@@ -274,7 +239,7 @@ public class EthereumWallet {
                     "Keystore is encrypted but no passphrase provided. " +
                     "Set VALIDATOR_WALLET_PASSPHRASE environment variable.");
             }
-            privateKeyBytes = decryptPrivateKey(props);
+            privateKeyBytes = KeystoreCrypto.open(props, ENCRYPTED_PRIVATE_KEY_PROPERTY, this.passphrase);
         } else {
             String privateKeyHex = props.getProperty("privateKey");
             if (privateKeyHex == null) {
@@ -303,47 +268,6 @@ public class EthereumWallet {
 
         log.info("✅ Loaded existing key pair from keystore");
         return kp;
-    }
-
-    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    // Encryption / Decryption
-    // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-    private SecretKey deriveKey(char[] passphraseChars, byte[] salt) throws Exception {
-        SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
-        PBEKeySpec spec = new PBEKeySpec(passphraseChars, salt, PBKDF2_ITERATIONS, AES_KEY_BITS);
-        try {
-            SecretKey tmp = factory.generateSecret(spec);
-            return new SecretKeySpec(tmp.getEncoded(), "AES");
-        } finally {
-            spec.clearPassword();
-        }
-    }
-
-    private byte[] encryptPrivateKey(byte[] plaintext, SecretKey kek, byte[] iv) throws Exception {
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, kek, new GCMParameterSpec(GCM_TAG_BITS, iv));
-        return cipher.doFinal(plaintext);
-    }
-
-    private byte[] decryptPrivateKey(Properties props) throws Exception {
-        String saltHex = props.getProperty(KDF_SALT_PROPERTY);
-        String ivHex = props.getProperty(GCM_IV_PROPERTY);
-        String encryptedHex = props.getProperty(ENCRYPTED_PRIVATE_KEY_PROPERTY);
-        if (saltHex == null || ivHex == null || encryptedHex == null) {
-            throw new IllegalStateException(
-                "Corrupted encrypted keystore: missing kdfSalt, gcmIv, or encryptedPrivateKey");
-        }
-
-        SecretKey kek = deriveKey(this.passphrase, HexFormat.of().parseHex(saltHex));
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, kek, new GCMParameterSpec(GCM_TAG_BITS, HexFormat.of().parseHex(ivHex)));
-        try {
-            return cipher.doFinal(HexFormat.of().parseHex(encryptedHex));
-        } catch (AEADBadTagException e) {
-            throw new IllegalStateException(
-                "Wrong passphrase or corrupted keystore: AES-GCM authentication failed", e);
-        }
     }
 
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -402,22 +326,12 @@ public class EthereumWallet {
     }
 
     private Properties loadKeystoreProperties() throws IOException {
-        Properties props = new Properties();
-        try (FileInputStream fis = new FileInputStream(keystoreFile)) {
-            props.load(fis);
-        }
-        return props;
+        return KeystoreCrypto.load(keystoreFile.toPath());
     }
 
     private void storeKeystoreProperties(Properties props) throws IOException {
-        try (FileOutputStream fos = new FileOutputStream(keystoreFile)) {
-            props.store(fos, "Ethereum Validator Wallet - KEEP SECURE! This file identifies this validator.");
-        }
-
-        keystoreFile.setReadable(false, false);
-        keystoreFile.setReadable(true, true);
-        keystoreFile.setWritable(false, false);
-        keystoreFile.setWritable(true, true);
+        KeystoreCrypto.store(keystoreFile.toPath(), props,
+            "Ethereum Validator Wallet - KEEP SECURE! This file identifies this validator.");
     }
 
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

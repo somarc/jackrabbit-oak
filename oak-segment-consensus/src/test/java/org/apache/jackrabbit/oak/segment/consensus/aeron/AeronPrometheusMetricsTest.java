@@ -26,6 +26,8 @@ import java.util.concurrent.ScheduledExecutorService;
 
 import io.aeron.Aeron;
 import io.prometheus.client.CollectorRegistry;
+import org.agrona.BitUtil;
+import org.agrona.BufferUtil;
 import org.agrona.collections.IntObjConsumer;
 import org.agrona.concurrent.AtomicBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -234,8 +236,12 @@ public class AeronPrometheusMetricsTest {
         private boolean throwMetaDataBuffer;
 
         private StubCountersReader(int maxCounterCount) {
-            this(new UnsafeBuffer(new byte[maxCounterCount * METADATA_LENGTH]),
-                new UnsafeBuffer(new byte[maxCounterCount * COUNTER_LENGTH]));
+            // Aligned off-heap like real counters: volatile reads on byte[] fault where array data is not
+            // 8-byte aligned (compact object headers, the JDK 27 default).
+            this(new UnsafeBuffer(BufferUtil.allocateDirectAligned(maxCounterCount * METADATA_LENGTH,
+                    BitUtil.CACHE_LINE_LENGTH)),
+                new UnsafeBuffer(BufferUtil.allocateDirectAligned(maxCounterCount * COUNTER_LENGTH,
+                    BitUtil.CACHE_LINE_LENGTH)));
         }
 
         private StubCountersReader(UnsafeBuffer metaData, UnsafeBuffer values) {
