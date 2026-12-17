@@ -21,7 +21,7 @@ import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
     pid = "org.apache.jackrabbit.oak.segment.http.server.RateLimiterTuningConfig",
-    name = "Oak HTTP Rate Limiter Tuning",
+    name = "Oak Chain - HTTP Rate Limiter",
     description = "Rate-limiter throughput tuning."
 )
 public @interface RateLimiterTuningConfig {

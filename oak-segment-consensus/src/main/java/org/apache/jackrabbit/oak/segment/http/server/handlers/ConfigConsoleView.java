@@ -69,7 +69,7 @@ final class ConfigConsoleView {
             .append("<td class=\"col_Name\"><span class=\"toggle\" aria-hidden=\"true\"></span>")
             .append("<span class=\"bName\">").append(esc(view.name())).append("</span> ")
             .append("<span class=\"symName\">").append(esc(view.pid().pid())).append("</span></td>")
-            .append("<td>").append(view.pid().file() != null ? esc(view.pid().file().getFileName().toString()) : "defaults")
+            .append("<td>").append(view.pid().file() != null ? "file" : "defaults")
             .append("</td><td class=\"num\">").append(view.attributes().size()).append("</td>")
             .append("<td class=\"num").append(changed > 0 ? " hl" : "").append("\">").append(changed).append("</td></tr>\n");
 

@@ -21,7 +21,7 @@ import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
     pid = "org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningConfig",
-    name = "Oak Proposal Queue Tuning",
+    name = "Oak Chain - Proposal Queue",
     description = "Performance and backpressure tuning for the proposal queue and Aeron write flow."
 )
 public @interface ProposalQueueTuningConfig {
