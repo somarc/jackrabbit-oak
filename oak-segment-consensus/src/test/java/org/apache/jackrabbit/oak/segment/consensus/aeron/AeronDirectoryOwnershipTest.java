@@ -225,7 +225,8 @@ public class AeronDirectoryOwnershipTest {
             new AeronClusterLauncher.SessionTimeoutConfig(TimeUnit.MINUTES.toNanos(1), "test"),
             throwable -> { },
             throwable -> { },
-            throwable -> { }
+            throwable -> { },
+            null
         );
     }
 

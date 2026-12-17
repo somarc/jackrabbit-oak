@@ -61,7 +61,8 @@ public class AeronClusterContextFactoryTest {
                 new AeronClusterLauncher.SessionTimeoutConfig(TimeUnit.MINUTES.toNanos(5), "test"),
                 throwable -> { },
                 throwable -> { },
-                throwable -> { }
+                throwable -> { },
+                null
             );
 
             assertEquals(
@@ -101,7 +102,8 @@ public class AeronClusterContextFactoryTest {
             new AeronClusterLauncher.SessionTimeoutConfig(TimeUnit.MINUTES.toNanos(5), "test"),
             throwable -> { },
             throwable -> { },
-            throwable -> { }
+            throwable -> { },
+            null
         );
 
         contexts.consensusModuleContext.terminationHook().run();
@@ -131,7 +133,8 @@ public class AeronClusterContextFactoryTest {
             new AeronClusterLauncher.SessionTimeoutConfig(TimeUnit.MINUTES.toNanos(7), "test"),
             throwable -> { },
             throwable -> { },
-            throwable -> { }
+            throwable -> { },
+            null
         );
 
         assertEquals("aeron-test-dir", contexts.mediaDriverContext.aeronDirectoryName());
@@ -178,7 +181,8 @@ public class AeronClusterContextFactoryTest {
             sessionTimeoutConfig,
             throwable -> { },
             throwable -> { },
-            throwable -> { }
+            throwable -> { },
+            null
         );
 
         assertEquals(1, contexts.consensusModuleContext.clusterMemberId());
@@ -255,7 +259,8 @@ public class AeronClusterContextFactoryTest {
             new AeronClusterLauncher.SessionTimeoutConfig(TimeUnit.MINUTES.toNanos(5), "test"),
             throwable -> { },
             throwable -> { },
-            throwable -> { }
+            throwable -> { },
+            null
         );
     }
 

@@ -18,7 +18,9 @@ package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
 import io.aeron.cluster.client.AeronCluster;
 import io.aeron.cluster.client.EgressListener;
+import io.aeron.security.CredentialsSupplier;
 import org.agrona.concurrent.IdleStrategy;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -65,7 +67,8 @@ final class AeronInternalClusterClientConnector {
     private final ClusterClientFactory clusterClientFactory;
 
     AeronInternalClusterClientConnector() {
-        this(AeronInternalClusterClientConnector::connectCluster);
+        this((aeronDirectoryName, ingressPlan, idleStrategy) -> AeronCluster.connect(
+            clientContext(aeronDirectoryName, ingressPlan, idleStrategy, IngressAuth.configured().credentialsSupplier())));
     }
 
     AeronInternalClusterClientConnector(ClusterClientFactory clusterClientFactory) {
@@ -109,21 +112,21 @@ final class AeronInternalClusterClientConnector {
         return false;
     }
 
-    private static AeronCluster connectCluster(String aeronDirectoryName,
-                                               AeronIngressEndpointPlanner.Plan ingressPlan,
-                                               IdleStrategy idleStrategy) {
+    static AeronCluster.Context clientContext(String aeronDirectoryName,
+                                              AeronIngressEndpointPlanner.Plan ingressPlan,
+                                              IdleStrategy idleStrategy,
+                                              @Nullable CredentialsSupplier credentials) {
         EgressListener egressListener = (clusterSessionId, timestamp, message, header, offset, length) ->
             log.debug("Received egress message from cluster (session: {}, length: {})", clusterSessionId, length);
 
-        return AeronCluster.connect(
-            new AeronCluster.Context()
+        AeronCluster.Context context = new AeronCluster.Context()
                 .aeronDirectoryName(aeronDirectoryName)
                 .ingressChannel("aeron:udp?term-length=128m")
                 .ingressEndpoints(ingressPlan.ingressEndpoints)
                 .egressChannel("aeron:udp?endpoint=" + ingressPlan.clientIp + ":0")
                 .egressListener(egressListener)
                 .idleStrategy(idleStrategy)
-                .errorHandler(e -> log.error("Internal cluster client error", e))
-        );
+                .errorHandler(e -> log.error("Internal cluster client error", e));
+        return credentials != null ? context.credentialsSupplier(credentials) : context;
     }
 }
