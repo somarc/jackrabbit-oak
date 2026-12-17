@@ -26,6 +26,7 @@ import org.apache.jackrabbit.oak.segment.spi.persistence.ManifestFile;
 import org.apache.jackrabbit.oak.segment.spi.persistence.RepositoryLock;
 import org.apache.jackrabbit.oak.segment.spi.persistence.SegmentArchiveManager;
 import org.apache.jackrabbit.oak.segment.spi.persistence.SegmentNodeStorePersistence;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -58,9 +59,19 @@ public class HttpPersistence implements SegmentNodeStorePersistence {
      * @param baseUrl base URL of the remote segment-store endpoint
      */
     public HttpPersistence(String baseUrl) {
+        this(baseUrl, null);
+    }
+
+    /**
+     * Creates a read-only HTTP persistence layer that sends a validator token with every request.
+     *
+     * @param baseUrl base URL of the remote segment-store endpoint
+     * @param authToken the token of the validator at {@code baseUrl}, or {@code null} to send none
+     */
+    public HttpPersistence(String baseUrl, @Nullable String authToken) {
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         this.writeAccessController = new WriteAccessController();
-        this.http2ClientPool = new Http2ClientPool();
+        this.http2ClientPool = new Http2ClientPool(authToken);
         // WriteAccessController is read-only by default for remote stores
         log.info("Initialized HttpPersistence (HTTP/2) for: {}", this.baseUrl);
     }
