@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.consensus.queue;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 
 public record ProposalQueueTuning(long confirmationTimeoutMs,
                            int requiredConfirmations,
@@ -70,117 +71,22 @@ public record ProposalQueueTuning(long confirmationTimeoutMs,
     public static final long DEFAULT_HARD_MAX_PENDING_PROPOSALS = DEFAULT_MAX_PENDING_MESSAGES * 2L;
     public static final String DEFAULT_PAYLOAD_SPILL_DIR = "";
 
-    static ProposalQueueTuning fromSystemProperties() {
-        long confirmationTimeoutMs = Long.getLong(
-            "oak.proposal.confirmation.timeout.ms",
-            DEFAULT_CONFIRMATION_TIMEOUT_MS
-        );
-        long restoreTimeoutMs = Long.getLong(
-            "oak.proposal.restore.timeout.ms",
-            confirmationTimeoutMs
-        );
-        int requiredConfirmations = resolveRequiredConfirmations(readIntProp(
-            "oak.proposal.confirmation.required",
-            DEFAULT_REQUIRED_CONFIRMATIONS,
-            0
-        ));
-        int maxMessageBatch = readIntProp("oak.proposal.batch.max", DEFAULT_MAX_MESSAGE_BATCH, 1);
-        int maxRetryCount = readIntProp("oak.proposal.max.retry.count", DEFAULT_MAX_RETRY_COUNT, 1);
-        int finalizationChunkSize = readIntProp("oak.proposal.finalization.chunk.size", DEFAULT_FINALIZATION_CHUNK_SIZE, 1);
-        long finalizationChunkDelayMs = Long.getLong(
-            "oak.proposal.finalization.chunk.delay.ms",
-            DEFAULT_FINALIZATION_CHUNK_DELAY_MS
-        );
-        int verifierThreads = readIntProp(
-            "oak.proposal.verifier.threads",
-            defaultVerifierThreads(),
-            1
-        );
-        long processedRetentionMs = Long.getLong(
-            "oak.proposal.processed.retention.ms",
-            DEFAULT_PROCESSED_RETENTION_MS
-        );
-        boolean persistenceEnabled = Boolean.parseBoolean(System.getProperty(
-            "oak.proposal.persistence.enabled",
-            String.valueOf(DEFAULT_PERSISTENCE_ENABLED)
-        ));
-        long persistenceFlushIntervalMs = Long.getLong(
-            "oak.proposal.persistence.flush.ms",
-            DEFAULT_PERSISTENCE_FLUSH_INTERVAL_MS
-        );
-        int persistenceFlushBatch = readIntProp(
-            "oak.proposal.persistence.flush.batch",
-            DEFAULT_PERSISTENCE_FLUSH_BATCH,
-            0
-        );
-        long maxPendingMessages = Long.getLong(
-            "oak.consensus.max.pending.messages",
-            DEFAULT_MAX_PENDING_MESSAGES
-        );
-        long backpressureTimeoutMs = Long.getLong(
-            "oak.consensus.backpressure.timeout.ms",
-            DEFAULT_BACKPRESSURE_TIMEOUT_MS
-        );
-        long backpressureParkNanos = Long.getLong(
-            "oak.consensus.backpressure.park.nanos",
-            DEFAULT_BACKPRESSURE_PARK_NANOS
-        );
-        long counterRotationIntervalMs = Long.getLong(
-            "oak.proposal.counter.rotation.ms",
-            DEFAULT_COUNTER_ROTATION_INTERVAL_MS
-        );
-        AdaptiveReleaseMode releaseMode = AdaptiveReleaseMode.fromValue(
-            System.getProperty("oak.proposal.release.mode", DEFAULT_RELEASE_MODE)
-        );
-        boolean validatorHostedBinaryUploadEnabled = Boolean.parseBoolean(System.getProperty(
-            "oak.proposal.validator.binary.upload.enabled",
-            String.valueOf(DEFAULT_VALIDATOR_HOSTED_BINARY_UPLOAD_ENABLED)
-        ));
-        long payloadInlineMaxBytes = Long.getLong(
-            "oak.proposal.payload.inline.max.bytes",
-            DEFAULT_PAYLOAD_INLINE_MAX_BYTES
-        );
-        long payloadSpillSoftPending = Long.getLong(
-            "oak.proposal.payload.spill.soft.pending",
-            maxPendingMessages
-        );
-        long payloadSpillMaxBytes = Long.getLong(
-            "oak.proposal.payload.spill.max.bytes",
-            DEFAULT_PAYLOAD_SPILL_MAX_BYTES
-        );
-        long hardMaxPendingProposals = Long.getLong(
-            "oak.proposal.hard.max.pending",
-            Math.max(DEFAULT_HARD_MAX_PENDING_PROPOSALS, maxPendingMessages)
-        );
-        String payloadSpillDir = System.getProperty(
-            "oak.proposal.payload.spill.dir",
-            DEFAULT_PAYLOAD_SPILL_DIR
-        );
-        return new ProposalQueueTuning(
-            confirmationTimeoutMs,
-            requiredConfirmations,
-            restoreTimeoutMs,
-            maxMessageBatch,
-            maxRetryCount,
-            finalizationChunkSize,
-            clampLong(finalizationChunkDelayMs, 0L),
-            verifierThreads,
-            processedRetentionMs,
-            persistenceEnabled,
-            persistenceFlushIntervalMs,
-            persistenceFlushBatch,
-            maxPendingMessages,
-            backpressureTimeoutMs,
-            backpressureParkNanos,
-            counterRotationIntervalMs,
-            releaseMode,
-            validatorHostedBinaryUploadEnabled,
-            clampLong(payloadInlineMaxBytes, 0L),
-            clampLong(payloadSpillSoftPending, 1L),
-            clampLong(payloadSpillMaxBytes, 1L),
-            clampLong(hardMaxPendingProposals, 1L),
-            payloadSpillDir
-        );
+    private record Cached(ValidatorConfiguration configuration, BlockchainConfig blockchain, ProposalQueueTuning tuning) {
+    }
+
+    private static volatile Cached cached;
+
+    /** The tuning of the current configuration, derived once per configuration and payment mode. */
+    static ProposalQueueTuning current() {
+        ValidatorConfiguration configuration = ValidatorConfiguration.current();
+        BlockchainConfig blockchain = BlockchainConfig.getInstance();
+        Cached current = cached;
+        if (current == null || current.configuration() != configuration || current.blockchain() != blockchain) {
+            current = new Cached(configuration, blockchain,
+                fromConfig(configuration.get(ProposalQueueTuningConfig.class)));
+            cached = current;
+        }
+        return current.tuning();
     }
 
     static ProposalQueueTuning fromConfig(ProposalQueueTuningConfig config) {
@@ -225,11 +131,6 @@ public record ProposalQueueTuning(long confirmationTimeoutMs,
         return configured > 0
             ? configured
             : BlockchainConfig.getInstance().getMode().getDefaultRequiredConfirmations();
-    }
-
-    private static int readIntProp(String key, int defaultValue, int minValue) {
-        int value = Integer.getInteger(key, defaultValue);
-        return clampInt(value, minValue);
     }
 
     private static int clampInt(int value, int minValue) {

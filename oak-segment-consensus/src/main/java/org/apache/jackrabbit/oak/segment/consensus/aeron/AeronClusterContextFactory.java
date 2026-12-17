@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import java.io.File;
 import java.util.List;
 import java.util.function.Consumer;
@@ -49,7 +50,6 @@ final class AeronClusterContextFactory {
      */
     static final int APP_VERSION = SemanticVersion.compose(2, 0, 0);
 
-    private static final String MAX_CONCURRENT_SESSIONS_PROPERTY = "oak.cluster.max.concurrent.sessions";
 
     static LaunchContexts create(int nodeId,
                                  File baseDir,
@@ -120,7 +120,7 @@ final class AeronClusterContextFactory {
             consensusModuleContext.authenticatorSupplier(ingressAuthenticator);
         }
 
-        int maxConcurrentSessions = Integer.getInteger(MAX_CONCURRENT_SESSIONS_PROPERTY, 0);
+        int maxConcurrentSessions = ValidatorConfiguration.current().get(AeronClusterConfig.class).maxConcurrentSessions();
         if (maxConcurrentSessions > 0) {
             consensusModuleContext.maxConcurrentSessions(maxConcurrentSessions);
         }

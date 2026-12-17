@@ -27,6 +27,8 @@ import io.aeron.driver.MaxMulticastFlowControl;
 import io.aeron.driver.media.UdpChannel;
 import org.agrona.SemanticVersion;
 import org.agrona.concurrent.ShutdownSignalBarrier;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.junit.Rule;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -38,48 +40,46 @@ import static org.mockito.Mockito.mock;
 
 public class AeronClusterContextFactoryTest {
 
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
+
     @Test
     public void createUsesConfiguredClusterBasePort() {
-        String previous = System.getProperty(AeronClusterTopology.PORT_BASE_PROPERTY);
-        System.setProperty(AeronClusterTopology.PORT_BASE_PROPERTY, "9400");
-        try {
-            ClusteredService clusteredService = mock(ClusteredService.class);
-            AeronClusterContextFactory.LaunchContexts contexts = AeronClusterContextFactory.create(
-                1,
-                new File("target/aeron-context-factory"),
-                clusteredService,
-                "aeron-test-dir",
-                "172.20.1.8",
-                Arrays.asList("172.20.1.5", "peer-1", "172.20.1.8"),
-                mock(ShutdownSignalBarrier.class),
-                component -> { },
-                16384,
-                16384,
-                65536,
-                60000,
-                524288,
-                new AeronClusterLauncher.SessionTimeoutConfig(TimeUnit.MINUTES.toNanos(5), "test"),
-                throwable -> { },
-                throwable -> { },
-                throwable -> { },
-                null
-            );
+        config.set(AeronClusterConfig.class, "basePort", 9400);
+        ClusteredService clusteredService = mock(ClusteredService.class);
+        AeronClusterContextFactory.LaunchContexts contexts = AeronClusterContextFactory.create(
+            1,
+            new File("target/aeron-context-factory"),
+            clusteredService,
+            "aeron-test-dir",
+            "172.20.1.8",
+            Arrays.asList("172.20.1.5", "peer-1", "172.20.1.8"),
+            mock(ShutdownSignalBarrier.class),
+            component -> { },
+            16384,
+            16384,
+            65536,
+            60000,
+            524288,
+            new AeronClusterLauncher.SessionTimeoutConfig(TimeUnit.MINUTES.toNanos(5), "test"),
+            throwable -> { },
+            throwable -> { },
+            throwable -> { },
+            null
+        );
 
-            assertEquals(
-                "1,peer-1:9502,peer-1:9503,peer-1:9504,peer-1:9505,peer-1:9501",
-                contexts.consensusModuleContext.clusterMembers().split("\\|")[1]
-            );
-            assertEquals(
-                AeronClusterTopology.consensusLogChannel(9400, 1, "172.20.1.8", 524288),
-                contexts.consensusModuleContext.logChannel()
-            );
-            assertEquals(
-                AeronClusterTopology.archiveControlChannel(9400, 1, "172.20.1.8", 524288),
-                contexts.archiveContext.controlChannel()
-            );
-        } finally {
-            restorePortBase(previous);
-        }
+        assertEquals(
+            "1,peer-1:9502,peer-1:9503,peer-1:9504,peer-1:9505,peer-1:9501",
+            contexts.consensusModuleContext.clusterMembers().split("\\|")[1]
+        );
+        assertEquals(
+            AeronClusterTopology.consensusLogChannel(9400, 1, "172.20.1.8", 524288),
+            contexts.consensusModuleContext.logChannel()
+        );
+        assertEquals(
+            AeronClusterTopology.archiveControlChannel(9400, 1, "172.20.1.8", 524288),
+            contexts.archiveContext.controlChannel()
+        );
     }
 
     @Test
@@ -262,13 +262,5 @@ public class AeronClusterContextFactoryTest {
             throwable -> { },
             null
         );
-    }
-
-    private static void restorePortBase(String previous) {
-        if (previous == null) {
-            System.clearProperty(AeronClusterTopology.PORT_BASE_PROPERTY);
-        } else {
-            System.setProperty(AeronClusterTopology.PORT_BASE_PROPERTY, previous);
-        }
     }
 }

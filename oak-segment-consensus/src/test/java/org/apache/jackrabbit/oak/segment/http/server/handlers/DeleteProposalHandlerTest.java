@@ -18,6 +18,8 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueManagerOptimized;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
@@ -28,6 +30,7 @@ import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
 import org.apache.jackrabbit.oak.spi.commit.EmptyHook;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
 import org.junit.After;
+import org.junit.Rule;
 import org.junit.Test;
 import org.web3j.crypto.Credentials;
 import org.web3j.crypto.Sign;
@@ -53,6 +56,9 @@ import static org.mockito.Mockito.when;
 
 public class DeleteProposalHandlerTest {
 
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
+
     private static final String VALID_WALLET = "0x1234567890abcdef1234567890abcdef12345678";
     private static final String OTHER_WALLET = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd";
     private static final String VALID_SIGNATURE = "0xabcdef12";
@@ -64,7 +70,6 @@ public class DeleteProposalHandlerTest {
 
     @After
     public void tearDown() {
-        System.clearProperty("oak.blockchain.mode");
         org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
     }
 
@@ -251,7 +256,7 @@ public class DeleteProposalHandlerTest {
 
     @Test
     public void testHandleDeleteProposalRejectsMissingProposalIdInMockMode() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
 
         MemoryNodeStore nodeStore = new MemoryNodeStore();
@@ -277,7 +282,7 @@ public class DeleteProposalHandlerTest {
 
     @Test
     public void testHandleDeleteProposalRejectsMissingProposalIdInChainBackedMode() throws Exception {
-        System.setProperty("oak.blockchain.mode", "sepolia");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
         org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
 
         MemoryNodeStore nodeStore = new MemoryNodeStore();
@@ -303,7 +308,7 @@ public class DeleteProposalHandlerTest {
 
     @Test
     public void testHandleDeleteProposalRejectsWhenFullVerificationUnavailable() throws Exception {
-        System.setProperty("oak.blockchain.mode", "sepolia");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
         org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
 
         MemoryNodeStore nodeStore = new MemoryNodeStore();
@@ -331,7 +336,7 @@ public class DeleteProposalHandlerTest {
 
     @Test
     public void testHandleDeleteProposalQueuesChainBackedDeleteWithClientProposalId() throws Exception {
-        System.setProperty("oak.blockchain.mode", "sepolia");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
         org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
 
         String proposalId = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -369,7 +374,7 @@ public class DeleteProposalHandlerTest {
 
     @Test
     public void testHandleDeleteProposalRejectsChainBackedDeleteNotSignedOverContentPath() throws Exception {
-        System.setProperty("oak.blockchain.mode", "sepolia");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
         org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
 
         Credentials credentials = Credentials.create(TEST_PRIVATE_KEY);
@@ -493,7 +498,7 @@ public class DeleteProposalHandlerTest {
 
     @Test
     public void resendOfAnAppliedDeleteIsRefusedBeforeQueueing() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
         MemoryNodeStore nodeStore = new MemoryNodeStore();
         String contentPath = seedContent(nodeStore, VALID_WALLET);

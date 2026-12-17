@@ -18,18 +18,20 @@ package org.apache.jackrabbit.oak.segment.consensus.server;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterService;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.leader.ValidatorRole;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.SegmentHttpServer;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
-import org.junit.After;
+import org.junit.Rule;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -42,21 +44,13 @@ import static org.mockito.Mockito.when;
 
 public class ConsensusStartupCoordinatorTest {
 
-    private static final String PROP_CONSENSUS_ENABLED = "consensus.enabled";
-    private static final String PROP_CONSENSUS_PEERS = "consensus.peers";
+    @Rule
+    public final ValidatorConfigurationRule rule = new ValidatorConfigurationRule();
 
     private final ConsensusStartupCoordinator coordinator = new ConsensusStartupCoordinator();
 
-    @After
-    public void tearDown() {
-        System.clearProperty(PROP_CONSENSUS_ENABLED);
-        System.clearProperty(PROP_CONSENSUS_PEERS);
-    }
-
     @Test
     public void testInitializeStartsClusterAndConsensusServicesWhenEnabled() throws Exception {
-        System.setProperty(PROP_CONSENSUS_ENABLED, "true");
-
         TestContext testContext = newTestContext();
         AeronClusterConfig config = mock(AeronClusterConfig.class);
         when(config.enabled()).thenReturn(true);
@@ -126,16 +120,11 @@ public class ConsensusStartupCoordinatorTest {
 
     @Test
     public void testInitializeBuildsStandaloneServiceWhenCurrentServiceMissing() throws Exception {
-        System.setProperty(PROP_CONSENSUS_ENABLED, "true");
-        System.setProperty(PROP_CONSENSUS_PEERS, "http://validator-1:8090,http://validator-2:8090");
+        rule.set(AeronClusterConfig.class, "enabled", true);
+        rule.set(AeronClusterConfig.class, "selfUrl", "http://validator-0:8090");
+        rule.set(AeronClusterConfig.class, "peerUrls", List.of("http://validator-1:8090", "http://validator-2:8090"));
 
         TestContext testContext = newTestContext();
-        AeronClusterConfig config = mock(AeronClusterConfig.class);
-        when(config.enabled()).thenReturn(true);
-        when(config.selfUrl()).thenReturn("http://validator-0:8090");
-        when(config.peerUrls()).thenReturn(new String[0]);
-        when(config.observeElections()).thenReturn(false);
-        when(config.logClusterStateDetails()).thenReturn(false);
 
         AeronClusterService clusterService = mock(AeronClusterService.class);
         when(testContext.componentFactory.createAeronClusterService()).thenReturn(clusterService);
@@ -173,7 +162,7 @@ public class ConsensusStartupCoordinatorTest {
                 null,
                 testContext.componentFactory,
                 "0xcluster",
-                config
+                null
             )
         );
 
@@ -184,14 +173,11 @@ public class ConsensusStartupCoordinatorTest {
 
     @Test
     public void testInitializeReturnsDisabledWhenAeronConfigDisabled() throws Exception {
-        System.setProperty(PROP_CONSENSUS_ENABLED, "true");
-        System.setProperty(PROP_CONSENSUS_PEERS, "http://validator-1:8090");
+        rule.set(AeronClusterConfig.class, "enabled", false);
+        rule.set(AeronClusterConfig.class, "selfUrl", "http://validator-0:8090");
+        rule.set(AeronClusterConfig.class, "peerUrls", List.of("http://validator-1:8090"));
 
         TestContext testContext = newTestContext();
-        AeronClusterConfig config = mock(AeronClusterConfig.class);
-        when(config.enabled()).thenReturn(false);
-        when(config.selfUrl()).thenReturn("http://validator-0:8090");
-        when(config.peerUrls()).thenReturn(new String[0]);
 
         ConsensusStartupCoordinator.StartupOutcome outcome = coordinator.initialize(
             new ConsensusStartupCoordinator.StartupContext(
@@ -205,7 +191,7 @@ public class ConsensusStartupCoordinatorTest {
                 null,
                 testContext.componentFactory,
                 "0xcluster",
-                config
+                null
             )
         );
 

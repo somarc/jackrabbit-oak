@@ -18,6 +18,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.security;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
 import org.bouncycastle.jce.interfaces.ECPublicKey;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.slf4j.Logger;
@@ -48,9 +49,9 @@ import java.util.Properties;
  *
  * Key storage modes:
  * - Encrypted (recommended): AES-256-GCM with PBKDF2WithHmacSHA256 key derivation (600,000
- *   iterations for new files; each file's stored count is honoured). Enable by setting the
- *   VALIDATOR_WALLET_PASSPHRASE environment variable or
- *   the {@code validator.wallet.passphrase} system property before starting the validator.
+ *   iterations for new files; each file's stored count is honoured). Enable by setting
+ *   {@code wallet.passphrase} of {@link NodeRuntimeTuningConfig}, for example to
+ *   {@code $[env:VALIDATOR_WALLET_PASSPHRASE]}, before starting the validator.
  *   Existing plaintext keystores are auto-migrated to encrypted format on first load with a
  *   passphrase set.
  * - Plaintext (dev/test only): private key stored as hex. A warning is logged at startup.
@@ -59,7 +60,7 @@ import java.util.Properties;
  *   1. Call {@link #rotatePassphrase(String)} with the new passphrase. The private key is
  *      unchanged; only the key-encryption key (KEK) is re-derived and the ciphertext is
  *      re-written atomically.
- *   2. Update the VALIDATOR_WALLET_PASSPHRASE environment variable before the next node
+ *   2. Update the configured passphrase before the next node
  *      restart. The in-memory wallet object already uses the new passphrase.
  *   3. Verify the next startup succeeds before discarding the old passphrase.
  *
@@ -99,8 +100,7 @@ public class EthereumWallet {
 
     /**
      * Create or load an Ethereum wallet from the specified keystore file.
-     * Passphrase is read from the VALIDATOR_WALLET_PASSPHRASE environment variable
-     * or the {@code validator.wallet.passphrase} system property.
+     * The passphrase is {@code wallet.passphrase} of {@link NodeRuntimeTuningConfig}.
      *
      * @param keystorePath Path to the keystore file (e.g., /var/oak-chain/validator-keystore.properties)
      * @throws Exception if key generation or loading fails
@@ -146,8 +146,8 @@ public class EthereumWallet {
      * Re-encrypt the stored private key with a new passphrase.
      *
      * The private key itself is unchanged; only the key-encryption key (KEK) is
-     * re-derived and the ciphertext is rewritten. After rotation, update the
-     * VALIDATOR_WALLET_PASSPHRASE environment variable before the next node restart.
+     * re-derived and the ciphertext is rewritten. After rotation, update the configured
+     * {@code wallet.passphrase} before the next node restart.
      *
      * @param newPassphraseStr the new passphrase; must not be null or empty
      * @throws IllegalArgumentException if newPassphraseStr is null or empty
@@ -215,7 +215,7 @@ public class EthereumWallet {
             props.setProperty(WALLET_FORMAT_PROPERTY, WALLET_FORMAT_PLAINTEXT);
             props.setProperty("privateKey", HexFormat.of().formatHex(kp.getPrivate().getEncoded()));
             log.warn("🔓 Keystore stored WITHOUT passphrase encryption. " +
-                "Set VALIDATOR_WALLET_PASSPHRASE to enable encryption at rest.");
+                "Set wallet.passphrase, for example to $[env:VALIDATOR_WALLET_PASSPHRASE], to enable encryption at rest.");
         }
 
         storeKeystoreProperties(props);
@@ -237,7 +237,7 @@ public class EthereumWallet {
             if (this.passphrase == null) {
                 throw new IllegalStateException(
                     "Keystore is encrypted but no passphrase provided. " +
-                    "Set VALIDATOR_WALLET_PASSPHRASE environment variable.");
+                    "Set wallet.passphrase, for example to $[env:VALIDATOR_WALLET_PASSPHRASE].");
             }
             privateKeyBytes = KeystoreCrypto.open(props, ENCRYPTED_PRIVATE_KEY_PROPERTY, this.passphrase);
         } else {

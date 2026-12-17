@@ -27,7 +27,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.FileStoreFlushTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,8 +58,9 @@ public final class FileStoreFlushService implements AutoCloseable {
 
     public FileStoreFlushService(FileStore fileStore) {
         this.fileStore = fileStore;
-        this.flushIntervalMs = RuntimeConfigValueResolver.readLong("oak.filestore.flush.ms", DEFAULT_FLUSH_INTERVAL_MS);
-        this.flushBatch = RuntimeConfigValueResolver.readInt("oak.filestore.flush.batch", DEFAULT_FLUSH_BATCH);
+        FileStoreFlushTuningConfig config = ValidatorConfiguration.current().get(FileStoreFlushTuningConfig.class);
+        this.flushIntervalMs = config.flush_interval_ms();
+        this.flushBatch = config.flush_batch();
 
         if (isAsyncEnabled()) {
             this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {

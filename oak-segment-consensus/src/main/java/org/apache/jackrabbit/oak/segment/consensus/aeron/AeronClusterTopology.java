@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import io.aeron.ChannelUriStringBuilder;
 import io.aeron.CommonContext;
 
@@ -23,7 +24,6 @@ import java.util.List;
 
 public final class AeronClusterTopology {
 
-    static final String PORT_BASE_PROPERTY = "aeron.cluster.basePort";
     public static final int DEFAULT_PORT_BASE = 9000;
     private static final int PORTS_PER_NODE = 100;
     private static final int ARCHIVE_CONTROL_PORT_OFFSET = 1;
@@ -37,7 +37,7 @@ public final class AeronClusterTopology {
     }
 
     static int getPortBase() {
-        return Integer.getInteger(PORT_BASE_PROPERTY, DEFAULT_PORT_BASE);
+        return ValidatorConfiguration.current().get(AeronClusterConfig.class).basePort();
     }
 
     static int calculatePort(int nodeId, int offset) {

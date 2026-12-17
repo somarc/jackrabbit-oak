@@ -16,13 +16,15 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.queue;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.eth.BeaconChainClient;
 import org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker;
 import org.apache.jackrabbit.oak.segment.consensus.evm.EvmBridge;
 import org.apache.jackrabbit.oak.segment.consensus.evm.PaymentProof;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueueTestSupport.NoopRaftAppendCallback;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
-import org.junit.After;
+import org.junit.Rule;
 import org.junit.Test;
 import org.web3j.crypto.Credentials;
 import org.web3j.crypto.Sign;
@@ -45,11 +47,8 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
     private static final String WALLET = "0x1234567890abcdef1234567890abcdef12345678";
     private static final String WALLET_ROOT = "/oak-chain/12/34/56/" + WALLET;
 
-    @After
-    public void tearDown() {
-        System.clearProperty("oak.blockchain.mode");
-        org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void testVerifierRejectsNonMockProposalIdThatIsNotBytes32() throws Exception {
@@ -217,7 +216,7 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
         return builder.toString();
     }
 
-    private static void assertSignatureCheckpointPasses(String proposalId, PaymentProof.ProposalKind kind,
+    private void assertSignatureCheckpointPasses(String proposalId, PaymentProof.ProposalKind kind,
                                                         QueueAction enqueue) throws Exception {
         runChainBackedVerification(proposalId, signedProof(proposalId, kind), queueManager -> {
             enqueue.run(queueManager);
@@ -226,7 +225,7 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
         });
     }
 
-    private static void assertSignatureCheckpointRejects(String proposalId, PaymentProof.ProposalKind kind,
+    private void assertSignatureCheckpointRejects(String proposalId, PaymentProof.ProposalKind kind,
                                                          QueueAction enqueue) throws Exception {
         runChainBackedVerification(proposalId, signedProof(proposalId, kind), queueManager -> {
             enqueue.run(queueManager);
@@ -240,10 +239,9 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
     }
 
     /** Runs {@code scenario} against a started chain-backed (sepolia) queue whose bridge returns {@code proof}. */
-    private static EvmBridge runChainBackedVerification(String proposalId, PaymentProof proof,
+    private EvmBridge runChainBackedVerification(String proposalId, PaymentProof proof,
                                                         QueueAction scenario) throws Exception {
-        System.setProperty("oak.blockchain.mode", "sepolia");
-        org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
 
         EvmBridge evmBridge = mock(EvmBridge.class);
         when(evmBridge.getContractAddress()).thenReturn(CONTRACT);
@@ -271,7 +269,7 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
     }
 
     /** Queues one proposal against {@code proof} and asserts it is rejected for every given reason fragment. */
-    private static void assertChainBackedRejection(String proposalId, PaymentProof proof, QueueAction enqueue,
+    private void assertChainBackedRejection(String proposalId, PaymentProof proof, QueueAction enqueue,
                                                    String... reasonFragments) throws Exception {
         runChainBackedVerification(proposalId, proof, queueManager -> {
             enqueue.run(queueManager);

@@ -26,6 +26,7 @@ import io.aeron.driver.MediaDriver;
 import io.aeron.driver.Configuration;
 import io.aeron.driver.exceptions.ActiveDriverException;
 import io.aeron.exceptions.DriverTimeoutException;
+import org.apache.jackrabbit.oak.segment.consensus.config.ConfigProxy;
 import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
@@ -38,6 +39,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -58,88 +60,74 @@ public class AeronClusterLauncherTest {
 
     @After
     public void clearProperties() {
-        System.clearProperty("oak.cluster.environment");
-        System.clearProperty("oak.cluster.session.timeout.minutes");
-        System.clearProperty("oak.cluster.session.timeout.seconds");
-        System.clearProperty("aeron.socket.so_sndbuf");
-        System.clearProperty("aeron.socket.so_rcvbuf");
         System.clearProperty("aeron.rcv.initial.window.length");
     }
 
     @Test
     public void defaultReceiveBufferMatchesInitialWindow() {
-        System.clearProperty("aeron.socket.so_rcvbuf");
-        assertEquals(Configuration.initialWindowLength(), AeronClusterLauncher.resolveSocketReceiveBufferLength());
+        assertEquals(Configuration.initialWindowLength(),
+            AeronClusterLauncher.resolveSocketReceiveBufferLength(ConfigProxy.defaults(AeronClusterConfig.class)));
     }
 
     @Test
     public void configuredInitialWindowDeterminesDefaultReceiveBuffer() {
-        System.clearProperty("aeron.socket.so_rcvbuf");
         System.setProperty("aeron.rcv.initial.window.length", "16384");
-        assertEquals(16384, AeronClusterLauncher.resolveSocketReceiveBufferLength());
+        assertEquals(16384,
+            AeronClusterLauncher.resolveSocketReceiveBufferLength(ConfigProxy.defaults(AeronClusterConfig.class)));
     }
 
     @Test
     public void explicitReceiveBufferIsNotSilentlyChanged() {
-        System.setProperty("aeron.socket.so_rcvbuf", "262144");
-        assertEquals(262144, AeronClusterLauncher.resolveSocketReceiveBufferLength());
-
-        System.setProperty("aeron.socket.so_rcvbuf", "16384");
-        assertEquals(16384, AeronClusterLauncher.resolveSocketReceiveBufferLength());
+        assertEquals(262144, AeronClusterLauncher.resolveSocketReceiveBufferLength(
+            aeronConfig("socketReceiveBufferBytes", 262144)));
+        assertEquals(16384, AeronClusterLauncher.resolveSocketReceiveBufferLength(
+            aeronConfig("socketReceiveBufferBytes", 16384)));
     }
 
     @Test
-    public void secondsPropertyWinsOverMinutes() {
-        System.setProperty("oak.cluster.session.timeout.seconds", "15");
-        System.setProperty("oak.cluster.session.timeout.minutes", "7");
-
-        AeronClusterLauncher.SessionTimeoutConfig config = AeronClusterLauncher.resolveSessionTimeoutConfig();
+    public void configuredSecondsAreUsed() {
+        AeronClusterLauncher.SessionTimeoutConfig config =
+            AeronClusterLauncher.resolveSessionTimeoutConfig(aeronConfig("sessionTimeoutSeconds", 15));
 
         assertEquals(TimeUnit.SECONDS.toNanos(15), config.timeoutNs);
-        assertEquals("oak.cluster.session.timeout.seconds", config.source);
-    }
-
-    @Test
-    public void minutesPropertyIsStillHonoured() {
-        System.setProperty("oak.cluster.session.timeout.minutes", "7");
-
-        AeronClusterLauncher.SessionTimeoutConfig config = AeronClusterLauncher.resolveSessionTimeoutConfig();
-
-        assertEquals(TimeUnit.MINUTES.toNanos(7), config.timeoutNs);
-        assertEquals("oak.cluster.session.timeout.minutes", config.source);
+        assertEquals("config", config.source);
     }
 
     @Test
     public void defaultIsThirtySecondsWhateverTheEnvironment() {
         for (String environment : new String[] {"dev", "staging", "prod", "custom"}) {
-            System.setProperty("oak.cluster.environment", environment);
-
-            AeronClusterLauncher.SessionTimeoutConfig config = AeronClusterLauncher.resolveSessionTimeoutConfig();
+            AeronClusterLauncher.SessionTimeoutConfig config =
+                AeronClusterLauncher.resolveSessionTimeoutConfig(aeronConfig("clusterEnvironment", environment));
 
             assertEquals(environment, TimeUnit.SECONDS.toNanos(30), config.timeoutNs);
+            assertEquals(environment, "config", config.source);
+        }
+    }
+
+    @Test
+    public void invalidValuesAreRejectedAndNonPositiveFallBackToTheDefault() {
+        try {
+            aeronConfig("sessionTimeoutSeconds", "nope");
+            fail("a malformed session timeout must be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("sessionTimeoutSeconds"));
+        }
+
+        for (int seconds : new int[] {0, -5}) {
+            AeronClusterLauncher.SessionTimeoutConfig config =
+                AeronClusterLauncher.resolveSessionTimeoutConfig(aeronConfig("sessionTimeoutSeconds", seconds));
+            assertEquals(TimeUnit.SECONDS.toNanos(30), config.timeoutNs);
             assertEquals("default", config.source);
         }
     }
 
     @Test
-    public void invalidValuesFallThroughToTheNextSource() {
-        System.setProperty("oak.cluster.session.timeout.seconds", "nope");
-        System.setProperty("oak.cluster.session.timeout.minutes", "3");
-        assertEquals(TimeUnit.MINUTES.toNanos(3), AeronClusterLauncher.resolveSessionTimeoutConfig().timeoutNs);
-
-        System.setProperty("oak.cluster.session.timeout.minutes", "0");
-        assertEquals(TimeUnit.SECONDS.toNanos(30), AeronClusterLauncher.resolveSessionTimeoutConfig().timeoutNs);
-    }
-
-    @Test
     public void resolvedTimeoutReachesTheConsensusModuleContext() {
-        System.setProperty("oak.cluster.session.timeout.seconds", "12");
-
         AeronClusterContextFactory.LaunchContexts contexts = AeronClusterContextFactory.create(
             0, new File("target/aeron-session-timeout"), mock(ClusteredService.class), "aeron-test-dir",
             "127.0.0.1", List.of("127.0.0.1"), mock(org.agrona.concurrent.ShutdownSignalBarrier.class),
             component -> { }, 131072, 131072, 65536, 10_000, 65536,
-            AeronClusterLauncher.resolveSessionTimeoutConfig(),
+            AeronClusterLauncher.resolveSessionTimeoutConfig(aeronConfig("sessionTimeoutSeconds", 12)),
             throwable -> { }, throwable -> { }, throwable -> { }, null);
 
         assertEquals(TimeUnit.SECONDS.toNanos(12), contexts.consensusModuleContext.sessionTimeoutNs());
@@ -147,21 +135,20 @@ public class AeronClusterLauncherTest {
     }
 
     @Test
-    public void helperMethodsHandleBlankAndInvalidValues() throws Exception {
-        assertNull(invokeParsePositiveInt(null));
-        assertNull(invokeParsePositiveInt(" "));
-        assertNull(invokeParsePositiveInt("-1"));
-        assertNull(invokeParsePositiveInt("nope"));
-        assertEquals(Integer.valueOf(3), invokeParsePositiveInt("3"));
+    public void helperMethodsHandleNonPositiveAndInvalidValues() throws Exception {
+        assertEquals(16, invokePositiveOr(0, 16));
+        assertEquals(16, invokePositiveOr(-1, 16));
+        assertEquals(32, invokePositiveOr(32, 16));
 
-        System.clearProperty("aeron.socket.so_sndbuf");
-        assertEquals(16, invokeGetPositiveIntProperty("aeron.socket.so_sndbuf", 16));
-
-        System.setProperty("aeron.socket.so_sndbuf", "bad");
-        assertEquals(16, invokeGetPositiveIntProperty("aeron.socket.so_sndbuf", 16));
-
-        System.setProperty("aeron.socket.so_sndbuf", "32");
-        assertEquals(32, invokeGetPositiveIntProperty("aeron.socket.so_sndbuf", 16));
+        try {
+            aeronConfig("socketSendBufferBytes", "bad");
+            fail("a malformed socket send buffer must be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("socketSendBufferBytes"));
+        }
+        assertEquals(AeronClusterLauncher.DEFAULT_SOCKET_SNDBUF_BYTES,
+            ConfigProxy.defaults(AeronClusterConfig.class).socketSendBufferBytes());
+        assertEquals(32, aeronConfig("socketSendBufferBytes", "32").socketSendBufferBytes());
     }
 
     @Test
@@ -503,10 +490,8 @@ public class AeronClusterLauncherTest {
         assertTrue(original.clusteredServiceContext != attempts.get(0));
     }
 
-    private static Integer invokeParsePositiveInt(String value) throws Exception {
-        Method method = AeronClusterLauncher.class.getDeclaredMethod("parsePositiveInt", String.class);
-        method.setAccessible(true);
-        return (Integer) method.invoke(null, value);
+    private static AeronClusterConfig aeronConfig(String property, Object value) {
+        return ConfigProxy.of(AeronClusterConfig.class, Map.of(property, value));
     }
 
     private static AeronClusterLauncher newLauncher(AeronClusterLauncher.LaunchInvoker launchInvoker) {
@@ -546,10 +531,10 @@ public class AeronClusterLauncherTest {
         );
     }
 
-    private static int invokeGetPositiveIntProperty(String key, int defaultValue) throws Exception {
-        Method method = AeronClusterLauncher.class.getDeclaredMethod("getPositiveIntProperty", String.class, int.class);
+    private static int invokePositiveOr(int configured, int defaultValue) throws Exception {
+        Method method = AeronClusterLauncher.class.getDeclaredMethod("positiveOr", int.class, int.class);
         method.setAccessible(true);
-        return (Integer) method.invoke(null, key, defaultValue);
+        return (Integer) method.invoke(null, configured, defaultValue);
     }
 
     private static String invokeGetHostname(AeronClusterLauncher launcher) throws Exception {

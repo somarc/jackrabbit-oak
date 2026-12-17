@@ -16,7 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,19 +25,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.jackrabbit.oak.segment.http.server.util.ApiErrorUtil;
 import java.io.IOException;
-import java.util.Locale;
 
 /**
  * Simple token-based authentication validator for validator HTTP endpoints.
  * 
- * <p>Token can be configured via:
- * <ul>
- *   <li>System property: {@code oak.validator.auth.token}</li>
- *   <li>Environment variable: {@code OAK_VALIDATOR_AUTH_TOKEN}</li>
- * </ul>
- * 
- * <p>A validator without a token refuses to start unless {@code oak.validator.auth.required}
- * ({@code OAK_VALIDATOR_AUTH_REQUIRED}) is {@code false}, which turns authentication off.
+ * <p>The token is {@code auth.token} of {@link TokenAuthTuningConfig}, usually
+ * {@code $[env:OAK_VALIDATOR_AUTH_TOKEN]}. A validator without a token refuses to start unless
+ * {@code auth.required} is {@code false}, which turns authentication off.
  * Clients send the token in the {@code Authorization} header, as the token itself or as
  * {@code Bearer <token>}.
  */
@@ -44,20 +39,6 @@ public class AuthTokenValidator {
     
     private static final Logger log = LoggerFactory.getLogger(AuthTokenValidator.class);
     
-    /**
-     * System property name for auth token.
-     */
-    public static final String TOKEN_PROPERTY_NAME = "oak.validator.auth.token";
-    
-    /**
-     * Environment variable name for auth token.
-     */
-    public static final String TOKEN_ENV_VAR_NAME = "OAK_VALIDATOR_AUTH_TOKEN";
-
-    public static final String REQUIRED_PROPERTY_NAME = "oak.validator.auth.required";
-
-    public static final String REQUIRED_ENV_VAR_NAME = "OAK_VALIDATOR_AUTH_REQUIRED";
-
     private static final String BEARER_PREFIX = "Bearer ";
     
     /**
@@ -69,49 +50,33 @@ public class AuthTokenValidator {
     private final boolean authEnabled;
     
     /**
-     * Initialize the auth token validator from the system property or environment variable.
+     * Initialize the auth token validator from {@link TokenAuthTuningConfig}.
      *
      * @throws IllegalStateException if no token is configured and authentication is required
-     * @throws IllegalArgumentException if {@code oak.validator.auth.required} is not true or false
      */
     public AuthTokenValidator() {
-        boolean required = isRequired();
-        String token = RuntimeConfigValueResolver.readString(TOKEN_PROPERTY_NAME, TOKEN_ENV_VAR_NAME, null);
+        TokenAuthTuningConfig config = config();
+        boolean required = config.auth_required();
+        String token = config.auth_token();
 
         if (token != null && !token.trim().isEmpty()) {
             this.expectedToken = token.trim();
             this.authEnabled = true;
             log.info("🔐 Token-based authentication ENABLED (token configured)");
         } else if (required) {
-            throw new IllegalStateException("No validator auth token: set " + TOKEN_ENV_VAR_NAME
-                + " to the same value on every validator of the cluster, or set "
-                + REQUIRED_PROPERTY_NAME + "=false to run without authentication");
+            throw new IllegalStateException("No validator auth token: set auth.token of "
+                + ValidatorConfiguration.pid(TokenAuthTuningConfig.class)
+                + " (for example to $[env:OAK_VALIDATOR_AUTH_TOKEN]) to the same value on every validator of the "
+                + "cluster, or auth.required to false to run without authentication");
         } else {
             this.expectedToken = null;
             this.authEnabled = false;
-            log.warn("🔓 Token-based authentication DISABLED ({}=false and no token configured)", REQUIRED_PROPERTY_NAME);
+            log.warn("🔓 Token-based authentication DISABLED (auth.required=false and no token configured)");
         }
     }
 
-    /**
-     * Whether a validator without a token refuses to start: {@code true} unless
-     * {@code oak.validator.auth.required} is {@code false}.
-     *
-     * @throws IllegalArgumentException if the value is neither true nor false
-     */
-    public static boolean isRequired() {
-        String value = RuntimeConfigValueResolver.readString(REQUIRED_PROPERTY_NAME, REQUIRED_ENV_VAR_NAME, null);
-        if (!RuntimeConfigValueResolver.hasText(value)) {
-            return true;
-        }
-        switch (value.trim().toLowerCase(Locale.ROOT)) {
-            case "true":
-                return true;
-            case "false":
-                return false;
-            default:
-                throw new IllegalArgumentException(REQUIRED_PROPERTY_NAME + " must be true or false");
-        }
+    private static TokenAuthTuningConfig config() {
+        return ValidatorConfiguration.current().get(TokenAuthTuningConfig.class);
     }
     
     /**
@@ -173,8 +138,8 @@ public class AuthTokenValidator {
      * for another cluster or an external service.
      */
     public static void authorizePeerRequest(java.net.URLConnection connection) {
-        String token = RuntimeConfigValueResolver.readString(TOKEN_PROPERTY_NAME, TOKEN_ENV_VAR_NAME, null);
-        if (token != null && !token.trim().isEmpty()) {
+        String token = config().auth_token();
+        if (!token.trim().isEmpty()) {
             // The bare form: members without Bearer support accept only this, so a rolling upgrade keeps working.
             connection.setRequestProperty(AUTHORIZATION_HEADER, token.trim());
         }

@@ -26,9 +26,9 @@ import java.nio.file.Paths;
  *
  * <p>The blob backend is required: {@code file} (one directory shared by every
  * validator of a cluster on one host), {@code aws} (Amazon S3, Cloudflare R2 or any
- * S3-compatible store through {@code oak.blob.aws.endpoint}) or {@code azure}.
+ * S3-compatible store through {@code blob.aws.endpoint}) or {@code azure}.
  *
- * <p>Config precedence: OSGi override → system property → environment variable → default.
+ * <p>Configured by {@link StorageBackendTuningConfig}.
  */
 public final class StorageBackendConfig {
 
@@ -90,89 +90,72 @@ public final class StorageBackendConfig {
     }
 
     /**
-     * Loads config from environment and system properties, validates coherence,
-     * and returns an immutable instance.
+     * Reads {@link StorageBackendTuningConfig} of the current configuration, validates coherence, and returns an
+     * immutable instance.
      *
      * @throws IllegalStateException if a required parameter for the selected backend
      *                               is absent, or if a disallowed mixed-cloud combination is detected
      */
     public static StorageBackendConfig load() {
+        return from(ValidatorConfiguration.current().get(StorageBackendTuningConfig.class));
+    }
+
+    static StorageBackendConfig from(StorageBackendTuningConfig config) {
         Builder b = new Builder();
 
         // ── segment backend ──────────────────────────────────────────────────
-        String segRaw = RuntimeConfigValueResolver.readString(
-            "oak.segment.backend", "OAK_SEGMENT_BACKEND", "local");
+        String segRaw = config.segment_backend();
         b.segmentBackend = parseSegmentBackend(segRaw);
 
         if (b.segmentBackend == SegmentBackend.AZURE) {
-            b.segmentAzureConnectionString = requireParam(
-                "oak.segment.azure.connection-string", "OAK_SEGMENT_AZURE_CONNECTION_STRING",
-                "oak.segment.backend=azure requires OAK_SEGMENT_AZURE_CONNECTION_STRING");
-            b.segmentAzureContainer = requireParam(
-                "oak.segment.azure.container", "OAK_SEGMENT_AZURE_CONTAINER",
-                "oak.segment.backend=azure requires OAK_SEGMENT_AZURE_CONTAINER");
-            b.segmentAzureRootPrefix = RuntimeConfigValueResolver.readString(
-                "oak.segment.azure.root-prefix", "OAK_SEGMENT_AZURE_ROOT_PREFIX", "segments");
+            b.segmentAzureConnectionString = require(config.segment_azure_connection_string(),
+                "segment.backend azure requires segment.azure.connection.string");
+            b.segmentAzureContainer = require(config.segment_azure_container(),
+                "segment.backend azure requires segment.azure.container");
+            b.segmentAzureRootPrefix = config.segment_azure_root_prefix();
         }
 
         if (b.segmentBackend == SegmentBackend.AWS) {
-            b.segmentAwsBucket = requireParam(
-                "oak.segment.aws.bucket", "OAK_SEGMENT_AWS_BUCKET",
-                "oak.segment.backend=aws requires OAK_SEGMENT_AWS_BUCKET");
-            b.segmentAwsRegion = RuntimeConfigValueResolver.readString(
-                "oak.segment.aws.region", "OAK_SEGMENT_AWS_REGION", "us-east-1");
-            b.segmentAwsDynamoTable = requireParam(
-                "oak.segment.aws.dynamodb-table", "OAK_SEGMENT_AWS_DYNAMODB_TABLE",
-                "oak.segment.backend=aws requires OAK_SEGMENT_AWS_DYNAMODB_TABLE");
-            b.segmentAwsEndpoint = RuntimeConfigValueResolver.readString(
-                "oak.segment.aws.endpoint", "OAK_SEGMENT_AWS_ENDPOINT", "");
+            b.segmentAwsBucket = require(config.segment_aws_bucket(), "segment.backend aws requires segment.aws.bucket");
+            b.segmentAwsRegion = config.segment_aws_region();
+            b.segmentAwsDynamoTable = require(config.segment_aws_dynamodb_table(),
+                "segment.backend aws requires segment.aws.dynamodb.table");
+            b.segmentAwsEndpoint = config.segment_aws_endpoint();
         }
 
         // ── blob backend ─────────────────────────────────────────────────────
-        String blobRaw = RuntimeConfigValueResolver.readString("oak.blob.backend", "OAK_BLOB_BACKEND", null);
-        if (!RuntimeConfigValueResolver.hasText(blobRaw)) {
-            throw new IllegalStateException(
-                "oak.blob.backend (OAK_BLOB_BACKEND) is required: file (one host), aws (Amazon S3, Cloudflare R2, "
-                + "S3-compatible) or azure. The legacy blobstore.type / BLOBSTORE_TYPE setting is no longer read.");
+        String blobRaw = config.blob_backend();
+        if (textOrNull(blobRaw) == null) {
+            throw new IllegalStateException("blob.backend of " + ValidatorConfiguration.pid(StorageBackendTuningConfig.class)
+                + " is required: file (one host), aws (Amazon S3, Cloudflare R2, S3-compatible) or azure.");
         }
         b.blobBackend = parseBlobBackend(blobRaw);
 
         if (b.blobBackend == BlobBackend.FILE) {
-            b.blobFilePath = requireParam(
-                "oak.blob.file.path", "OAK_BLOB_FILE_PATH",
-                "oak.blob.backend=file requires OAK_BLOB_FILE_PATH").trim();
+            b.blobFilePath = require(config.blob_file_path(), "blob.backend file requires blob.file.path").trim();
             // Every validator of the cluster must resolve the same directory, whatever its working directory.
             if (!Paths.get(b.blobFilePath).isAbsolute()) {
                 throw new IllegalStateException(
-                    "oak.blob.file.path must be an absolute path shared by every validator of the cluster: "
+                    "blob.file.path must be an absolute path shared by every validator of the cluster: "
                     + b.blobFilePath);
             }
         }
 
         if (b.blobBackend == BlobBackend.AZURE) {
-            b.blobAzureConnectionString = requireParam(
-                "oak.blob.azure.connection-string", "OAK_BLOB_AZURE_CONNECTION_STRING",
-                "oak.blob.backend=azure requires OAK_BLOB_AZURE_CONNECTION_STRING");
-            b.blobAzureContainer = requireParam(
-                "oak.blob.azure.container", "OAK_BLOB_AZURE_CONTAINER",
-                "oak.blob.backend=azure requires OAK_BLOB_AZURE_CONTAINER");
+            b.blobAzureConnectionString = require(config.blob_azure_connection_string(),
+                "blob.backend azure requires blob.azure.connection.string");
+            b.blobAzureContainer = require(config.blob_azure_container(), "blob.backend azure requires blob.azure.container");
         }
 
         if (b.blobBackend == BlobBackend.AWS) {
-            b.blobAwsBucket = requireParam(
-                "oak.blob.aws.bucket", "OAK_BLOB_AWS_BUCKET",
-                "oak.blob.backend=aws requires OAK_BLOB_AWS_BUCKET");
-            b.blobAwsRegion = RuntimeConfigValueResolver.readString(
-                "oak.blob.aws.region", "OAK_BLOB_AWS_REGION", "us-east-1");
-            b.blobAwsEndpoint = RuntimeConfigValueResolver.readString(
-                "oak.blob.aws.endpoint", "OAK_BLOB_AWS_ENDPOINT", "");
-            b.blobAwsAccessKeyId = textOrNull(RuntimeConfigValueResolver.readString(
-                "oak.blob.aws.access-key-id", "OAK_BLOB_AWS_ACCESS_KEY_ID", null));
-            b.blobAwsSecretAccessKey = textOrNull(RuntimeConfigValueResolver.readString(
-                "oak.blob.aws.secret-access-key", "OAK_BLOB_AWS_SECRET_ACCESS_KEY", null));
+            b.blobAwsBucket = require(config.blob_aws_bucket(), "blob.backend aws requires blob.aws.bucket");
+            b.blobAwsRegion = config.blob_aws_region();
+            b.blobAwsEndpoint = config.blob_aws_endpoint();
+            b.blobAwsAccessKeyId = textOrNull(config.blob_aws_access_key_id());
+            b.blobAwsSecretAccessKey = textOrNull(config.blob_aws_secret_access_key());
             if ((b.blobAwsAccessKeyId == null) != (b.blobAwsSecretAccessKey == null)) {
-                throw new IllegalStateException("OAK_BLOB_AWS_ACCESS_KEY_ID and OAK_BLOB_AWS_SECRET_ACCESS_KEY "
-                    + "must be set together; leave both unset to use the AWS SDK default credentials chain");
+                throw new IllegalStateException("blob.aws.access.key.id and blob.aws.secret.access.key "
+                    + "must be set together; leave both empty to use the AWS SDK default credentials chain");
             }
         }
 
@@ -185,8 +168,8 @@ public final class StorageBackendConfig {
 
         if ((segAzure && blobAws) || (segAws && blobAzure)) {
             throw new IllegalStateException(
-                "Mixed-cloud storage is not supported: oak.segment.backend=" + segRaw
-                + " with oak.blob.backend=" + blobRaw + ". "
+                "Mixed-cloud storage is not supported: segment.backend=" + segRaw
+                + " with blob.backend=" + blobRaw + ". "
                 + "Use azure+azure, aws+aws, local+aws, or local+azure.");
         }
 
@@ -233,7 +216,7 @@ public final class StorageBackendConfig {
             case "azure": return SegmentBackend.AZURE;
             case "aws":   return SegmentBackend.AWS;
             default: throw new IllegalStateException(
-                "Unknown oak.segment.backend value: \"" + raw + "\". Use local, azure, or aws.");
+                "Unknown segment.backend value: \"" + raw + "\". Use local, azure, or aws.");
         }
     }
 
@@ -243,17 +226,16 @@ public final class StorageBackendConfig {
             case "azure": return BlobBackend.AZURE;
             case "aws":   return BlobBackend.AWS;
             default: throw new IllegalStateException(
-                "Unknown oak.blob.backend value: \"" + raw + "\". Use file, aws (S3, Cloudflare R2) or azure.");
+                "Unknown blob.backend value: \"" + raw + "\". Use file, aws (S3, Cloudflare R2) or azure.");
         }
     }
 
     private static String textOrNull(String value) {
-        return RuntimeConfigValueResolver.hasText(value) ? value.trim() : null;
+        return value != null && !value.trim().isEmpty() ? value.trim() : null;
     }
 
-    private static String requireParam(String sysProp, String envVar, String errorMsg) {
-        String value = RuntimeConfigValueResolver.readString(sysProp, envVar, null);
-        if (!RuntimeConfigValueResolver.hasText(value)) {
+    private static String require(String value, String errorMsg) {
+        if (textOrNull(value) == null) {
             throw new IllegalStateException(errorMsg);
         }
         return value;

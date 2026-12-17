@@ -16,66 +16,42 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.config;
 
+import org.apache.jackrabbit.oak.segment.http.server.TlsConfiguration;
 import org.osgi.service.metatype.annotations.AttributeDefinition;
+import org.osgi.service.metatype.annotations.AttributeType;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
-    name = "Oak HTTP TLS Runtime Tuning",
-    description = "Optional OSGi overrides for validator TLS listener settings. Empty values preserve system-property defaults."
+    pid = "org.apache.jackrabbit.oak.segment.consensus.config.HttpTlsTuningConfig",
+    name = "Oak Chain - HTTP TLS",
+    description = "With TLS, --port serves HTTPS. PEM files are not loaded; convert them to a PKCS12 keystore."
 )
 public @interface HttpTlsTuningConfig {
 
-    @AttributeDefinition(
-        name = "Enabled Override",
-        description = "Set true or false to override tls.enabled. Empty preserves system-property/default behavior."
-    )
-    String enabled() default "";
+    @AttributeDefinition(name = "Enabled", description = "Serve HTTPS on --port.")
+    boolean enabled() default false;
 
-    @AttributeDefinition(
-        name = "Keystore Path",
-        description = "Override tls.keystore.path. Empty preserves existing behavior."
-    )
+    @AttributeDefinition(name = "Keystore Path", description = "Server keystore.")
     String keystore_path() default "";
 
-    @AttributeDefinition(
-        name = "Keystore Password",
-        description = "Override tls.keystore.password. Empty preserves existing behavior."
-    )
+    @AttributeDefinition(name = "Keystore Password", type = AttributeType.PASSWORD, description = "Set it as $[env:NAME].")
     String keystore_password() default "";
 
-    @AttributeDefinition(
-        name = "Keystore Type",
-        description = "Override tls.keystore.type. Empty preserves existing behavior."
-    )
-    String keystore_type() default "";
+    @AttributeDefinition(name = "Keystore Type", description = "Keystore format.")
+    String keystore_type() default TlsConfiguration.DEFAULT_KEYSTORE_TYPE;
 
-    @AttributeDefinition(
-        name = "Truststore Path",
-        description = "Override tls.truststore.path. Empty preserves existing behavior."
-    )
+    @AttributeDefinition(name = "Truststore Path", description = "Truststore for client certificates. Empty: none.")
     String truststore_path() default "";
 
-    @AttributeDefinition(
-        name = "Truststore Password",
-        description = "Override tls.truststore.password. Empty preserves existing behavior."
-    )
+    @AttributeDefinition(name = "Truststore Password", type = AttributeType.PASSWORD, description = "Set it as $[env:NAME].")
     String truststore_password() default "";
 
-    @AttributeDefinition(
-        name = "Client Auth",
-        description = "Override tls.client.auth. Empty preserves existing behavior."
-    )
-    String client_auth() default "";
+    @AttributeDefinition(name = "Client Auth", description = "none, want or need.")
+    String client_auth() default TlsConfiguration.DEFAULT_CLIENT_AUTH;
 
-    @AttributeDefinition(
-        name = "Protocols",
-        description = "Override tls.protocols. Empty preserves existing behavior."
-    )
-    String protocols() default "";
+    @AttributeDefinition(name = "Protocols", description = "Allowed TLS protocols.")
+    String[] protocols() default {"TLSv1.2", "TLSv1.3"};
 
-    @AttributeDefinition(
-        name = "Ciphers",
-        description = "Override tls.ciphers. Empty preserves existing behavior."
-    )
-    String ciphers() default "";
+    @AttributeDefinition(name = "Ciphers", description = "Allowed cipher suites. Empty: the built-in recommended list.")
+    String[] ciphers() default {};
 }

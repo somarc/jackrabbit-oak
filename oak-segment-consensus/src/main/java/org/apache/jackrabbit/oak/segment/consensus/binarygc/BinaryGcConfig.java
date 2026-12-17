@@ -16,7 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.binarygc;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 
 /**
  * Member-local binary GC settings. They decide whether this member proposes releases (as leader) and deletes
@@ -24,10 +24,6 @@ import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueReso
  */
 public final class BinaryGcConfig {
 
-    static final String ENABLED = "oak.gc.binary.enabled";
-    static final String INTERVAL_MS = "oak.gc.binary.interval.ms";
-    static final String GRACE_MS = "oak.gc.binary.grace.ms";
-    static final String DELETE_DELAY_MS = "oak.gc.binary.delete.delay.ms";
     static final long DAY_MS = 86_400_000L;
     static final long DEFAULT_DELETE_DELAY_MS = 600_000L;
 
@@ -46,13 +42,13 @@ public final class BinaryGcConfig {
         this.deleteDelayMs = deleteDelayMs;
     }
 
-    /** Reads the settings; a malformed value throws {@link IllegalArgumentException}. */
+    /** Reads the current configuration. */
     public static BinaryGcConfig fromRuntime() {
-        return new BinaryGcConfig(
-            readBoolean(ENABLED, "OAK_GC_BINARY_ENABLED", true),
-            readLong(INTERVAL_MS, "OAK_GC_BINARY_INTERVAL_MS", DAY_MS),
-            readLong(GRACE_MS, "OAK_GC_BINARY_GRACE_MS", DAY_MS),
-            readLong(DELETE_DELAY_MS, "OAK_GC_BINARY_DELETE_DELAY_MS", DEFAULT_DELETE_DELAY_MS));
+        return from(ValidatorConfiguration.current().get(BinaryGcTuningConfig.class));
+    }
+
+    static BinaryGcConfig from(BinaryGcTuningConfig config) {
+        return new BinaryGcConfig(config.enabled(), config.interval_ms(), config.grace_ms(), config.delete_delay_ms());
     }
 
     public boolean enabled() {
@@ -71,29 +67,5 @@ public final class BinaryGcConfig {
     /** How long a member waits after a release before deleting the records. */
     public long deleteDelayMs() {
         return deleteDelayMs;
-    }
-
-    private static boolean readBoolean(String property, String env, boolean defaultValue) {
-        String raw = RuntimeConfigValueResolver.readString(property, env, null);
-        if (!RuntimeConfigValueResolver.hasText(raw)) {
-            return defaultValue;
-        }
-        String value = raw.trim();
-        if (!"true".equalsIgnoreCase(value) && !"false".equalsIgnoreCase(value)) {
-            throw new IllegalArgumentException(property + " must be true or false, not '" + raw + "'");
-        }
-        return Boolean.parseBoolean(value);
-    }
-
-    private static long readLong(String property, String env, long defaultValue) {
-        String raw = RuntimeConfigValueResolver.readString(property, env, null);
-        if (!RuntimeConfigValueResolver.hasText(raw)) {
-            return defaultValue;
-        }
-        try {
-            return Long.parseLong(raw.trim());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(property + " must be a number of milliseconds, not '" + raw + "'", e);
-        }
     }
 }

@@ -16,112 +16,60 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimePropertySourceRegistry;
-import org.apache.jackrabbit.oak.segment.consensus.server.AeronClusterStartupResult;
-import org.junit.After;
-import org.junit.Test;
-
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.util.Arrays;
-import java.util.Collections;
-
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+
+import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+
+import org.apache.jackrabbit.oak.segment.consensus.config.ConfigProxy;
+import org.apache.jackrabbit.oak.segment.consensus.server.AeronClusterStartupResult;
+import org.junit.Test;
 
 public class AeronClusterServiceTest {
 
-    private static final String[] PROPERTIES_TO_CLEAR = new String[] {
-        "aeron.cluster.nodeId",
-        "ethereum.beacon.api.url",
-        "oak.cluster.environment",
-        "oak.cluster.session.timeout.minutes",
-        "oak.cluster.media.driver.timeout.ms",
-        "aeron.socket.so_sndbuf",
-        "aeron.socket.so_rcvbuf",
-        "oak.cluster.publication.term.buffer.length.bytes",
-        "oak.cluster.term.length.bytes",
-        "oak.cluster.heartbeat.maxAgeMs",
-        "oak.cluster.reachability.cacheMs",
-        "oak.cluster.reachability.connectTimeoutMs",
-        "oak.cluster.reachability.readTimeoutMs",
-        "oak.cluster.reconnect.maxAttempts",
-        "oak.health.peerProbeMode",
-        "aeron.cluster.hostnames"
-    };
-
-    @After
-    public void tearDown() throws Exception {
-        for (String property : PROPERTIES_TO_CLEAR) {
-            System.clearProperty(property);
-        }
-        AeronClusterRuntimeRegistry.clear();
-        resetTuningSource();
-    }
-
     @Test
-    public void testActivatePublishesRuntimeSnapshotAndEnabledState() {
+    public void activateKeepsTheTypedConfig() {
         AeronClusterService service = new AeronClusterService();
         AeronClusterConfig config = newConfig();
 
         service.activate(config);
 
-        AeronClusterRuntimeRegistry.Snapshot snapshot = AeronClusterRuntimeRegistry.snapshot();
         assertTrue(service.isEnabled());
-        assertEquals(2, snapshot.nodeId);
-        assertEquals("http://validator-0:8090", snapshot.selfUrl);
-        assertEquals(Arrays.asList("http://validator-1:8090", "http://validator-2:8090"), snapshot.peerUrls);
-        assertFalse(snapshot.observeElections);
-        assertTrue(snapshot.logClusterStateDetails);
-        assertEquals("osgi-config-admin", AeronClusterTuningIntrospection.source());
+        assertSame(config, service.getConfig());
+        assertEquals(2, service.getConfig().nodeId());
+        assertArrayEquals(new String[] {"http://validator-1:8090", "http://validator-2:8090"},
+            service.getConfig().peerUrls());
     }
 
     @Test
-    public void testApplyConfigToSystemPropertiesPublishesHostnamesAndTuningSettings() throws Exception {
+    public void activateWritesNoSystemProperties() {
+        Properties before = (Properties) System.getProperties().clone();
+
+        new AeronClusterService().activate(newConfig());
+
+        assertEquals(before, System.getProperties());
+    }
+
+    @Test
+    public void disabledOrUnconfiguredServiceIsNotEnabled() {
         AeronClusterService service = new AeronClusterService();
-        AeronClusterConfig config = newConfig();
-        service.activate(config);
+        assertFalse(service.isEnabled());
 
-        invokeApplyConfig(service, "http://validator-0:8090",
-            Arrays.asList("http://validator-1:8090", "http://validator-2:8090"));
-
-        assertEquals("2", System.getProperty("aeron.cluster.nodeId"));
-        assertNull(System.getProperty("ethereum.beacon.api.url"));
-        assertEquals("staging", System.getProperty("oak.cluster.environment"));
-        assertEquals("15", System.getProperty("oak.cluster.session.timeout.minutes"));
-        assertEquals("2000", System.getProperty("oak.cluster.media.driver.timeout.ms"));
-        assertEquals("1024", System.getProperty("aeron.socket.so_sndbuf"));
-        assertEquals("2048", System.getProperty("aeron.socket.so_rcvbuf"));
-        assertEquals("4096", System.getProperty("oak.cluster.publication.term.buffer.length.bytes"));
-        assertEquals("8192", System.getProperty("oak.cluster.term.length.bytes"));
-        assertEquals("30000", System.getProperty("oak.cluster.heartbeat.maxAgeMs"));
-        assertEquals("60000", System.getProperty("oak.cluster.reachability.cacheMs"));
-        assertEquals("7000", System.getProperty("oak.cluster.reachability.connectTimeoutMs"));
-        assertEquals("8000", System.getProperty("oak.cluster.reachability.readTimeoutMs"));
-        assertEquals("9", System.getProperty("oak.cluster.reconnect.maxAttempts"));
-        assertEquals("http", System.getProperty("oak.health.peerProbeMode"));
-        assertEquals("validator-0,validator-1,validator-2", System.getProperty("aeron.cluster.hostnames"));
+        service.activate(ConfigProxy.defaults(AeronClusterConfig.class));
+        assertFalse(service.isEnabled());
     }
 
     @Test
-    public void testApplyConfigToSystemPropertiesDoesNotOverrideExplicitHostnames() throws Exception {
-        AeronClusterService service = new AeronClusterService();
-        service.activate(newConfig());
-        System.setProperty("aeron.cluster.hostnames", "preconfigured-hosts");
-
-        invokeApplyConfig(service, "http://validator-0:8090",
-            Arrays.asList("http://validator-1:8090", "http://validator-2:8090"));
-
-        assertEquals("preconfigured-hosts", System.getProperty("aeron.cluster.hostnames"));
-    }
-
-    @Test
-    public void testDeactivateShutsDownLauncherAndClearsRuntimeSnapshot() throws Exception {
+    public void deactivateShutsDownLauncher() throws Exception {
         AeronClusterService service = new AeronClusterService();
         AeronClusterLauncher launcher = mock(AeronClusterLauncher.class);
 
@@ -132,54 +80,23 @@ public class AeronClusterServiceTest {
         service.deactivate();
 
         verify(launcher).shutdown();
-        AeronClusterRuntimeRegistry.Snapshot snapshot = AeronClusterRuntimeRegistry.snapshot();
-        assertFalse(snapshot.enabled);
-        assertEquals(0, snapshot.nodeId);
-        assertNull(snapshot.selfUrl);
-        assertTrue(snapshot.peerUrls.isEmpty());
-        assertFalse(snapshot.observeElections);
-        assertFalse(snapshot.logClusterStateDetails);
     }
 
     private static AeronClusterConfig newConfig() {
-        AeronClusterConfig config = mock(AeronClusterConfig.class);
-        when(config.enabled()).thenReturn(true);
-        when(config.nodeId()).thenReturn(2);
-        when(config.selfUrl()).thenReturn("http://validator-0:8090");
-        when(config.peerUrls()).thenReturn(new String[] {"http://validator-1:8090", "http://validator-2:8090"});
-        when(config.observeElections()).thenReturn(false);
-        when(config.logClusterStateDetails()).thenReturn(true);
-        when(config.clusterEnvironment()).thenReturn("staging");
-        when(config.sessionTimeoutMinutes()).thenReturn(15);
-        when(config.mediaDriverTimeoutMs()).thenReturn(2000);
-        when(config.socketSendBufferBytes()).thenReturn(1024);
-        when(config.socketReceiveBufferBytes()).thenReturn(2048);
-        when(config.publicationTermBufferLengthBytes()).thenReturn(4096);
-        when(config.clusterTermLengthBytes()).thenReturn(8192);
-        when(config.heartbeatMaxAgeMs()).thenReturn(30000L);
-        when(config.reachabilityCacheMs()).thenReturn(60000L);
-        when(config.reachabilityConnectTimeoutMs()).thenReturn(7000);
-        when(config.reachabilityReadTimeoutMs()).thenReturn(8000);
-        when(config.reconnectMaxAttempts()).thenReturn(9);
-        when(config.peerProbeMode()).thenReturn("http");
-        return config;
-    }
-
-    private static void invokeApplyConfig(AeronClusterService service, String selfUrl, java.util.List<String> peerUrls)
-        throws Exception {
-        Method method = AeronClusterService.class.getDeclaredMethod(
-            "applyConfigToSystemProperties", String.class, java.util.List.class);
-        method.setAccessible(true);
-        method.invoke(service, selfUrl, peerUrls);
+        return ConfigProxy.of(AeronClusterConfig.class, Map.of(
+            "enabled", true,
+            "nodeId", 2,
+            "selfUrl", "http://validator-0:8090",
+            "peerUrls", List.of("http://validator-1:8090", "http://validator-2:8090"),
+            "logClusterStateDetails", true,
+            "clusterEnvironment", "staging",
+            "sessionTimeoutSeconds", 15,
+            "reachabilityCacheMs", 60000L));
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
         Field field = AeronClusterService.class.getDeclaredField(name);
         field.setAccessible(true);
         field.set(target, value);
-    }
-
-    private static void resetTuningSource() {
-        RuntimePropertySourceRegistry.markSource(AeronClusterTuningIntrospection.COMPONENT, "system-properties");
     }
 }

@@ -17,8 +17,12 @@
 package org.apache.jackrabbit.oak.segment.consensus.gc;
 
 import org.apache.jackrabbit.oak.segment.compaction.SegmentGCOptions;
-import org.junit.After;
+import org.apache.jackrabbit.oak.segment.consensus.config.ConfigProxy;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.junit.Rule;
 import org.junit.Test;
+
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -27,22 +31,8 @@ import static org.junit.Assert.assertTrue;
 
 public class RevisionGcConfigTest {
 
-    private static final String[] PROPERTIES = {
-        RevisionGcConfig.ENABLED_PROPERTY,
-        RevisionGcConfig.TAIL_INTERVAL_PROPERTY,
-        RevisionGcConfig.FULL_INTERVAL_PROPERTY,
-        RevisionGcConfig.RETAINED_GENERATIONS_PROPERTY,
-        RevisionGcConfig.FORCE_TIMEOUT_PROPERTY,
-        RevisionGcConfig.SIZE_DELTA_PROPERTY,
-        RevisionGcConfig.MEMORY_THRESHOLD_PROPERTY,
-    };
-
-    @After
-    public void clearProperties() {
-        for (String property : PROPERTIES) {
-            System.clearProperty(property);
-        }
-    }
+    @Rule
+    public final ValidatorConfigurationRule rule = new ValidatorConfigurationRule();
 
     @Test
     public void defaultsAreOnDailyWeeklyTwoGenerationsAndNoForcedCompaction() {
@@ -60,14 +50,14 @@ public class RevisionGcConfigTest {
     }
 
     @Test
-    public void readsSystemProperties() {
-        System.setProperty(RevisionGcConfig.ENABLED_PROPERTY, "false");
-        System.setProperty(RevisionGcConfig.TAIL_INTERVAL_PROPERTY, "3600000");
-        System.setProperty(RevisionGcConfig.FULL_INTERVAL_PROPERTY, "7200000");
-        System.setProperty(RevisionGcConfig.RETAINED_GENERATIONS_PROPERTY, "3");
-        System.setProperty(RevisionGcConfig.FORCE_TIMEOUT_PROPERTY, "5");
-        System.setProperty(RevisionGcConfig.SIZE_DELTA_PROPERTY, "1024");
-        System.setProperty(RevisionGcConfig.MEMORY_THRESHOLD_PROPERTY, "25");
+    public void readsConfiguration() {
+        rule.set(RevisionGcTuningConfig.class, "enabled", "false");
+        rule.set(RevisionGcTuningConfig.class, RevisionGcConfig.TAIL_INTERVAL_PROPERTY, "3600000");
+        rule.set(RevisionGcTuningConfig.class, RevisionGcConfig.FULL_INTERVAL_PROPERTY, "7200000");
+        rule.set(RevisionGcTuningConfig.class, RevisionGcConfig.RETAINED_GENERATIONS_PROPERTY, "3");
+        rule.set(RevisionGcTuningConfig.class, "force.timeout.seconds", "5");
+        rule.set(RevisionGcTuningConfig.class, "estimation.size.delta.bytes", "1024");
+        rule.set(RevisionGcTuningConfig.class, "memory.threshold.percent", "25");
 
         RevisionGcConfig config = RevisionGcConfig.load();
 
@@ -83,9 +73,9 @@ public class RevisionGcConfigTest {
 
     @Test
     public void raisesValuesBelowTheirMinimum() {
-        System.setProperty(RevisionGcConfig.TAIL_INTERVAL_PROPERTY, "10");
-        System.setProperty(RevisionGcConfig.FULL_INTERVAL_PROPERTY, "-1");
-        System.setProperty(RevisionGcConfig.RETAINED_GENERATIONS_PROPERTY, "1");
+        rule.set(RevisionGcTuningConfig.class, RevisionGcConfig.TAIL_INTERVAL_PROPERTY, "10");
+        rule.set(RevisionGcTuningConfig.class, RevisionGcConfig.FULL_INTERVAL_PROPERTY, "-1");
+        rule.set(RevisionGcTuningConfig.class, RevisionGcConfig.RETAINED_GENERATIONS_PROPERTY, "1");
 
         RevisionGcConfig config = RevisionGcConfig.load();
 
@@ -95,13 +85,14 @@ public class RevisionGcConfigTest {
     }
 
     @Test
-    public void fallsBackToDefaultsForInvalidValues() {
-        System.setProperty(RevisionGcConfig.TAIL_INTERVAL_PROPERTY, "daily");
-        System.setProperty(RevisionGcConfig.FORCE_TIMEOUT_PROPERTY, "-3");
-        System.setProperty(RevisionGcConfig.SIZE_DELTA_PROPERTY, "-1");
-        System.setProperty(RevisionGcConfig.MEMORY_THRESHOLD_PROPERTY, "101");
+    public void rejectsMalformedValuesAndFallsBackToDefaultsForOutOfRangeValues() {
+        assertThrows(IllegalArgumentException.class, () -> ConfigProxy.of(RevisionGcTuningConfig.class,
+            Map.of(RevisionGcConfig.TAIL_INTERVAL_PROPERTY, "daily")));
 
-        RevisionGcConfig config = RevisionGcConfig.load();
+        RevisionGcConfig config = RevisionGcConfig.from(ConfigProxy.of(RevisionGcTuningConfig.class, Map.of(
+            "force.timeout.seconds", "-3",
+            "estimation.size.delta.bytes", "-1",
+            "memory.threshold.percent", "101")));
 
         assertEquals(RevisionGcConfig.DEFAULT_TAIL_INTERVAL_MS, config.getTailIntervalMs());
         assertEquals(RevisionGcConfig.DEFAULT_FORCE_TIMEOUT_SECONDS, config.getForceTimeoutSeconds());

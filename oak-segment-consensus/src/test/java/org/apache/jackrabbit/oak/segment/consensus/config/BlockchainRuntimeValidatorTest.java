@@ -45,7 +45,7 @@ public class BlockchainRuntimeValidatorTest {
 
     @Test
     public void localModeRequiresRpcUrlAndContract() {
-        assertRejected(BlockchainConfig.Mode.LOCAL, null, CONTRACT, null, "OAK_BLOCKCHAIN_RPC_URL");
+        assertRejected(BlockchainConfig.Mode.LOCAL, null, CONTRACT, null, "rpc.url");
         assertRejected(BlockchainConfig.Mode.LOCAL, RPC, " ", null, "explicit Oak payment contract address");
     }
 

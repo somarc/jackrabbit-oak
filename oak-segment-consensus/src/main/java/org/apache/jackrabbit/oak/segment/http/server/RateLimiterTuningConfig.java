@@ -20,7 +20,8 @@ import org.osgi.service.metatype.annotations.AttributeDefinition;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
-    name = "Oak HTTP Rate Limiter Tuning",
+    pid = "org.apache.jackrabbit.oak.segment.http.server.RateLimiterTuningConfig",
+    name = "Oak Chain - HTTP Rate Limiter",
     description = "Rate-limiter throughput tuning."
 )
 public @interface RateLimiterTuningConfig {
@@ -35,23 +36,23 @@ public @interface RateLimiterTuningConfig {
         name = "Requests Per Second",
         description = "Per-client request rate."
     )
-    int requests_per_second() default 100;
+    int requests_per_second() default RateLimiter.DEFAULT_REQUESTS_PER_SECOND;
 
     @AttributeDefinition(
         name = "Burst Size",
         description = "Per-client burst capacity."
     )
-    int burst_size() default 200;
+    int burst_size() default RateLimiter.DEFAULT_BURST_SIZE;
 
     @AttributeDefinition(
         name = "Global Requests Per Second",
         description = "Global request rate limit."
     )
-    int global_rps() default 1000;
+    int global_rps() default RateLimiter.DEFAULT_GLOBAL_RPS;
 
     @AttributeDefinition(
         name = "Write Requests Per Second",
         description = "Per-wallet write request rate."
     )
-    int write_rps() default 10;
+    int write_rps() default RateLimiter.DEFAULT_WRITE_RPS;
 }

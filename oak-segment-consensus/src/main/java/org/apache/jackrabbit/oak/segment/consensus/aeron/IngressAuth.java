@@ -18,7 +18,7 @@ package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
 import io.aeron.security.AuthenticatorSupplier;
 import io.aeron.security.CredentialsSupplier;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.security.TrustedValidatorKeys;
 import org.apache.jackrabbit.oak.segment.consensus.security.ValidatorPqIdentity;
 import org.jetbrains.annotations.NotNull;
@@ -38,7 +38,7 @@ import java.util.Map;
 
 /**
  * Post-quantum authentication of Aeron cluster ingress sessions, off by default. With
- * {@value #MODE_PROPERTY}{@code =ml-dsa-65} the consensus module admits only sessions of members listed in the
+ * {@code ingressAuth} of {@link AeronClusterConfig} set to {@code ml-dsa-65} the consensus module admits only sessions of members listed in the
  * trusted keys file that prove their ML-DSA-65 identity ({@link PqIngressAuthenticator}), and this member's
  * internal client presents its own. Every member must use the same mode and list the same keys; member-to-member
  * consensus channels are not covered and still need network isolation.
@@ -50,12 +50,6 @@ public final class IngressAuth {
 
     private static final Logger log = LoggerFactory.getLogger(IngressAuth.class);
 
-    public static final String MODE_PROPERTY = "oak.consensus.ingressAuth";
-    public static final String MODE_ENV = "OAK_CONSENSUS_INGRESS_AUTH";
-    public static final String IDENTITY_PROPERTY = "oak.consensus.ingressAuth.identity";
-    public static final String IDENTITY_ENV = "OAK_CONSENSUS_INGRESS_AUTH_IDENTITY";
-    public static final String TRUSTED_KEYS_PROPERTY = "oak.consensus.ingressAuth.trustedKeys";
-    public static final String TRUSTED_KEYS_ENV = "OAK_CONSENSUS_INGRESS_AUTH_TRUSTED_KEYS";
     public static final String DEFAULT_IDENTITY_FILE = "pq-identity.properties";
     public static final String DEFAULT_TRUSTED_KEYS_FILE = "pq-trusted-keys.txt";
     public static final String MODE_OFF = "off";
@@ -99,15 +93,15 @@ public final class IngressAuth {
     /** Only the mode, without loading key files: {@value #MODE_OFF} or {@value #MODE_ML_DSA_65}. */
     @NotNull
     public static String configuredMode() {
-        String value = RuntimeConfigValueResolver.readString(MODE_PROPERTY, MODE_ENV, null);
-        if (!RuntimeConfigValueResolver.hasText(value)) {
-            return MODE_OFF;
-        }
-        String mode = value.trim().toLowerCase(Locale.ROOT);
+        String mode = config().ingressAuth().trim().toLowerCase(Locale.ROOT);
         if (!MODE_OFF.equals(mode) && !MODE_ML_DSA_65.equals(mode)) {
-            throw new IllegalArgumentException(MODE_PROPERTY + " must be " + MODE_OFF + " or " + MODE_ML_DSA_65);
+            throw new IllegalArgumentException("ingressAuth must be " + MODE_OFF + " or " + MODE_ML_DSA_65);
         }
         return mode;
+    }
+
+    private static AeronClusterConfig config() {
+        return ValidatorConfiguration.current().get(AeronClusterConfig.class);
     }
 
     @NotNull
@@ -116,8 +110,9 @@ public final class IngressAuth {
             return DISABLED;
         }
         Path store = storeDirectory != null ? storeDirectory.toAbsolutePath() : null;
-        Path identityPath = path(IDENTITY_PROPERTY, IDENTITY_ENV, store != null ? store.resolve(DEFAULT_IDENTITY_FILE) : null);
-        Path trustedPath = path(TRUSTED_KEYS_PROPERTY, TRUSTED_KEYS_ENV,
+        Path identityPath = path("ingressAuthIdentity", config().ingressAuthIdentity(),
+            store != null ? store.resolve(DEFAULT_IDENTITY_FILE) : null);
+        Path trustedPath = path("ingressAuthTrustedKeys", config().ingressAuthTrustedKeys(),
             store != null && store.getParent() != null ? store.getParent().resolve(DEFAULT_TRUSTED_KEYS_FILE) : null);
         try {
             ValidatorPqIdentity identity = ValidatorPqIdentity.load(identityPath);
@@ -174,13 +169,12 @@ public final class IngressAuth {
         return status;
     }
 
-    private static Path path(String property, String env, @Nullable Path defaultPath) {
-        String value = RuntimeConfigValueResolver.readString(property, env, null);
-        if (RuntimeConfigValueResolver.hasText(value)) {
+    private static Path path(String property, String value, @Nullable Path defaultPath) {
+        if (!value.trim().isEmpty()) {
             return Paths.get(value.trim());
         }
         if (defaultPath == null) {
-            throw new IllegalArgumentException(MODE_PROPERTY + "=" + MODE_ML_DSA_65 + " needs " + property + " (" + env + ")");
+            throw new IllegalArgumentException("ingressAuth=" + MODE_ML_DSA_65 + " needs " + property);
         }
         return defaultPath;
     }

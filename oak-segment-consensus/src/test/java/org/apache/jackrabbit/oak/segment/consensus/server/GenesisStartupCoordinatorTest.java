@@ -16,9 +16,9 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.server;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.ConsensusSafety;
-import org.junit.After;
-import org.junit.Before;
+import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.junit.Rule;
 
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
@@ -35,21 +35,9 @@ import static org.mockito.Mockito.when;
 public class GenesisStartupCoordinatorTest {
 
     private final GenesisStartupCoordinator coordinator = new GenesisStartupCoordinator();
-    private String safety;
 
-    @Before
-    public void rememberSafetySetting() {
-        safety = System.getProperty(ConsensusSafety.ENABLED_PROPERTY);
-    }
-
-    @After
-    public void restoreSafetySetting() {
-        if (safety == null) {
-            System.clearProperty(ConsensusSafety.ENABLED_PROPERTY);
-        } else {
-            System.setProperty(ConsensusSafety.ENABLED_PROPERTY, safety);
-        }
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void testPrimaryModeVerifiesGenesisWhenPathExists() throws Exception {
@@ -112,7 +100,7 @@ public class GenesisStartupCoordinatorTest {
 
     @Test
     public void testPrimaryModeRejectsFailedProbeEvenWhenStoreHasData() throws Exception {
-        System.setProperty(ConsensusSafety.ENABLED_PROPERTY, "false");
+        config.set(NodeRuntimeTuningConfig.class, "consensus.safety.enabled", false);
         NodeStore nodeStore = mock(NodeStore.class);
         FileStore fileStore = mock(FileStore.class);
         BlobStore blobStore = mock(BlobStore.class);
@@ -137,7 +125,7 @@ public class GenesisStartupCoordinatorTest {
 
     @Test
     public void testPrimaryModeRejectsFailedProbeEvenWhenStoreLooksEmpty() throws Exception {
-        System.setProperty(ConsensusSafety.ENABLED_PROPERTY, "false");
+        config.set(NodeRuntimeTuningConfig.class, "consensus.safety.enabled", false);
         NodeStore nodeStore = mock(NodeStore.class);
         FileStore fileStore = mock(FileStore.class);
         GlobalStoreServerComponentFactory componentFactory = mock(GlobalStoreServerComponentFactory.class);

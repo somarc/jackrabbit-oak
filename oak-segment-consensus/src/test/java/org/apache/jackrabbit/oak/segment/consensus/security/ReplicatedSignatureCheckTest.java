@@ -22,9 +22,13 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Field;
+import java.util.Map;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.ConfigProxy;
+import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
-import org.junit.After;
+import org.junit.Rule;
 import org.junit.Test;
 
 public class ReplicatedSignatureCheckTest {
@@ -32,10 +36,10 @@ public class ReplicatedSignatureCheckTest {
     private static final String MESSAGE = "{\"title\":\"Hello\"}";
     private static final String OTHER_WALLET = "0x1234567890abcdef1234567890abcdef12345678";
 
-    @After
-    public void clearProperty() {
-        System.clearProperty(ReplicatedSignatureCheck.ENABLED_PROPERTY);
-    }
+    private static final String VERIFY = "verify.signatures.on.apply";
+
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void onByDefault() {
@@ -44,16 +48,16 @@ public class ReplicatedSignatureCheckTest {
 
     @Test
     public void onlyFalseTurnsItOff() {
-        System.setProperty(ReplicatedSignatureCheck.ENABLED_PROPERTY, " FALSE ");
+        config.set(NodeRuntimeTuningConfig.class, VERIFY, " FALSE ");
         assertFalse(ReplicatedSignatureCheck.fromConfig().isEnabled());
-        System.setProperty(ReplicatedSignatureCheck.ENABLED_PROPERTY, "true");
+        config.set(NodeRuntimeTuningConfig.class, VERIFY, "true");
         assertTrue(ReplicatedSignatureCheck.fromConfig().isEnabled());
     }
 
     @Test
     public void aTypoFailsStartupInsteadOfTurningTheCheckOff() {
-        System.setProperty(ReplicatedSignatureCheck.ENABLED_PROPERTY, "ture");
-        assertThrows(IllegalArgumentException.class, ReplicatedSignatureCheck::fromConfig);
+        assertThrows(IllegalArgumentException.class,
+            () -> ConfigProxy.of(NodeRuntimeTuningConfig.class, Map.of(VERIFY, "ture")));
     }
 
     @Test

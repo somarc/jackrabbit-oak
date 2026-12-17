@@ -16,42 +16,31 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.config;
 
-import org.junit.After;
-import org.junit.Before;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+
+import org.junit.Rule;
 import org.junit.Test;
-
-import java.util.Collections;
-
-import static org.junit.Assert.*;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import org.junit.rules.TemporaryFolder;
 
 public class BlockchainConfigTest {
 
-    private static final String PROP_MODE = "oak.blockchain.mode";
-    private static final String PROP_CONTRACT = "oak.blockchain.contractAddress";
-    private static final String PROP_RPC_URL = "oak.blockchain.rpcUrl";
-    private static final String PROP_GAS_PRICE_GWEI = "oak.blockchain.gasPriceGwei";
-    private static final String PROP_GAS_WRITE_STANDARD = "oak.blockchain.gas.write.standard";
-    private static final String PROP_CODEHASH = "oak.blockchain.contract.codehash";
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
-    @Before
-    public void setUp() {
-        clearProps();
-        RuntimePropertyOverrideRegistry.clear(BlockchainConfigTuningService.NAMESPACE);
-        RuntimePropertySourceRegistry.markSource(
-            BlockchainConfigTuningService.COMPONENT, BlockchainConfigTuningService.FALLBACK_SOURCE);
-        BlockchainConfig.reset();
-    }
-
-    @After
-    public void tearDown() {
-        clearProps();
-        RuntimePropertyOverrideRegistry.clear(BlockchainConfigTuningService.NAMESPACE);
-        RuntimePropertySourceRegistry.markSource(
-            BlockchainConfigTuningService.COMPONENT, BlockchainConfigTuningService.FALLBACK_SOURCE);
-        BlockchainConfig.reset();
-    }
+    @Rule
+    public final TemporaryFolder folder = new TemporaryFolder();
 
     @Test
     public void testDefaultsToMockMode() {
@@ -66,8 +55,8 @@ public class BlockchainConfigTest {
     }
 
     @Test
-    public void testSystemPropertyOverridesMode() {
-        System.setProperty(PROP_MODE, "sepolia");
+    public void testConfiguredMode() {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
 
         BlockchainConfig config = BlockchainConfig.getInstance();
 
@@ -76,46 +65,30 @@ public class BlockchainConfigTest {
     }
 
     @Test
-    public void testSystemPropertyOverridesContractAddress() {
-        System.setProperty(PROP_CONTRACT, "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef");
+    public void testConfiguredContractAddress() {
+        config.set(BlockchainConfigTuningConfig.class, "contract.address", "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef");
 
-        BlockchainConfig config = BlockchainConfig.getInstance();
-
-        assertEquals("0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", config.getContractAddress());
+        assertEquals("0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", BlockchainConfig.getInstance().getContractAddress());
     }
 
     @Test
-    public void testSystemPropertyOverridesRpcUrl() {
-        System.setProperty(PROP_RPC_URL, "https://example.invalid/rpc");
+    public void testConfiguredRpcUrl() {
+        config.set(BlockchainConfigTuningConfig.class, "rpc.url", "https://example.invalid/rpc");
 
-        BlockchainConfig config = BlockchainConfig.getInstance();
-
-        assertEquals("https://example.invalid/rpc", config.getRpcUrl());
+        assertEquals("https://example.invalid/rpc", BlockchainConfig.getInstance().getRpcUrl());
     }
 
     @Test
     public void testUnknownModeIsRejectedWithAllowedValues() {
-        System.setProperty(PROP_MODE, "not-a-real-mode");
-
-        try {
-            BlockchainConfig.getInstance();
-            fail("An unknown mode must not fall back to mock");
-        } catch (IllegalArgumentException e) {
-            assertTrue(e.getMessage(), e.getMessage().contains("not-a-real-mode"));
-            assertTrue(e.getMessage(), e.getMessage().contains("mock, local, sepolia, mainnet"));
-        }
-    }
-
-    @Test
-    public void testUnknownModeFromOsgiOverrideIsRejected() {
-        RuntimePropertyOverrideRegistry.setOverrides(BlockchainConfigTuningService.NAMESPACE,
-            Collections.singletonMap(PROP_MODE, "sepolia-typo"));
-
-        try {
-            BlockchainConfig.getInstance();
-            fail("An unknown mode must not fall back to mock");
-        } catch (IllegalArgumentException e) {
-            assertTrue(e.getMessage(), e.getMessage().contains("sepolia-typo"));
+        for (String mode : new String[] {"not-a-real-mode", "sepolia-typo"}) {
+            config.set(BlockchainConfigTuningConfig.class, "mode", mode);
+            try {
+                BlockchainConfig.getInstance();
+                fail("An unknown mode must not fall back to mock");
+            } catch (IllegalArgumentException e) {
+                assertTrue(e.getMessage(), e.getMessage().contains(mode));
+                assertTrue(e.getMessage(), e.getMessage().contains("mock, local, sepolia, mainnet"));
+            }
         }
     }
 
@@ -128,7 +101,7 @@ public class BlockchainConfigTest {
 
     @Test
     public void testLocalModeIsChainBackedWithLocalChainIdAndClockEpochs() {
-        System.setProperty(PROP_MODE, "local");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "local");
 
         BlockchainConfig config = BlockchainConfig.getInstance();
 
@@ -156,17 +129,17 @@ public class BlockchainConfigTest {
     }
 
     @Test
-    public void testSystemPropertySetsContractCodeHash() {
+    public void testConfiguredContractCodeHash() {
         String hash = "0x" + "ab".repeat(32);
-        System.setProperty(PROP_CODEHASH, hash);
+        config.set(BlockchainConfigTuningConfig.class, "contract.codehash", hash);
 
         assertEquals(hash, BlockchainConfig.getInstance().getContractCodeHash());
     }
 
     @Test
-    public void testSystemPropertyOverridesGasModel() {
-        System.setProperty(PROP_GAS_PRICE_GWEI, "9");
-        System.setProperty(PROP_GAS_WRITE_STANDARD, "80000");
+    public void testConfiguredGasModel() {
+        config.set(BlockchainConfigTuningConfig.class, "gas.price.gwei", 9)
+            .set(BlockchainConfigTuningConfig.class, "gas.write.standard", "80000");
 
         BlockchainConfig config = BlockchainConfig.getInstance();
 
@@ -175,41 +148,28 @@ public class BlockchainConfigTest {
     }
 
     @Test
-    public void testOsgiOverrideTakesPrecedenceOverSystemProperty() {
-        System.setProperty(PROP_GAS_PRICE_GWEI, "11");
-        RuntimePropertyOverrideRegistry.setOverrides(BlockchainConfigTuningService.NAMESPACE,
-            Collections.singletonMap(PROP_GAS_PRICE_GWEI, "5")
-        );
-        RuntimePropertySourceRegistry.markSource(BlockchainConfigTuningService.COMPONENT, "osgi-config-admin");
+    public void testSourceIsFileOnlyWhenAFileSetsThePid() throws Exception {
+        assertEquals("defaults", BlockchainConfigIntrospection.source());
 
-        BlockchainConfig config = BlockchainConfig.getInstance();
+        Path file = folder.getRoot().toPath().resolve(
+            ValidatorConfiguration.pid(BlockchainConfigTuningConfig.class) + ValidatorConfiguration.FILE_SUFFIX);
+        Files.writeString(file, "{\"gas.price.gwei\": 5}", StandardCharsets.UTF_8);
+        ValidatorConfiguration.install(ValidatorConfiguration.load(folder.getRoot().toPath(), true, Map.<String, String>of()::get, null));
 
-        assertEquals(5L, config.getGasPriceGwei());
-        assertEquals("osgi-config-admin", BlockchainConfigIntrospection.source());
+        assertEquals("file", BlockchainConfigIntrospection.source());
+        assertEquals(5L, BlockchainConfig.getInstance().getGasPriceGwei());
     }
 
     @Test
-    public void testTuningServicePublishesOverridesThroughTheSharedRegistry() {
-        BlockchainConfigTuningConfig osgiConfig = mock(BlockchainConfigTuningConfig.class);
-        when(osgiConfig.gas_price_gwei()).thenReturn(7L);
-        BlockchainConfigTuningService service = new BlockchainConfigTuningService();
+    public void testInstallingAnotherConfigurationRebuildsTheInstance() {
+        BlockchainConfig first = BlockchainConfig.getInstance();
+        assertSame(first, BlockchainConfig.getInstance());
 
-        service.activate(osgiConfig);
-        assertEquals("7", RuntimePropertyOverrideRegistry.get(PROP_GAS_PRICE_GWEI));
-        assertEquals(7L, BlockchainConfig.getInstance().getGasPriceGwei());
-        assertEquals("osgi-config-admin", BlockchainConfigIntrospection.source());
+        config.set(BlockchainConfigTuningConfig.class, "gas.price.gwei", 7);
 
-        service.deactivate();
-        assertNull(RuntimePropertyOverrideRegistry.get(PROP_GAS_PRICE_GWEI));
-        assertEquals("env-or-system-properties", BlockchainConfigIntrospection.source());
-    }
-
-    private void clearProps() {
-        System.clearProperty(PROP_MODE);
-        System.clearProperty(PROP_CONTRACT);
-        System.clearProperty(PROP_RPC_URL);
-        System.clearProperty(PROP_GAS_PRICE_GWEI);
-        System.clearProperty(PROP_GAS_WRITE_STANDARD);
-        System.clearProperty(PROP_CODEHASH);
+        BlockchainConfig second = BlockchainConfig.getInstance();
+        assertNotSame(first, second);
+        assertEquals(7L, second.getGasPriceGwei());
+        assertFalse(first.getGasPriceGwei() == second.getGasPriceGwei());
     }
 }

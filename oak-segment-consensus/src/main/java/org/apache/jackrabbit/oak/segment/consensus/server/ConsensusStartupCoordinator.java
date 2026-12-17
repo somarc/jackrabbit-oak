@@ -25,7 +25,7 @@ import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterService;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.SegmentHttpServer;
@@ -39,17 +39,13 @@ final class ConsensusStartupCoordinator {
     private static final Logger log = LoggerFactory.getLogger(ConsensusStartupCoordinator.class);
 
     StartupOutcome initialize(StartupContext context) throws IOException {
-        String consensusEnabled = RuntimeConfigValueResolver.readString("consensus.enabled", "false");
-        AeronClusterConfig aeronConfig = context.aeronConfig;
+        AeronClusterConfig aeronConfig = context.aeronConfig != null
+            ? context.aeronConfig
+            : ValidatorConfiguration.current().get(AeronClusterConfig.class);
         String selfUrl = GlobalStoreRuntimeConfigUtil.resolveSelfUrl(context.port, aeronConfig);
         List<String> peerUrls = GlobalStoreRuntimeConfigUtil.resolvePeerUrls(aeronConfig);
 
-        boolean enableConsensus = "true".equalsIgnoreCase(consensusEnabled);
-        if (aeronConfig != null && !aeronConfig.enabled()) {
-            enableConsensus = false;
-        }
-
-        if (!enableConsensus) {
+        if (!aeronConfig.enabled()) {
             return new StartupOutcome(
                 StartupDisposition.DISABLED,
                 context.aeronClusterService,
@@ -69,12 +65,11 @@ final class ConsensusStartupCoordinator {
 
         AeronClusterService clusterService = context.aeronClusterService;
         if (clusterService == null) {
-            log.warn("⚠️  AeronClusterService not configured (OSGi) - using standalone instance");
             clusterService = context.componentFactory.createAeronClusterService();
         }
 
-        boolean observeElections = aeronConfig != null && aeronConfig.observeElections();
-        boolean logClusterStateDetails = aeronConfig != null && aeronConfig.logClusterStateDetails();
+        boolean observeElections = aeronConfig.observeElections();
+        boolean logClusterStateDetails = aeronConfig.logClusterStateDetails();
 
         AeronClusterStartupResult startupResult = clusterService.startCluster(
             context.fileStore,

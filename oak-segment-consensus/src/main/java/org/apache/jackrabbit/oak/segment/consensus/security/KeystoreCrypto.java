@@ -16,6 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.security;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
@@ -43,7 +45,6 @@ import java.util.Properties;
 final class KeystoreCrypto {
 
     static final String PASSPHRASE_ENV = "VALIDATOR_WALLET_PASSPHRASE";
-    static final String PASSPHRASE_PROPERTY = "validator.wallet.passphrase";
 
     /** OWASP's current minimum for PBKDF2-HMAC-SHA256; applies to files written from now on. */
     static final int PBKDF2_ITERATIONS = 600_000;
@@ -64,10 +65,10 @@ final class KeystoreCrypto {
     private KeystoreCrypto() {
     }
 
-    /** The passphrase from {@value #PASSPHRASE_ENV} or {@value #PASSPHRASE_PROPERTY}, or null when unset. */
+    /** The configured {@code wallet.passphrase}, or null when it is empty. */
     static String resolvePassphrase() {
-        String p = System.getenv(PASSPHRASE_ENV);
-        return p != null ? p : System.getProperty(PASSPHRASE_PROPERTY);
+        String passphrase = ValidatorConfiguration.current().get(NodeRuntimeTuningConfig.class).wallet_passphrase();
+        return passphrase.isEmpty() ? null : passphrase;
     }
 
     /** Encrypts {@code plaintext} into {@code ciphertextProperty} with a fresh salt and IV. */

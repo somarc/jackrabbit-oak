@@ -17,7 +17,8 @@
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.util.FormatUtils;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
@@ -62,7 +63,8 @@ public class DashboardHandler {
                 && DashboardHandler.class.getPackage().getImplementationVersion() != null
                 ? DashboardHandler.class.getPackage().getImplementationVersion()
                 : "dev";
-        final String externalDashboardUrl = RuntimeConfigValueResolver.readString("oak.dashboard.external.url", "");
+        final String externalDashboardUrl =
+            ValidatorConfiguration.current().get(RuntimeUiTuningConfig.class).external_dashboard_url();
         final String uptime = formatUptime(java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime());
         final String now = formatTimestamp(System.currentTimeMillis());
 
@@ -136,11 +138,7 @@ public class DashboardHandler {
 
         List<Map<String, Object>> endpoints = new ArrayList<>();
         entry(endpoints, "local-diagnostic", "GET", "/v1/index", "Live validator surface manifest", "Discovery", null, null);
-        entry(endpoints, "source", "GET", "/v1/config/osgi", "Effective OSGi config values", "Configuration", "config.osgi.v1", "/ops/v1/config/osgi");
-        entry(endpoints, "source", "GET", "/v1/config/osgi/schema", "OSGi config metadata schema", "Configuration", "config.osgi.schema.v1", "/ops/v1/config/osgi/schema");
-        entry(endpoints, "source", "GET", "/v1/config/osgi/sources", "OSGi config source map", "Configuration", "config.osgi.sources.v1", "/ops/v1/config/osgi/sources");
-        entry(endpoints, "source", "GET", "/v1/config/osgi/coverage", "OSGi config coverage and missing keys", "Configuration", "config.osgi.coverage.v1", "/ops/v1/config/osgi/coverage");
-        entry(endpoints, "source", "GET", "/v1/config/osgi/delta", "OSGi config values drift from defaults", "Configuration", "config.osgi.delta.v1", "/ops/v1/config/osgi/delta");
+        entry(endpoints, "source", "GET", "/v1/config", "Configuration per PID: type, default, value, source and changed, plus JVM settings", "Configuration", OsgiConfigApiHandler.CONTRACT_VERSION, "/ops/v1/config");
         entry(endpoints, "local-diagnostic", "GET", "/health", "Shallow health", "Health", null, "/ops/v1/health");
         entry(endpoints, "local-diagnostic", "GET", "/health/local", "Local-only liveness", "Health", null, null);
         entry(endpoints, "local-diagnostic", "GET", "/health/deep", "Deep dependency health", "Health", null, "/v1/ops/snapshots/runtime");
@@ -199,7 +197,7 @@ public class DashboardHandler {
         entry(endpoints, "internal", "GET", "/v1/binary/download-url/{blobId}?ttl=300", "Issue a signed, expiring download URL", "Binary", null, null);
 
         entry(endpoints, "local-ui", "GET", "/api-browser", "Validator-local diagnostic API browser", "UI", null, LOCAL_UI_REPLACEMENT);
-        entry(endpoints, "local-ui", "GET", "/console/configMgr", "Read-only configuration manager (OSGi contract and effective values)", "Configuration", null, LOCAL_UI_REPLACEMENT);
+        entry(endpoints, "local-ui", "GET", "/console/configMgr", "Read-only configuration manager (every PID, its values and their sources)", "Configuration", null, LOCAL_UI_REPLACEMENT);
         entry(endpoints, "local-ui", "GET", "/dashboard", "Control-plane landing page", "UI", null, LOCAL_UI_REPLACEMENT);
         entry(endpoints, "local-ui", "GET", "/", "Control-plane landing page", "UI", null, LOCAL_UI_REPLACEMENT);
 
@@ -357,7 +355,7 @@ public class DashboardHandler {
     public void handleConfigConsole(HttpServletResponse response) throws IOException {
         Map<String, String> tokens = new LinkedHashMap<>();
         tokens.put("{{MODE_LABEL}}", resolveModeTemplateTokens()[1]);
-        tokens.putAll(new ConfigConsoleView(new OsgiConfigApiHandler()).tokens());
+        tokens.putAll(new ConfigConsoleView(ValidatorConfiguration.current()).tokens());
         writeResolvedTemplate(response, "/config-console-template.html", tokens);
     }
 
@@ -459,7 +457,7 @@ public class DashboardHandler {
             return "";
         }
         return "<a class=\"link\" href=\"" + FormatUtils.escapeHtml(externalDashboardUrl)
-            + "\"><strong>External Ops Dashboard</strong><div class=\"muted\">Optional upstream operator surface configured via <code>-Doak.dashboard.external.url</code>.</div></a>";
+            + "\"><strong>External Ops Dashboard</strong><div class=\"muted\">Optional upstream operator surface configured by <code>external.dashboard.url</code>.</div></a>";
     }
 
     private String applyTemplateTokens(String template, Map<String, String> tokens) {

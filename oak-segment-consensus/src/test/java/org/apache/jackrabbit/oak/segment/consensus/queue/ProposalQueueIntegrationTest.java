@@ -16,6 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.queue;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 
 import org.apache.jackrabbit.oak.segment.consensus.eth.BeaconChainClient;
@@ -23,7 +25,7 @@ import org.apache.jackrabbit.oak.segment.consensus.evm.impl.MockEventDrivenEvmBr
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueueTestSupport.NoopRaftAppendCallback;
 import org.junit.After;
 import org.junit.Before;
-import org.junit.BeforeClass;
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.math.BigInteger;
@@ -53,19 +55,16 @@ import static org.junit.Assert.*;
  * of adaptive release, compatibility tier overlays, and retry logic.
  */
 public class ProposalQueueIntegrationTest {
+
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule()
+        .set(BlockchainConfigTuningConfig.class, "mode", "mock");
     
     private MockEventDrivenEvmBridge bridge;
     private ProposalQueueManagerOptimized queueManager;
     private BeaconChainClient beaconClient;
     private CountDownLatch raftAppendLatch;
     private String appendedProposalId;
-    
-    @BeforeClass
-    public static void setUpClass() {
-        // Ensure mock mode is set for all tests
-        // BlockchainConfig reads from system property oak.blockchain.mode
-        System.setProperty("oak.blockchain.mode", "mock");
-    }
     
     @Before
     public void setUp() {
@@ -177,19 +176,6 @@ public class ProposalQueueIntegrationTest {
         if (beaconClient != null) {
             beaconClient.stopBackgroundPolling();
         }
-        System.clearProperty("oak.proposal.release.mode");
-        System.clearProperty("oak.proposal.persistence.flush.ms");
-        System.clearProperty("oak.proposal.persistence.flush.batch");
-        System.clearProperty("oak.consensus.max.pending.messages");
-        System.clearProperty("oak.proposal.confirmation.required");
-        System.clearProperty("oak.proposal.payload.inline.max.bytes");
-        System.clearProperty("oak.proposal.payload.spill.soft.pending");
-        System.clearProperty("oak.proposal.payload.spill.max.bytes");
-        System.clearProperty("oak.proposal.hard.max.pending");
-        System.clearProperty("oak.proposal.payload.spill.dir");
-        System.clearProperty("oak.consensus.backpressure.timeout.ms");
-        System.clearProperty("oak.consensus.backpressure.park.nanos");
-        System.clearProperty("oak.proposal.processed.retention.ms");
     }
     
     @Test
@@ -238,7 +224,7 @@ public class ProposalQueueIntegrationTest {
 
     @Test
     public void testPriorityTierWaitsForConfiguredConfirmations() throws InterruptedException {
-        System.setProperty("oak.proposal.confirmation.required", "2");
+        config.set(ProposalQueueTuningConfig.class, "required.confirmations", "2");
         recreateQueueManager();
         assertEquals("Queue should load the configured confirmation depth",
             2L, longStat(queueManager.getQueueStats(), "requiredConfirmations"));
@@ -279,7 +265,7 @@ public class ProposalQueueIntegrationTest {
 
     @Test
     public void testPriorityTaggedProposalStillRoutesThroughAdaptiveScheduler() throws InterruptedException {
-        System.setProperty("oak.proposal.release.mode", "adaptive-active");
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "adaptive-active");
         recreateQueueManager();
 
         String proposalId = "test-priority-scheduled-001";
@@ -319,7 +305,7 @@ public class ProposalQueueIntegrationTest {
 
     @Test
     public void testProofTierDoesNotChangeAdaptiveRouting() throws InterruptedException {
-        System.setProperty("oak.proposal.release.mode", "adaptive-active");
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "adaptive-active");
         recreateQueueManager();
 
         String proposalId = "test-proof-tier-reconcile-001";
@@ -358,7 +344,7 @@ public class ProposalQueueIntegrationTest {
 
     @Test
     public void testSingleProposalRemainsVerifiedUntilIngressAcceptsIt() throws Exception {
-        System.setProperty("oak.proposal.release.mode", "adaptive-active");
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "adaptive-active");
 
         CountDownLatch rejectedOnce = new CountDownLatch(1);
         CountDownLatch accepted = new CountDownLatch(1);
@@ -425,7 +411,7 @@ public class ProposalQueueIntegrationTest {
 
     @Test
     public void testPriorityTaggedProposalRetriesThroughAdaptiveQueueWhenIngressRejectsIt() throws Exception {
-        System.setProperty("oak.proposal.release.mode", "adaptive-active");
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "adaptive-active");
 
         CountDownLatch rejectedOnce = new CountDownLatch(1);
         CountDownLatch accepted = new CountDownLatch(1);
@@ -564,8 +550,8 @@ public class ProposalQueueIntegrationTest {
     public void testAdaptiveActiveStandardTierBypassesEpochDelay() throws InterruptedException {
         queueManager.stop();
 
-        System.setProperty("oak.proposal.release.mode", "adaptive-active");
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "adaptive-active");
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         CountDownLatch latch = new CountDownLatch(1);
 
         RaftAppendCallback callback = new RaftAppendCallback() {
@@ -648,9 +634,9 @@ public class ProposalQueueIntegrationTest {
     public void testAdaptiveActiveBuffersOverflowAndPromotesAfterPressureClears() throws Exception {
         queueManager.stop();
 
-        System.setProperty("oak.proposal.release.mode", "adaptive-active");
-        System.setProperty("oak.consensus.max.pending.messages", "1");
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "adaptive-active");
+        config.set(ProposalQueueTuningConfig.class, "max.pending.messages", "1");
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         CountDownLatch latch = new CountDownLatch(1);
 
         RaftAppendCallback callback = new RaftAppendCallback() {
@@ -765,8 +751,8 @@ public class ProposalQueueIntegrationTest {
     public void testAdaptiveActiveDeleteBypassesEpochDelay() throws InterruptedException {
         queueManager.stop();
 
-        System.setProperty("oak.proposal.release.mode", "adaptive-active");
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "adaptive-active");
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         CountDownLatch latch = new CountDownLatch(1);
 
         RaftAppendCallback callback = new RaftAppendCallback() {
@@ -846,12 +832,12 @@ public class ProposalQueueIntegrationTest {
         queueManager.stop();
         bridge.stop();
 
-        System.setProperty("oak.proposal.release.mode", "adaptive-active");
-        System.setProperty("oak.proposal.persistence.flush.ms", "0");
-        System.setProperty("oak.proposal.persistence.flush.batch", "1");
-        System.setProperty("oak.consensus.max.pending.messages", "1");
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "adaptive-active");
+        config.set(ProposalQueueTuningConfig.class, "persistence.flush.interval.ms", "0");
+        config.set(ProposalQueueTuningConfig.class, "persistence.flush.batch", "1");
+        config.set(ProposalQueueTuningConfig.class, "max.pending.messages", "1");
 
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         Path persistenceDir = Files.createTempDirectory("proposal-restore-adaptive");
 
         MockEventDrivenEvmBridge firstBridge = new MockEventDrivenEvmBridge(
@@ -969,12 +955,12 @@ public class ProposalQueueIntegrationTest {
         queueManager.stop();
         bridge.stop();
 
-        System.setProperty("oak.proposal.release.mode", "adaptive-active");
-        System.setProperty("oak.proposal.persistence.flush.ms", "0");
-        System.setProperty("oak.proposal.persistence.flush.batch", "1");
-        System.setProperty("oak.consensus.max.pending.messages", "1");
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "adaptive-active");
+        config.set(ProposalQueueTuningConfig.class, "persistence.flush.interval.ms", "0");
+        config.set(ProposalQueueTuningConfig.class, "persistence.flush.batch", "1");
+        config.set(ProposalQueueTuningConfig.class, "max.pending.messages", "1");
 
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         Path persistenceDir = Files.createTempDirectory("proposal-restore-adaptive-overflow");
 
         MockEventDrivenEvmBridge firstBridge = new MockEventDrivenEvmBridge(
@@ -1106,10 +1092,10 @@ public class ProposalQueueIntegrationTest {
         queueManager.stop();
         bridge.stop();
 
-        System.setProperty("oak.proposal.persistence.flush.ms", "0");
-        System.setProperty("oak.proposal.persistence.flush.batch", "1");
-        System.setProperty("oak.proposal.payload.inline.max.bytes", "4");
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        config.set(ProposalQueueTuningConfig.class, "persistence.flush.interval.ms", "0");
+        config.set(ProposalQueueTuningConfig.class, "persistence.flush.batch", "1");
+        config.set(ProposalQueueTuningConfig.class, "payload.inline.max.bytes", "4");
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         Path persistenceDir = Files.createTempDirectory("proposal-restore-processed-pending");
 
         MockEventDrivenEvmBridge firstBridge = new MockEventDrivenEvmBridge(
@@ -1235,8 +1221,8 @@ public class ProposalQueueIntegrationTest {
     public void testRetriesProcessedProposalLiveWhenDurabilityStalls() throws Exception {
         queueManager.stop();
 
-        System.setProperty("oak.consensus.backpressure.timeout.ms", "50");
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        config.set(ProposalQueueTuningConfig.class, "backpressure.timeout.ms", "50");
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         raftAppendLatch = new CountDownLatch(2);
         final AtomicInteger appendCount = new AtomicInteger();
         final String proposalId = "processed-stall-retry-001";
@@ -1312,8 +1298,8 @@ public class ProposalQueueIntegrationTest {
     public void testLargePayloadSpillsToDiskAndCleansUpAfterProcessing() throws Exception {
         queueManager.stop();
 
-        System.setProperty("oak.proposal.payload.inline.max.bytes", "4");
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        config.set(ProposalQueueTuningConfig.class, "payload.inline.max.bytes", "4");
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         Path persistenceDir = Files.createTempDirectory("proposal-payload-spill");
         CountDownLatch latch = new CountDownLatch(1);
         final String message = "payload that is much larger than four bytes";
@@ -1387,8 +1373,8 @@ public class ProposalQueueIntegrationTest {
     public void testHardPendingLimitRejectsNewProposal() throws Exception {
         queueManager.stop();
 
-        System.setProperty("oak.proposal.hard.max.pending", "1");
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        config.set(ProposalQueueTuningConfig.class, "hard.max.pending.proposals", "1");
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         ProposalQueueManagerOptimized testQueue = new ProposalQueueManagerOptimized(
             bridge,
             new NoopRaftAppendCallback(),
@@ -1440,10 +1426,10 @@ public class ProposalQueueIntegrationTest {
         queueManager.stop();
         bridge.stop();
 
-        System.setProperty("oak.proposal.persistence.flush.ms", "0");
-        System.setProperty("oak.proposal.persistence.flush.batch", "1");
-        System.setProperty("oak.proposal.payload.inline.max.bytes", "4");
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        config.set(ProposalQueueTuningConfig.class, "persistence.flush.interval.ms", "0");
+        config.set(ProposalQueueTuningConfig.class, "persistence.flush.batch", "1");
+        config.set(ProposalQueueTuningConfig.class, "payload.inline.max.bytes", "4");
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         Path persistenceDir = Files.createTempDirectory("proposal-missing-payload-restore");
 
         MockEventDrivenEvmBridge firstBridge = new MockEventDrivenEvmBridge(

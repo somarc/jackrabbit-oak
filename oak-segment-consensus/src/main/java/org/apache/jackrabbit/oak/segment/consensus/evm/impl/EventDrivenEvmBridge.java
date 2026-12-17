@@ -18,6 +18,8 @@ package org.apache.jackrabbit.oak.segment.consensus.evm.impl;
 
 import io.reactivex.disposables.Disposable;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker;
 import org.apache.jackrabbit.oak.segment.consensus.evm.EvmBridge;
 import org.apache.jackrabbit.oak.segment.consensus.evm.PaymentProof;
@@ -208,7 +210,7 @@ public class EventDrivenEvmBridge implements EvmBridge {
         
         if (rpcUrl == null || rpcUrl.isEmpty()) {
             log.error("❌ Cannot start Web3j subscription: RPC URL not configured");
-            log.error("   Set OAK_BLOCKCHAIN_RPC_URL environment variable");
+            log.error("   Set rpc.url of {}", ValidatorConfiguration.pid(BlockchainConfigTuningConfig.class));
             return;
         }
         

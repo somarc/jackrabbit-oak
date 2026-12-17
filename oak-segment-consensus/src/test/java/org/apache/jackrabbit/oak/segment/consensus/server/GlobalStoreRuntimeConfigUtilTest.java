@@ -17,7 +17,9 @@
 package org.apache.jackrabbit.oak.segment.consensus.server;
 
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
-import org.junit.After;
+import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.lang.reflect.Proxy;
@@ -39,19 +41,22 @@ import static org.junit.Assert.assertThrows;
 
 public class GlobalStoreRuntimeConfigUtilTest {
 
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
+
     @Test
     public void allThreeLocalPerspectivesHaveTheSameIdentityAndGenesis() throws Exception {
         int[] ports = {8090, 8092, 8094};
         String expectedDigest = null;
         for (int self : ports) {
-            System.setProperty("consensus.self.url", "http://localhost:" + self);
+            config.set(AeronClusterConfig.class, "selfUrl", "http://localhost:" + self);
             List<String> peers = new ArrayList<>();
             for (int peer : ports) {
                 if (peer != self) {
                     peers.add("http://127.0.0.1:" + peer);
                 }
             }
-            System.setProperty("consensus.peers", String.join(",", peers));
+            config.set(AeronClusterConfig.class, "peerUrls", peers);
             SortedSet<String> members = new TreeSet<>(GlobalStoreRuntimeConfigUtil.resolvePeerUrls(null));
             members.add(GlobalStoreRuntimeConfigUtil.resolveSelfUrl(self, null));
             assertEquals(new TreeSet<>(List.of("http://127.0.0.1:8090", "http://127.0.0.1:8092", "http://127.0.0.1:8094")), members);
@@ -75,13 +80,6 @@ public class GlobalStoreRuntimeConfigUtilTest {
         assertThrows(IllegalArgumentException.class, () -> ServerNetworkUtil.canonicalHttpUrl("http://host:8090/?value=1"));
     }
 
-    @After
-    public void tearDown() {
-        System.clearProperty("wallet.keystore.path");
-        System.clearProperty("consensus.self.url");
-        System.clearProperty("consensus.peers");
-    }
-
     @Test
     public void testResolveNodeKeystorePathUsesStoreDefault() {
         String path = GlobalStoreRuntimeConfigUtil.resolveNodeKeystorePath("/tmp/oak");
@@ -91,7 +89,7 @@ public class GlobalStoreRuntimeConfigUtilTest {
 
     @Test
     public void testResolveNodeKeystorePathUsesConfiguredOverride() {
-        System.setProperty("wallet.keystore.path", "/secure/validator.properties");
+        config.set(NodeRuntimeTuningConfig.class, "wallet.keystore.path", "/secure/validator.properties");
 
         String path = GlobalStoreRuntimeConfigUtil.resolveNodeKeystorePath("/tmp/oak");
 
@@ -104,8 +102,8 @@ public class GlobalStoreRuntimeConfigUtilTest {
     }
 
     @Test
-    public void testIsConfiguredSelfUrlUsesRuntimeProperty() {
-        System.setProperty("consensus.self.url", "https://validator.example.com");
+    public void testIsConfiguredSelfUrlUsesCurrentConfiguration() {
+        config.set(AeronClusterConfig.class, "selfUrl", "https://validator.example.com");
 
         assertTrue(GlobalStoreRuntimeConfigUtil.isConfiguredSelfUrl(null));
     }
@@ -117,7 +115,7 @@ public class GlobalStoreRuntimeConfigUtilTest {
 
     @Test
     public void testResolveSelfUrlPrefersAeronConfig() {
-        System.setProperty("consensus.self.url", "http://property.example.com:8090");
+        config.set(AeronClusterConfig.class, "selfUrl", "http://property.example.com:8090");
 
         String url = GlobalStoreRuntimeConfigUtil.resolveSelfUrl(
             8090,
@@ -128,8 +126,8 @@ public class GlobalStoreRuntimeConfigUtilTest {
     }
 
     @Test
-    public void testResolveSelfUrlFallsBackToConfiguredProperty() {
-        System.setProperty("consensus.self.url", "https://public.example.com:443");
+    public void testResolveSelfUrlFallsBackToCurrentConfiguration() {
+        config.set(AeronClusterConfig.class, "selfUrl", "https://public.example.com:443");
 
         String url = GlobalStoreRuntimeConfigUtil.resolveSelfUrl(8090, null);
 
@@ -156,8 +154,8 @@ public class GlobalStoreRuntimeConfigUtilTest {
     }
 
     @Test
-    public void testResolvePeerUrlsFallsBackToConfiguredProperty() {
-        System.setProperty("consensus.peers", "http://127.0.0.1:8091, http://127.0.0.1:8092");
+    public void testResolvePeerUrlsFallsBackToCurrentConfiguration() {
+        config.set(AeronClusterConfig.class, "peerUrls", List.of("http://127.0.0.1:8091", " http://127.0.0.1:8092"));
 
         List<String> peerUrls = GlobalStoreRuntimeConfigUtil.resolvePeerUrls(null);
 

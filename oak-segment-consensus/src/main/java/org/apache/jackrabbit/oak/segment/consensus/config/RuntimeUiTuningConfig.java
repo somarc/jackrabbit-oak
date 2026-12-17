@@ -20,20 +20,16 @@ import org.osgi.service.metatype.annotations.AttributeDefinition;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
-    name = "Oak Runtime UI Tuning",
-    description = "Optional OSGi overrides for API browser and external dashboard links."
+    pid = "org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningConfig",
+    name = "Oak Chain - Browser UI",
+    description = "The validator's local diagnostic pages."
 )
 public @interface RuntimeUiTuningConfig {
 
-    @AttributeDefinition(
-        name = "Browser UI Enabled Override",
-        description = "Set true or false to override oak.http.browser.ui.enabled. Empty preserves existing behavior."
-    )
-    String browser_ui_enabled() default "";
+    @AttributeDefinition(name = "Browser UI Enabled",
+        description = "Serve the dashboard, explorer, API browser and configuration console.")
+    boolean browser_ui_enabled() default true;
 
-    @AttributeDefinition(
-        name = "External Dashboard URL",
-        description = "Override oak.dashboard.external.url. Empty preserves existing behavior."
-    )
+    @AttributeDefinition(name = "External Dashboard URL", description = "Link shown on the dashboard. Empty: none.")
     String external_dashboard_url() default "";
 }

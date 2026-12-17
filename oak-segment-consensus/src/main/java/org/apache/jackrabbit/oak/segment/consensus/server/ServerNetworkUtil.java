@@ -68,8 +68,8 @@ public final class ServerNetworkUtil {
      * <p>If the URL contains a hostname (not an IP), resolves it to an IP address.
      * This ensures reliable networking in Docker environments where DNS can be unreliable.
      *
-     * <p>For production deployments (ngrok, cloud environments), set `consensus.self.url`
-     * system property to override this behavior.
+     * <p>For production deployments (ngrok, cloud environments), set {@code selfUrl} of
+     * {@code AeronClusterConfig} to override this behavior.
      *
      * @param url URL with hostname (e.g., "http://localhost:8090" or "http://validator-1:8090")
      * @return URL with IP address (e.g., "http://127.0.0.1:8090" or "http://172.18.0.2:8090")

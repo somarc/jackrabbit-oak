@@ -135,7 +135,6 @@
         .col_Name { width: 55%; }
         .num { text-align: right; width: 6em; }
         .num.hl { color: #b25b00; font-weight: bold; }
-        .num.drift { color: #6b4fbb; font-weight: bold; }
         .toggle::before { content: "\25B8"; display: inline-block; width: 1.2em; color: #333; }
         tr.open .toggle::before { content: "\25BE"; }
         .bName { font-weight: normal; }
@@ -184,10 +183,11 @@
         .ro-check { color: #555; }
         .flag { display: inline-block; margin-left: .6em; padding: 0 .4em; font-size: 11px; border-radius: 3px; vertical-align: middle; }
         .flag.changed { border: 1px solid #fcefa1; background: #fbf9ee; color: #8a6d00; }
-        .flag.drift { border: 1px solid #d6ccef; background: #f5f2fc; color: #6b4fbb; }
-        tr.prop.declared-only .minWidthCell { color: #888; }
-        .risk-expert-only { color: #b00; }
-        .risk-guarded { color: #8a6d00; }
+        .flag.source-default { border: 1px solid #ddd; background: #f7f7f7; color: #777; }
+        .flag.source-file { border: 1px solid #b9d0ea; background: #eef4fb; color: #1f4f82; }
+        .flag.source-env, .flag.source-secret { border: 1px solid #c4e0c4; background: #f0f8f0; color: #2d6a2d; }
+        .panelTitle { margin: 1.4em 0 0; font-size: 14px; }
+        table.nicetable.plain td { cursor: default; }
 
         #footer { margin-top: 1em; color: #777; font-size: 11px; }
         #footer a { color: #555; }
@@ -207,18 +207,17 @@
         <span class="right">{{MODE_LABEL}}</span>
     </nav>
 
-    <p class="statline {{CONFIG_ADMIN_STATE}}">{{CONFIG_ADMIN_STATLINE}}</p>
+    <p class="statline">{{CONFIG_DIR_STATLINE}}</p>
     <p class="statline">{{CONFIG_STATLINE}}</p>
 
     <div class="buttonGroup">
         <div class="filterBox">
-            <input id="filter" type="search" placeholder="Name, PID, property or -D key" title="Filter configurations and properties" autocomplete="off">
+            <input id="filter" type="search" placeholder="Name, PID or property" title="Filter configurations and properties" autocomplete="off">
             <span id="filterClear" class="filterClear" title="Clear filter">&#x2716;</span>
             <button id="filterApply" type="button">Apply Filter</button>
         </div>
         <span class="spacer"></span>
         <button type="button" data-only="changed" aria-pressed="false">Changed only</button>
-        <button type="button" data-only="drift" aria-pressed="false">Drift only</button>
         <button type="button" data-expand="true">Expand All</button>
         <button type="button" data-expand="false">Collapse All</button>
         <button type="button" onclick="location.reload()">Reload</button>
@@ -230,8 +229,6 @@
                 <th data-sort="text">Source</th>
                 <th data-sort="num">Properties</th>
                 <th data-sort="num">Changed</th>
-                <th data-sort="num">Drift</th>
-                <th data-sort="text">Status</th>
             </tr>
         </thead>
         <tbody>
@@ -239,19 +236,25 @@
         </tbody>
     </table>
 
+    <h2 class="panelTitle">JVM settings</h2>
+    <p class="statline">Read by Oak, Aeron, Agrona, logback or the JVM itself, not by the validator's configuration. Set them as java options.</p>
+    <table id="jvmTable" class="nicetable plain">
+        <tbody>
+{{JVM_ROWS}}
+        </tbody>
+    </table>
+
     <p id="footer">
-        Read-only. Change configuration through the validator launch flags (<code>-D</code>) or environment, then restart.
-        <em>Drift</em> counts OSGi properties no runtime value reports plus runtime values with no OSGi declaration.
-        JSON: <a href="/v1/config/osgi">effective</a> &middot; <a href="/v1/config/osgi/schema">schema</a> &middot;
-        <a href="/v1/config/osgi/sources">sources</a> &middot; <a href="/v1/config/osgi/coverage">coverage</a> &middot;
-        <a href="/v1/config/osgi/delta">delta</a>
+        Read-only. Edit the <code>&lt;PID&gt;.cfg.json</code> files of the configuration directory, then restart.
+        Source: <em>file</em> is a literal value, <em>env</em> and <em>secret</em> come from <code>$[env:NAME]</code> and
+        <code>$[secret:name]</code>, <em>default</em> is the declared default. JSON: <a href="/v1/config">/v1/config</a>
     </p>
 </div>
 <script>
     (function () {
         var tbody = document.querySelector('#configTable tbody');
         var filter = document.getElementById('filter');
-        var only = { changed: false, drift: false };
+        var only = { changed: false };
 
         function pairs() {
             return Array.prototype.map.call(tbody.querySelectorAll('tr.config-row'), function (row) {
@@ -276,13 +279,12 @@
 
         function apply() {
             var query = filter.value.trim().toLowerCase();
-            var narrowed = query || only.changed || only.drift;
+            var narrowed = query || only.changed;
             pairs().forEach(function (p) {
                 var header = p.row.textContent.toLowerCase();
                 var visible = 0;
                 p.detail.querySelectorAll('tr.prop').forEach(function (prop) {
                     var show = (!only.changed || prop.classList.contains('changed'))
-                        && (!only.drift || !prop.classList.contains('bound'))
                         && (!query || header.indexOf(query) >= 0 || prop.textContent.toLowerCase().indexOf(query) >= 0);
                     prop.hidden = !show;
                     if (show) { visible++; }

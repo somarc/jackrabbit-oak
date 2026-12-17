@@ -16,6 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.security;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -35,12 +37,16 @@ import java.util.Properties;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class KeystoreCryptoTest {
 
     private static final byte[] SECRET = "validator secret key bytes".getBytes(StandardCharsets.UTF_8);
+
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
@@ -97,16 +103,12 @@ public class KeystoreCryptoTest {
     }
 
     @Test
-    public void passphraseComesFromTheSystemPropertyWhenTheEnvironmentHasNone() {
-        if (System.getenv(KeystoreCrypto.PASSPHRASE_ENV) != null) {
-            return;
-        }
-        System.setProperty(KeystoreCrypto.PASSPHRASE_PROPERTY, "from-property");
-        try {
-            assertEquals("from-property", KeystoreCrypto.resolvePassphrase());
-        } finally {
-            System.clearProperty(KeystoreCrypto.PASSPHRASE_PROPERTY);
-        }
+    public void passphraseComesFromTheConfiguration() {
+        assertNull(KeystoreCrypto.resolvePassphrase());
+
+        config.set(NodeRuntimeTuningConfig.class, "wallet.passphrase", "from-config");
+
+        assertEquals("from-config", KeystoreCrypto.resolvePassphrase());
     }
 
     /** Sealed exactly as the wallet did before the count was honoured on read. */

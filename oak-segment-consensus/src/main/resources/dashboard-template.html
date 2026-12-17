@@ -620,13 +620,9 @@
             </section>
             <section class="contract-group">
                 <h3>OSGi configuration</h3>
-                <p class="group-intro">Work top to bottom: values, provenance, metadata, then drift and gaps.</p>
+                <p class="group-intro">Every PID with each property's type, default, value and source; changes apply on restart.</p>
                 <ol class="contract-list">
-                    <li class="contract"><span class="surface-dot surface-source" title="Governed source"></span><a class="contract-path" href="/v1/config/osgi">/v1/config/osgi</a><a class="inspect" href="/api-browser#GET%20/v1/config/osgi">Inspect</a><span class="contract-desc">Effective tuning values.</span></li>
-                    <li class="contract"><span class="surface-dot surface-source" title="Governed source"></span><a class="contract-path" href="/v1/config/osgi/sources">/v1/config/osgi/sources</a><a class="inspect" href="/api-browser#GET%20/v1/config/osgi/sources">Inspect</a><span class="contract-desc">Where each effective config group came from.</span></li>
-                    <li class="contract"><span class="surface-dot surface-source" title="Governed source"></span><a class="contract-path" href="/v1/config/osgi/schema">/v1/config/osgi/schema</a><a class="inspect" href="/api-browser#GET%20/v1/config/osgi/schema">Inspect</a><span class="contract-desc">Knob metadata: types, defaults, reload mode and risk.</span></li>
-                    <li class="contract"><span class="surface-dot surface-source" title="Governed source"></span><a class="contract-path" href="/v1/config/osgi/delta">/v1/config/osgi/delta</a><a class="inspect" href="/api-browser#GET%20/v1/config/osgi/delta">Inspect</a><span class="contract-desc">Current values versus defaults.</span></li>
-                    <li class="contract"><span class="surface-dot surface-source" title="Governed source"></span><a class="contract-path" href="/v1/config/osgi/coverage">/v1/config/osgi/coverage</a><a class="inspect" href="/api-browser#GET%20/v1/config/osgi/coverage">Inspect</a><span class="contract-desc">Config coverage and missing keys.</span></li>
+                    <li class="contract"><span class="surface-dot surface-source" title="Governed source"></span><a class="contract-path" href="/v1/config">/v1/config</a><a class="inspect" href="/api-browser#GET%20/v1/config">Inspect</a><span class="contract-desc">Configuration per PID, plus the JVM settings.</span></li>
                 </ol>
             </section>
         </div>

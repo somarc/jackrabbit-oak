@@ -16,8 +16,9 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.queue;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
-import org.junit.After;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.junit.Rule;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -26,48 +27,32 @@ import static org.junit.Assert.assertTrue;
 
 public class ProposalQueueTuningTest {
 
-    @After
-    public void clearProps() {
-        System.clearProperty("oak.proposal.persistence.enabled");
-        System.clearProperty("oak.proposal.persistence.flush.ms");
-        System.clearProperty("oak.proposal.persistence.flush.batch");
-        System.clearProperty("oak.proposal.release.mode");
-        System.clearProperty("oak.proposal.confirmation.required");
-        System.clearProperty("oak.proposal.validator.binary.upload.enabled");
-        System.clearProperty("oak.proposal.payload.inline.max.bytes");
-        System.clearProperty("oak.proposal.payload.spill.soft.pending");
-        System.clearProperty("oak.proposal.payload.spill.max.bytes");
-        System.clearProperty("oak.proposal.hard.max.pending");
-        System.clearProperty("oak.proposal.payload.spill.dir");
-        System.clearProperty("oak.blockchain.mode");
-        BlockchainConfig.reset();
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void testRequiredConfirmationsDefaultFollowsBlockchainMode() {
         String[][] cases = {{"mock", "1"}, {"local", "1"}, {"sepolia", "3"}};
         for (String[] c : cases) {
-            System.setProperty("oak.blockchain.mode", c[0]);
-            BlockchainConfig.reset();
+            config.set(BlockchainConfigTuningConfig.class, "mode", c[0]);
 
-            assertEquals(c[0], Integer.parseInt(c[1]), ProposalQueueTuning.fromSystemProperties().requiredConfirmations());
+            assertEquals(c[0], Integer.parseInt(c[1]), ProposalQueueTuning.current().requiredConfirmations());
         }
     }
 
     @Test
     public void testExplicitRequiredConfirmationsOverrideTheModeDefault() {
-        System.setProperty("oak.blockchain.mode", "sepolia");
-        BlockchainConfig.reset();
-        System.setProperty("oak.proposal.confirmation.required", "2");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
+        config.set(ProposalQueueTuningConfig.class, "required.confirmations", "2");
 
-        assertEquals(2, ProposalQueueTuning.fromSystemProperties().requiredConfirmations());
+        assertEquals(2, ProposalQueueTuning.current().requiredConfirmations());
         assertEquals(5, ProposalQueueTuning.resolveRequiredConfirmations(5));
         assertEquals(3, ProposalQueueTuning.resolveRequiredConfirmations(ProposalQueueTuning.DEFAULT_REQUIRED_CONFIRMATIONS));
     }
 
     @Test
-    public void testPersistenceDefaultsFromSystemProperties() {
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+    public void testPersistenceDefaultsFromConfiguration() {
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertTrue("Persistence should default to enabled", tuning.persistenceEnabled());
         assertEquals("Default flush interval should match constant",
@@ -79,12 +64,12 @@ public class ProposalQueueTuningTest {
     }
 
     @Test
-    public void testPersistenceOverridesFromSystemProperties() {
-        System.setProperty("oak.proposal.persistence.enabled", "false");
-        System.setProperty("oak.proposal.persistence.flush.ms", "750");
-        System.setProperty("oak.proposal.persistence.flush.batch", "400");
+    public void testPersistenceOverridesFromConfiguration() {
+        config.set(ProposalQueueTuningConfig.class, "persistence.enabled", "false");
+        config.set(ProposalQueueTuningConfig.class, "persistence.flush.interval.ms", "750");
+        config.set(ProposalQueueTuningConfig.class, "persistence.flush.batch", "400");
 
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertFalse("Persistence flag should be configurable", tuning.persistenceEnabled());
         assertEquals("Flush interval override should apply", 750L, tuning.persistenceFlushIntervalMs());
@@ -93,23 +78,23 @@ public class ProposalQueueTuningTest {
 
     @Test
     public void testReleaseModeDefaultsToAdaptiveActive() {
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertEquals(AdaptiveReleaseMode.ADAPTIVE_ACTIVE, tuning.releaseMode());
     }
 
     @Test
     public void testRequiredConfirmationsDefaultsToOne() {
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertEquals(1, tuning.requiredConfirmations());
     }
 
     @Test
     public void testRequiredConfirmationsOverrideApplies() {
-        System.setProperty("oak.proposal.confirmation.required", "3");
+        config.set(ProposalQueueTuningConfig.class, "required.confirmations", "3");
 
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertEquals(3, tuning.requiredConfirmations());
     }
@@ -117,9 +102,9 @@ public class ProposalQueueTuningTest {
     @Test
     public void testAnyOtherReleaseModeResolvesToActive() {
         for (String value : new String[] {"adaptive-shadow", "no-such-mode"}) {
-            System.setProperty("oak.proposal.release.mode", value);
+            config.set(ProposalQueueTuningConfig.class, "release.mode", value);
 
-            ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+            ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
             assertEquals(value, AdaptiveReleaseMode.ADAPTIVE_ACTIVE, tuning.releaseMode());
         }
@@ -127,50 +112,50 @@ public class ProposalQueueTuningTest {
 
     @Test
     public void testReleaseModeOverrideParsesActiveModeAlias() {
-        System.setProperty("oak.proposal.release.mode", "active");
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "active");
 
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertEquals(AdaptiveReleaseMode.ADAPTIVE_ACTIVE, tuning.releaseMode());
     }
 
     @Test
     public void testReleaseModeEpochAliasFallsBackToAdaptiveActive() {
-        System.setProperty("oak.proposal.release.mode", "epoch");
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "epoch");
 
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertEquals(AdaptiveReleaseMode.ADAPTIVE_ACTIVE, tuning.releaseMode());
     }
 
     @Test
     public void testInvalidReleaseModeFallsBackToAdaptiveActive() {
-        System.setProperty("oak.proposal.release.mode", "unknown-mode");
+        config.set(ProposalQueueTuningConfig.class, "release.mode", "unknown-mode");
 
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertEquals(AdaptiveReleaseMode.ADAPTIVE_ACTIVE, tuning.releaseMode());
     }
 
     @Test
     public void testValidatorHostedBinaryUploadDefaultsEnabled() {
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertTrue(tuning.validatorHostedBinaryUploadEnabled());
     }
 
     @Test
     public void testValidatorHostedBinaryUploadOverrideApplies() {
-        System.setProperty("oak.proposal.validator.binary.upload.enabled", "false");
+        config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "false");
 
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertFalse(tuning.validatorHostedBinaryUploadEnabled());
     }
 
     @Test
     public void testPayloadSpillDefaultsApply() {
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertEquals(ProposalQueueTuning.DEFAULT_PAYLOAD_INLINE_MAX_BYTES, tuning.payloadInlineMaxBytes());
         assertEquals(ProposalQueueTuning.DEFAULT_PAYLOAD_SPILL_SOFT_PENDING, tuning.payloadSpillSoftPending());
@@ -181,13 +166,13 @@ public class ProposalQueueTuningTest {
 
     @Test
     public void testPayloadSpillOverridesApply() {
-        System.setProperty("oak.proposal.payload.inline.max.bytes", "64");
-        System.setProperty("oak.proposal.payload.spill.soft.pending", "32");
-        System.setProperty("oak.proposal.payload.spill.max.bytes", "2048");
-        System.setProperty("oak.proposal.hard.max.pending", "48");
-        System.setProperty("oak.proposal.payload.spill.dir", "/tmp/oak-spill");
+        config.set(ProposalQueueTuningConfig.class, "payload.inline.max.bytes", "64");
+        config.set(ProposalQueueTuningConfig.class, "payload.spill.soft.pending", "32");
+        config.set(ProposalQueueTuningConfig.class, "payload.spill.max.bytes", "2048");
+        config.set(ProposalQueueTuningConfig.class, "hard.max.pending.proposals", "48");
+        config.set(ProposalQueueTuningConfig.class, "payload.spill.dir", "/tmp/oak-spill");
 
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
 
         assertEquals(64L, tuning.payloadInlineMaxBytes());
         assertEquals(32L, tuning.payloadSpillSoftPending());

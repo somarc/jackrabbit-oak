@@ -17,17 +17,21 @@
 package org.apache.jackrabbit.oak.segment.consensus.config;
 
 import org.osgi.service.metatype.annotations.AttributeDefinition;
+import org.osgi.service.metatype.annotations.AttributeType;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
-    name = "Oak Validator Token Auth Runtime Tuning",
-    description = "Optional OSGi override for validator bearer token authentication."
+    pid = "org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig",
+    name = "Oak Chain - API Token",
+    description = "Token every guarded route requires; every validator of a cluster needs the same one."
 )
 public @interface TokenAuthTuningConfig {
 
-    @AttributeDefinition(
-        name = "Auth Token",
-        description = "Override oak.validator.auth.token. Empty preserves system-property or environment behavior."
-    )
+    @AttributeDefinition(name = "Auth Token", type = AttributeType.PASSWORD,
+        description = "API token. Set it as $[env:OAK_VALIDATOR_AUTH_TOKEN]; it is never reported.")
     String auth_token() default "";
+
+    @AttributeDefinition(name = "Auth Required",
+        description = "Without a token the validator refuses to start. False runs it without authentication.")
+    boolean auth_required() default true;
 }

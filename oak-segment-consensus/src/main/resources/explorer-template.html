@@ -1132,7 +1132,7 @@
 
             function renderProposalStatus(proposalId) {
                 var result = state.proposalStatus.get(proposalId);
-                var note = "<div class=\"text-xs text-slate-400 mt-1\">Short-term lookup for checking a recent submission: only the validator that queued the proposal answers, and only until it is evicted (oak.proposal.processed.retention.ms, default 10 minutes). The ID stored on this node is the lasting reference.</div>";
+                var note = "<div class=\"text-xs text-slate-400 mt-1\">Short-term lookup for checking a recent submission: only the validator that queued the proposal answers, and only until it is evicted (processed.retention.ms, default 10 minutes). The ID stored on this node is the lasting reference.</div>";
                 if (!result) {
                     return note;
                 }

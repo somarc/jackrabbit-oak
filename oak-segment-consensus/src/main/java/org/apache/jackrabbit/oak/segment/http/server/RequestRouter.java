@@ -17,12 +17,14 @@
 package org.apache.jackrabbit.oak.segment.http.server;
 
 import org.apache.jackrabbit.oak.segment.consensus.aeron.LeaderDiscoveryService;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.federation.Charter;
 import org.apache.jackrabbit.oak.segment.consensus.federation.DirectorySnapshot;
 import org.apache.jackrabbit.oak.segment.consensus.federation.FederationCoordinator;
 import org.apache.jackrabbit.oak.segment.consensus.mount.MountReadFailures;
 import org.apache.jackrabbit.oak.segment.http.server.binary.BlobUrlSigner;
+import org.apache.jackrabbit.oak.segment.http.server.binary.BlobUrlTuningConfig;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.AeronApiHandler;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.BlockchainConfigApiHandler;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.ConsensusApiHandler;
@@ -97,7 +99,7 @@ public class RequestRouter implements AutoCloseable {
         this.authValidator = new AuthTokenValidator();
         this.blobUrlSigner = BlobUrlSigner.fromConfig();
         this.rateLimiter = new RateLimiter();
-        this.browserUiEnabled = RuntimeConfigValueResolver.readBoolean("oak.http.browser.ui.enabled", true);
+        this.browserUiEnabled = ValidatorConfiguration.current().get(RuntimeUiTuningConfig.class).browser_ui_enabled();
         
         // Initialize all handlers
         HealthHandler healthHandler = new HealthHandler(
@@ -158,11 +160,7 @@ public class RequestRouter implements AutoCloseable {
         get(CONFIG_CONSOLE_PATH, (req, res, path) -> dashboardHandler.handleConfigConsole(res));
         get("/v1/index", (req, res, path) -> dashboardHandler.handleApiIndex(res));
 
-        get("/v1/config/osgi", (req, res, path) -> osgiConfigApiHandler.handleEffectiveConfig(res));
-        get("/v1/config/osgi/schema", (req, res, path) -> osgiConfigApiHandler.handleConfigSchema(res));
-        get("/v1/config/osgi/sources", (req, res, path) -> osgiConfigApiHandler.handleConfigSources(res));
-        get("/v1/config/osgi/coverage", (req, res, path) -> osgiConfigApiHandler.handleCoverage(res));
-        get("/v1/config/osgi/delta", (req, res, path) -> osgiConfigApiHandler.handleDelta(res));
+        get("/v1/config", (req, res, path) -> osgiConfigApiHandler.handleConfig(res));
 
         // File serving and segments
         get("/journal.log", (req, res, path) -> fileHandler.handleFile(req, res, "journal.log", "text/plain"));
@@ -368,7 +366,7 @@ public class RequestRouter implements AutoCloseable {
                 ApiErrorUtil.sendJsonError(
                     response,
                     HttpServletResponse.SC_GONE,
-                    "Browser UI routes are disabled. Use validator-native API surface (/v1/index) or an external gateway/UI. Set -Doak.http.browser.ui.enabled=true to enable."
+                    "Browser UI routes are disabled. Use validator-native API surface (/v1/index) or an external gateway/UI. Set browser.ui.enabled to true to enable."
                 );
                 return;
             }
@@ -437,7 +435,7 @@ public class RequestRouter implements AutoCloseable {
             throws IOException {
         if (!blobUrlSigner.enabled()) {
             ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE,
-                "blob_url_signing_not_configured", "Set " + BlobUrlSigner.KEYS_ENV + " to issue signed blob URLs");
+                "blob_url_signing_not_configured", "Set keys of " + ValidatorConfiguration.pid(BlobUrlTuningConfig.class) + " to issue signed blob URLs");
             return;
         }
         BlobUrlSigner.SignedUrl url;

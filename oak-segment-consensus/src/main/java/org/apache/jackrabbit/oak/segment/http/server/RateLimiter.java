@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -48,27 +49,13 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li>Global: Limits total requests to the server</li>
  * </ul>
  * 
- * <p>System properties:
- * <ul>
- *   <li>{@code rate.limit.enabled} - Enable rate limiting (default: true)</li>
- *   <li>{@code rate.limit.requests.per.second} - Requests per second per client (default: 100)</li>
- *   <li>{@code rate.limit.burst.size} - Maximum burst size (default: 200)</li>
- *   <li>{@code rate.limit.global.rps} - Global requests per second (default: 1000)</li>
- *   <li>{@code rate.limit.write.rps} - Write requests per second per wallet (default: 10)</li>
- * </ul>
+ * <p>Configured by {@link RateLimiterTuningConfig}.
  * 
  * @since 1.89
  */
 public class RateLimiter {
     
     private static final Logger log = LoggerFactory.getLogger(RateLimiter.class);
-    
-    // System property keys
-    public static final String PROP_ENABLED = "rate.limit.enabled";
-    public static final String PROP_REQUESTS_PER_SECOND = "rate.limit.requests.per.second";
-    public static final String PROP_BURST_SIZE = "rate.limit.burst.size";
-    public static final String PROP_GLOBAL_RPS = "rate.limit.global.rps";
-    public static final String PROP_WRITE_RPS = "rate.limit.write.rps";
     
     // Default values
     public static final int DEFAULT_REQUESTS_PER_SECOND = 100;
@@ -106,14 +93,14 @@ public class RateLimiter {
     private final ScheduledExecutorService cleanupScheduler;
     
     /**
-     * Create rate limiter with default configuration from system properties.
+     * Create rate limiter with {@link RateLimiterTuningConfig} of the current configuration.
      */
     public RateLimiter() {
-        this(Boolean.parseBoolean(System.getProperty(PROP_ENABLED, "true")),
-            Integer.getInteger(PROP_REQUESTS_PER_SECOND, DEFAULT_REQUESTS_PER_SECOND),
-            Integer.getInteger(PROP_BURST_SIZE, DEFAULT_BURST_SIZE),
-            Integer.getInteger(PROP_GLOBAL_RPS, DEFAULT_GLOBAL_RPS),
-            Integer.getInteger(PROP_WRITE_RPS, DEFAULT_WRITE_RPS));
+        this(ValidatorConfiguration.current().get(RateLimiterTuningConfig.class));
+    }
+
+    public RateLimiter(RateLimiterTuningConfig config) {
+        this(config.enabled(), config.requests_per_second(), config.burst_size(), config.global_rps(), config.write_rps());
         log.info("Rate limiter initialized: enabled={}, rps={}, burst={}, globalRps={}, writeRps={}",
             enabled, requestsPerSecond, burstSize, globalRps, writeRps);
     }
