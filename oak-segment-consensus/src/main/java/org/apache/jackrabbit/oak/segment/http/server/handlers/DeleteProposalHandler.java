@@ -16,7 +16,6 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueuePolicy;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumSignatureVerifier;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
@@ -78,8 +77,7 @@ public class DeleteProposalHandler {
                 return;
             }
 
-            BlockchainConfig blockchainConfig = BlockchainConfig.getInstance();
-            if (!blockchainConfig.isMockMode() && !EthereumSignatureVerifier.isFullVerificationAvailable()) {
+            if (!EthereumSignatureVerifier.isFullVerificationAvailable()) {
                 context.apiRejectedRequests.incrementAndGet();
                 log.error("❌ Full Ethereum signature verification unavailable: {}",
                     EthereumSignatureVerifier.getAvailabilityReason());
@@ -191,8 +189,7 @@ public class DeleteProposalHandler {
             String proposalId = ProposalRequestSupport.normalizeProposalId(clientProposalId.trim());
 
             // A delete signature is an EIP-191 personal_sign over exactly the contentPath.
-            if (!blockchainConfig.isMockMode()
-                && !EthereumSignatureVerifier.verifySignature(contentPath, signature, normalizedWallet)) {
+            if (!EthereumSignatureVerifier.verifySignature(contentPath, signature, normalizedWallet)) {
                 context.apiRejectedRequests.incrementAndGet();
                 log.warn("❌ API REJECTED: Delete signature verification failed for wallet {}", normalizedWallet);
                 ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_UNAUTHORIZED,

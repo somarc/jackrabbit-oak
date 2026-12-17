@@ -17,7 +17,6 @@
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.spi.blob.BlobOptions;
-import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueuePolicy;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumSignatureVerifier;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
@@ -217,41 +216,12 @@ public class WriteProposalHandler {
             ClientRegistration clientReg = lookup.registration;
             String clientId = lookup.clientId;
 
-            // TEMPORARY FOR TESTING REPLICATION: Auto-register any valid Ethereum address
-            // This bypasses registration persistence issues so we can focus on testing replication
             if (clientReg == null) {
-                // Check if wallet belongs to a registered validator first
-                String validatorId = context.registeredValidators.containsKey(normalizedWallet) ? normalizedWallet : null;
-                if (validatorId == null) {
-                    for (String key : context.registeredValidators.keySet()) {
-                        if (key != null && key.toLowerCase().equals(normalizedWallet)) {
-                            validatorId = key;
-                            break;
-                        }
-                    }
-                }
-
-                // Auto-registration is allowed in mock mode only
-                BlockchainConfig blockchainConfig = BlockchainConfig.getInstance();
-                // TEMPORARY FOR TESTING: Auto-register any full-length Ethereum address (0x + 40 hex chars)
-                if (validatorId == null && normalizedWallet.length() == 42) {
-                    if (blockchainConfig.isMockMode()) {
-                        log.debug("🧪 MOCK MODE: Auto-registering wallet {} as client for replication testing", normalizedWallet);
-                    }
-                    validatorId = normalizedWallet;
-                }
-
-                if (validatorId != null && blockchainConfig.isMockMode()) {
-                    log.debug("✅ Auto-registering wallet {} as client (MOCK MODE - testing only)", validatorId);
-                    clientReg = context.registerClient(validatorId, context.selfUrl, normalizedWallet, ClientRegistration.CLIENT_TYPE_SUPPLY_CHAIN);
-                    clientId = clientReg.clientId;
-                } else {
-                    log.warn("🚫 Write rejected: Wallet {} not registered and not a valid Ethereum address", normalizedWallet);
-                    ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_FORBIDDEN,
-                        String.format("Wallet %s not registered. Please register via /v1/register-client with walletAddress=%s before writing.",
-                            normalizedWallet, normalizedWallet));
-                    return;
-                }
+                log.warn("🚫 Write rejected: Wallet {} not registered", normalizedWallet);
+                ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_FORBIDDEN,
+                    String.format("Wallet %s not registered. Please register via /v1/register-client with walletAddress=%s before writing.",
+                        normalizedWallet, normalizedWallet));
+                return;
             }
 
             // Verify wallet matches registered client's wallet (double-check)
@@ -300,8 +270,6 @@ public class WriteProposalHandler {
                 contentType = "page";
             }
 
-            BlockchainConfig blockchainConfig = BlockchainConfig.getInstance();
-
             // ============================================================
             // SIGNATURE VALIDATION (strict even in MOCK mode for testing)
             // ============================================================
@@ -343,28 +311,22 @@ public class WriteProposalHandler {
             // CRYPTOGRAPHIC SIGNATURE VERIFICATION
             // Verifies that the signature was created by the claimed wallet
             // ============================================================
-            if (blockchainConfig.isMockMode()) {
-                log.debug("✅ Signature validation: Format OK (mock mode - cryptographic verification skipped)");
-            } else {
-                // Real signature verification using Ethereum personal_sign recovery
-                if (!EthereumSignatureVerifier.isFullVerificationAvailable()) {
-                    log.error("❌ Full Ethereum signature verification unavailable: {}",
-                        EthereumSignatureVerifier.getAvailabilityReason());
-                    reject(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, null,
-                        "Full Ethereum signature verification unavailable. Validator is missing required Bouncy Castle support.");
-                    return;
-                }
-
-                // The client signs the message exactly as submitted (defaulted above when absent)
-                if (!EthereumSignatureVerifier.verifySignature(message, signature, wallet)) {
-                    log.warn("❌ API REJECTED: Signature verification failed for wallet {}", wallet);
-                    reject(response, HttpServletResponse.SC_UNAUTHORIZED, null,
-                        "Signature verification failed. The signature does not match the claimed wallet address.");
-                    return;
-                }
-
-                log.info("✅ Signature cryptographically verified for wallet {}", wallet);
+            if (!EthereumSignatureVerifier.isFullVerificationAvailable()) {
+                log.error("❌ Full Ethereum signature verification unavailable: {}",
+                    EthereumSignatureVerifier.getAvailabilityReason());
+                reject(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, null,
+                    "Full Ethereum signature verification unavailable. Validator is missing required Bouncy Castle support.");
+                return;
             }
+
+            // The client signs the message exactly as submitted (defaulted above when absent)
+            if (!EthereumSignatureVerifier.verifySignature(message, signature, wallet)) {
+                log.warn("❌ API REJECTED: Signature verification failed for wallet {}", wallet);
+                reject(response, HttpServletResponse.SC_UNAUTHORIZED, null,
+                    "Signature verification failed. The signature does not match the claimed wallet address.");
+                return;
+            }
+            log.debug("✅ Signature cryptographically verified for wallet {}", wallet);
 
             // ============================================================
             // TRANSACTION HASH VALIDATION

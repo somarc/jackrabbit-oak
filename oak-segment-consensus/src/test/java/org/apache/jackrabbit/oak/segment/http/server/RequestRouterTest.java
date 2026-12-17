@@ -40,6 +40,7 @@ import org.apache.jackrabbit.oak.segment.consensus.queue.DurabilityState;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueManagerOptimized;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalState;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalStatus;
+import org.apache.jackrabbit.oak.segment.consensus.security.TestSigner;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
@@ -812,7 +813,7 @@ public class RequestRouterTest {
         withRoutingProperties(true, () -> {
             Path storeDirectory = Files.createTempDirectory("router-propose-delete");
             try {
-                String wallet = "0x1234567890abcdef1234567890abcdef12345678";
+                String wallet = TestSigner.ADDRESS;
                 MemoryNodeStore nodeStore = new MemoryNodeStore();
                 seedWallet(nodeStore, wallet);
                 String contentPath = WalletPathUtil.getShardRoot(wallet) + "/content/doc-1";
@@ -828,7 +829,7 @@ public class RequestRouterTest {
                 RequestRouter router = new RequestRouter(context);
                 HttpServletRequest request = request("POST", "/v1/propose-delete");
                 when(request.getParameter("walletAddress")).thenReturn(wallet);
-                when(request.getParameter("signature")).thenReturn("0xabcdef12");
+                when(request.getParameter("signature")).thenReturn(TestSigner.sign(contentPath));
                 when(request.getParameter("contentPath")).thenReturn(contentPath);
                 when(request.getParameter("ethereumTxHash")).thenReturn("0xabcdef123456789f");
                 when(request.getParameter("proposalId")).thenReturn(

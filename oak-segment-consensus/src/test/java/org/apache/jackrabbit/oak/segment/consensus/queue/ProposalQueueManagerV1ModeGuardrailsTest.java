@@ -187,6 +187,35 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
                 ValidatorEarningsTracker.PaymentTier.STANDARD));
     }
 
+    @Test
+    public void mockModeVerifierAcceptsWriteSignedOverMessage() throws Exception {
+        String proposalId = "0x9999999999999999999999999999999999999999999999999999999999999995";
+        assertSignatureCheckpointPasses("mock", proposalId, PaymentProof.ProposalKind.WRITE, queueManager ->
+            queueManager.queueProposal(proposalId, SIGNED_TX_HASH, signerWallet(), shardPath("content/page-mock-signed"),
+                "page", "signed message", personalSign("signed message"),
+                ValidatorEarningsTracker.PaymentTier.STANDARD));
+    }
+
+    /** Mock simulates only the payment: the verifier checks the signature as the chain-backed modes do. */
+    @Test
+    public void mockModeVerifierRejectsWriteSignedOverAnotherMessage() throws Exception {
+        String proposalId = "0x9999999999999999999999999999999999999999999999999999999999999996";
+        assertSignatureCheckpointRejects("mock", proposalId, PaymentProof.ProposalKind.WRITE, queueManager ->
+            queueManager.queueProposal(proposalId, SIGNED_TX_HASH, signerWallet(), shardPath("content/page-mock-forged"),
+                "page", "signed message", personalSign("another message"),
+                ValidatorEarningsTracker.PaymentTier.STANDARD));
+    }
+
+    @Test
+    public void mockModeVerifierRejectsProposalIdThatIsNotBytes32() throws Exception {
+        String proposalId = "123e4567-e89b-12d3-a456-426614174001";
+        EvmBridge evmBridge = runVerification("mock", proposalId, null, queueManager -> {
+            write(proposalId, "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "page-mock-id").run(queueManager);
+            assertTrue(waitForCondition(() -> rejectedCount(queueManager) == 1L, 5_000L, 25L));
+        });
+        verifyNoInteractions(evmBridge);
+    }
+
     private static final String SIGNER_PRIVATE_KEY = "4c0883a6910395bda8e1ab1b5f9f1cc0aa1f4b3f8718abf3483c796f9649b7fd";
     private static final String SIGNED_TX_HASH = "0x7878787878787878787878787878787878787878787878787878787878787878";
 
@@ -218,7 +247,12 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
 
     private void assertSignatureCheckpointPasses(String proposalId, PaymentProof.ProposalKind kind,
                                                         QueueAction enqueue) throws Exception {
-        runChainBackedVerification(proposalId, signedProof(proposalId, kind), queueManager -> {
+        assertSignatureCheckpointPasses("sepolia", proposalId, kind, enqueue);
+    }
+
+    private void assertSignatureCheckpointPasses(String mode, String proposalId, PaymentProof.ProposalKind kind,
+                                                        QueueAction enqueue) throws Exception {
+        runVerification(mode, proposalId, signedProof(proposalId, kind), queueManager -> {
             enqueue.run(queueManager);
             assertTrue(waitForCondition(() -> verifierSuccessCount(queueManager) == 1L, 5_000L, 25L));
             assertEquals(0L, rejectedCount(queueManager));
@@ -227,7 +261,12 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
 
     private void assertSignatureCheckpointRejects(String proposalId, PaymentProof.ProposalKind kind,
                                                          QueueAction enqueue) throws Exception {
-        runChainBackedVerification(proposalId, signedProof(proposalId, kind), queueManager -> {
+        assertSignatureCheckpointRejects("sepolia", proposalId, kind, enqueue);
+    }
+
+    private void assertSignatureCheckpointRejects(String mode, String proposalId, PaymentProof.ProposalKind kind,
+                                                         QueueAction enqueue) throws Exception {
+        runVerification(mode, proposalId, signedProof(proposalId, kind), queueManager -> {
             enqueue.run(queueManager);
             assertTrue(waitForCondition(() -> rejectedCount(queueManager) == 1L, 5_000L, 25L));
             ProposalStatus status = queueManager.getProposalStatus(proposalId);
@@ -241,7 +280,13 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
     /** Runs {@code scenario} against a started chain-backed (sepolia) queue whose bridge returns {@code proof}. */
     private EvmBridge runChainBackedVerification(String proposalId, PaymentProof proof,
                                                         QueueAction scenario) throws Exception {
-        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
+        return runVerification("sepolia", proposalId, proof, scenario);
+    }
+
+    /** Runs {@code scenario} against a started queue in {@code mode} whose bridge returns {@code proof}. */
+    private EvmBridge runVerification(String mode, String proposalId, PaymentProof proof,
+                                             QueueAction scenario) throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", mode);
 
         EvmBridge evmBridge = mock(EvmBridge.class);
         when(evmBridge.getContractAddress()).thenReturn(CONTRACT);

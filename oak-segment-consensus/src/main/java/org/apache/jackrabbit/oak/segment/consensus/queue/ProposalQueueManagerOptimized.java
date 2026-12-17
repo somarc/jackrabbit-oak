@@ -1925,10 +1925,10 @@ public class ProposalQueueManagerOptimized {
                     
                     // Checkpoint 1: confirmed payment to the configured contract, matching tx hash and kind.
                     boolean isMockMode = BlockchainConfig.getInstance().isMockMode();
-                    if (!isMockMode && !proposal.getProposalId().matches("^0x[0-9a-fA-F]{64}$")) {
+                    if (!proposal.getProposalId().matches("^0x[0-9a-fA-F]{64}$")) {
                         verifierRejectedCount.incrementAndGet();
                         rejectProposal(proposal,
-                            "Chain-backed modes require proposalId to match the on-chain bytes32 identifier (0x-prefixed 32-byte hex)");
+                            "proposalId must be the on-chain bytes32 identifier (0x-prefixed 32-byte hex)");
                         continue;
                     }
 
@@ -2029,49 +2029,41 @@ public class ProposalQueueManagerOptimized {
                         continue;
                     }
                     
-                    // Cryptographic signature verification (secp256k1 ECDSA)
-                    // Note: Initial verification happens in ConsensusApiHandler at API entry
-                    // This is a secondary check for proposals that bypass the API (e.g., internal)
-                    // Skip in mock mode - signature verification is done at API entry in real mode
-                    if (!isMockMode) {
-                        String signedMessage = resolveSignedMessage(proposal);
-                        String proposalSignature = proposal.getSignature();
+                    // Same check as API entry and replicated apply, in every mode: only the payment proof is simulated in mock.
+                    String signedMessage = resolveSignedMessage(proposal);
+                    String proposalSignature = proposal.getSignature();
 
-                        if (proposalSignature == null || proposalSignature.isEmpty()) {
-                            verifierRejectedCount.incrementAndGet();
-                            rejectProposal(proposal, "Missing cryptographic signature for wallet "
-                                + proposal.getWalletAddress());
-                            continue;
-                        }
-
-                        if (!EthereumSignatureVerifier
-                            .isFullVerificationAvailable()) {
-                            verifierRejectedCount.incrementAndGet();
-                            rejectProposal(proposal, "Full Ethereum signature verification unavailable: "
-                                + EthereumSignatureVerifier
-                                    .getAvailabilityReason());
-                            continue;
-                        }
-
-                        long signatureStartNs = System.nanoTime();
-                        boolean signatureValid = EthereumSignatureVerifier
-                            .verifySignature(signedMessage, proposalSignature, proposal.getWalletAddress());
-                        long signatureNanos = System.nanoTime() - signatureStartNs;
-                        verifierSignatureNanos.addAndGet(signatureNanos);
-                        verifierLastSignatureMs.set(signatureNanos / 1_000_000L);
-
-                        if (!signatureValid) {
-                            verifierRejectedCount.incrementAndGet();
-                            rejectProposal(proposal, "Cryptographic signature verification failed for wallet "
-                                + proposal.getWalletAddress());
-                            continue;
-                        }
-                        log.debug("✅ CHECKPOINT 2 PASSED: Signature cryptographically verified for wallet {}",
-                            proposal.getWalletAddress());
-                    } else {
-                        log.debug("✅ CHECKPOINT 2 PASSED: Signature verification skipped (mock mode) for wallet {}",
-                            proposal.getWalletAddress());
+                    if (proposalSignature == null || proposalSignature.isEmpty()) {
+                        verifierRejectedCount.incrementAndGet();
+                        rejectProposal(proposal, "Missing cryptographic signature for wallet "
+                            + proposal.getWalletAddress());
+                        continue;
                     }
+
+                    if (!EthereumSignatureVerifier
+                        .isFullVerificationAvailable()) {
+                        verifierRejectedCount.incrementAndGet();
+                        rejectProposal(proposal, "Full Ethereum signature verification unavailable: "
+                            + EthereumSignatureVerifier
+                                .getAvailabilityReason());
+                        continue;
+                    }
+
+                    long signatureStartNs = System.nanoTime();
+                    boolean signatureValid = EthereumSignatureVerifier
+                        .verifySignature(signedMessage, proposalSignature, proposal.getWalletAddress());
+                    long signatureNanos = System.nanoTime() - signatureStartNs;
+                    verifierSignatureNanos.addAndGet(signatureNanos);
+                    verifierLastSignatureMs.set(signatureNanos / 1_000_000L);
+
+                    if (!signatureValid) {
+                        verifierRejectedCount.incrementAndGet();
+                        rejectProposal(proposal, "Cryptographic signature verification failed for wallet "
+                            + proposal.getWalletAddress());
+                        continue;
+                    }
+                    log.debug("✅ CHECKPOINT 2 PASSED: Signature cryptographically verified for wallet {}",
+                        proposal.getWalletAddress());
                     
                     // Checkpoint 3: the wallet may write this path.
                     long authStartNs = System.nanoTime();

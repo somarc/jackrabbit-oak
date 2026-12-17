@@ -21,7 +21,7 @@ the request:
 | `307` with `Location`, `code=wrong_leader` | This validator is a follower. Resend to the leader. Followers never forward. |
 | `503`, `code=leader_unknown`, `Retry-After: 1` | No leader is known yet. Retry. |
 | `503` | The cluster is unhealthy, including before genesis is verified on every member. |
-| `400` / `401` / `403` / `422` | Malformed fields, a failed signature check outside mock mode, a reserved or unregistered wallet, or a removed binary reference (`ipfsCid`, `intentToken`: `400 binary_reference_unsupported`). |
+| `400` / `401` / `403` / `422` | Malformed fields, a failed signature check, a reserved or unregistered wallet, or a removed binary reference (`ipfsCid`, `intentToken`: `400 binary_reference_unsupported`). |
 | `409`, `code=duplicate_proposal` | The `proposalId` has already taken effect (`answeredFrom=replicated-state`, with its `path`, `kind` and `appliedAt`) or is still in flight on this leader (`answeredFrom=leader-queue`). Poll its status instead of resending. |
 | `202 Accepted` | Queued on the leader. **Not yet committed.** |
 
@@ -36,9 +36,9 @@ organization does not make a resend a new proposal. A delete records its id even
 when its target is already gone, so resending it cannot delete a node created later.
 A proposal that was rejected or failed without effect may be resent.
 
-In mock mode (the default) payment is simulated and only the signature's format is
-checked; outside mock mode the signature is verified at entry and again before
-replication.
+In mock mode (the default) only the payment is simulated. In every mode the wallet
+must be registered and the signature is verified at entry, again before replication,
+and by every member when it applies the proposal.
 
 ## From queue to commit
 
