@@ -495,19 +495,8 @@ public class ProposalQueueManagerOptimized {
         long backpressurePendingStalledMs = backpressureManager.getPendingStalledMs(nowMs);
         stats.put("backpressurePendingOldestMs", backpressurePendingOldestMs);
         stats.put("backpressurePendingStalledMs", backpressurePendingStalledMs);
-        if (backpressurePending != backpressurePendingRaw) {
-            stats.put("backpressureStats", String.format(
-                "BackpressureManager[sent=%d, acked=%d, pending=%d, rawPending=%d, max=%d, active=%s]",
-                backpressureManager.getSentCount(),
-                backpressureManager.getAcknowledgedCount(),
-                backpressurePending,
-                backpressurePendingRaw,
-                backpressureMax,
-                backpressureActive
-            ));
-        } else {
-            stats.put("backpressureStats", backpressureManager.getStats());
-        }
+        stats.put("backpressureSentCount", backpressureManager.getSentCount());
+        stats.put("backpressureAckedCount", backpressureManager.getAcknowledgedCount());
 
         AdaptiveReleaseGovernor.SignalSnapshot adaptiveSignals = new AdaptiveReleaseGovernor.SignalSnapshot(
             Math.max(0L, verifiedCurrent - finalizedCurrent),

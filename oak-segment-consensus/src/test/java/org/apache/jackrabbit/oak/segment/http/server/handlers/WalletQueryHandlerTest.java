@@ -49,59 +49,6 @@ public class WalletQueryHandlerTest {
     private static final String WALLET_2 = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd";
 
     @Test
-    public void testHandleWalletStatsReturnsSpecificWalletMetadata() throws Exception {
-        MemoryNodeStore nodeStore = new MemoryNodeStore();
-        seedWallet(nodeStore, WALLET_1, 2L, 7L);
-
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getParameter("wallet")).thenReturn(WALLET_1);
-
-        WalletQueryHandler handler = new WalletQueryHandler(newContext(nodeStore));
-        handler.handleWalletStats(request, response);
-
-        verify(response).setContentType("application/json");
-        String json = body.toString();
-        assertTrue(json.contains("\"wallet\":\"" + WALLET_1 + "\""));
-        assertTrue(json.contains("\"path\":\"" + WalletPathUtil.getShardRoot(WALLET_1) + "\""));
-        assertTrue(json.contains("\"contentCount\":2"));
-        assertTrue(json.contains("\"totalWrites\":7"));
-    }
-
-    @Test
-    public void testHandleWalletStatsReturnsErrorWhenWalletMissing() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getParameter("wallet")).thenReturn(WALLET_1);
-
-        WalletQueryHandler handler = new WalletQueryHandler(newContext(new MemoryNodeStore()));
-        handler.handleWalletStats(request, response);
-
-        assertTrue(body.toString().contains("\"error\":\"Wallet not found\""));
-    }
-
-    @Test
-    public void testHandleWalletStatsReturnsAllWallets() throws Exception {
-        MemoryNodeStore nodeStore = new MemoryNodeStore();
-        seedWallet(nodeStore, WALLET_1, 2L, 7L);
-        seedWallet(nodeStore, WALLET_2, 4L, 9L);
-
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-
-        WalletQueryHandler handler = new WalletQueryHandler(newContext(nodeStore));
-        handler.handleWalletStats(request, response);
-
-        String json = body.toString();
-        assertTrue(json.contains("\"wallets\":["));
-        assertTrue(json.contains("\"wallet\":\"" + WALLET_1 + "\""));
-        assertTrue(json.contains("\"wallet\":\"" + WALLET_2 + "\""));
-    }
-
-    @Test
     public void testHandleWalletContentRequiresWalletParameter() throws Exception {
         StringWriter body = new StringWriter();
         HttpServletResponse response = responseWithBody(body);
@@ -173,45 +120,10 @@ public class WalletQueryHandlerTest {
         HttpServletResponse contentResponse = responseWithBody(contentBody);
         handler.handleWalletContent(request, contentResponse);
 
-        StringWriter statsBody = new StringWriter();
-        HttpServletResponse statsResponse = responseWithBody(statsBody);
-        handler.handleWalletStats(request, statsResponse);
-
         verify(contentResponse).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-        verify(statsResponse).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
         assertTrue(contentBody.toString().contains("\"code\":\"mount_unavailable\""));
         assertTrue(contentBody.toString().contains("http://cluster-b:8190"));
         assertFalse(contentBody.toString().contains("\"content\":["));
-        assertTrue(statsBody.toString().contains("\"code\":\"mount_unavailable\""));
-    }
-
-    @Test
-    public void testTopWalletsAreMarkedPartialWhenAnyRemoteMountIsDown() throws Exception {
-        MemoryNodeStore nodeStore = new MemoryNodeStore();
-        seedWallet(nodeStore, WALLET_1, 2L, 7L);
-        ServerContext context = newContext(nodeStore);
-        RemoteMounts remoteMounts = mock(RemoteMounts.class);
-        when(remoteMounts.statuses()).thenReturn(List.of(UNAVAILABLE));
-        context.remoteMounts = remoteMounts;
-        StringWriter body = new StringWriter();
-
-        new WalletQueryHandler(context).handleWalletStats(mock(HttpServletRequest.class), responseWithBody(body));
-
-        String json = body.toString();
-        assertTrue(json.contains("\"wallet\":\"" + WALLET_1 + "\""));
-        assertTrue(json.contains("\"partial\":true"));
-        assertTrue(json.contains("\"unavailableRemoteMounts\":[{"));
-    }
-
-    @Test
-    public void testTopWalletsAreNotMarkedPartialWhenMountsAreAvailable() throws Exception {
-        MemoryNodeStore nodeStore = new MemoryNodeStore();
-        seedWallet(nodeStore, WALLET_1, 2L, 7L);
-        StringWriter body = new StringWriter();
-
-        new WalletQueryHandler(newContext(nodeStore)).handleWalletStats(mock(HttpServletRequest.class), responseWithBody(body));
-
-        assertFalse(body.toString().contains("\"partial\""));
     }
 
     private static final RemoteMountStatus UNAVAILABLE = new RemoteMountStatus(
@@ -242,11 +154,6 @@ public class WalletQueryHandlerTest {
             new WalletQueryHandler(context).handleWalletContent(request, remote);
             verify(remote).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
             assertTrue(remoteBody.toString().contains("\"code\":\"mount_stale\""));
-
-            StringWriter listBody = new StringWriter();
-            HttpServletResponse list = responseWithBody(listBody);
-            new WalletQueryHandler(context).handleWalletStats(mock(HttpServletRequest.class), list);
-            verify(list).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
         } finally {
             MountReadFailures.end();
         }
@@ -261,10 +168,6 @@ public class WalletQueryHandlerTest {
         HttpServletResponse content = responseWithBody(new StringWriter());
         handler.handleWalletContent(request, content);
         verify(content).setStatus(HttpServletResponse.SC_BAD_REQUEST);
-
-        HttpServletResponse stats = responseWithBody(new StringWriter());
-        handler.handleWalletStats(request, stats);
-        verify(stats).setStatus(HttpServletResponse.SC_BAD_REQUEST);
     }
 
     private static ServerContext newContext(MemoryNodeStore nodeStore) {

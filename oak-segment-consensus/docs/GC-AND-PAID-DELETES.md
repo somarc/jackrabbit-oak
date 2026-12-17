@@ -172,9 +172,8 @@ the sketch above:
 - **Member index and count.** The index is `aeron.cluster.nodeId`, the id the Aeron cluster was
   launched with; the count is the configured Aeron membership
   (`AeronConsensusEngine.getTotalMemberCount()`). Without Aeron a validator is member 0 of 1.
-- **Reported** in `GET /v1/gc/status` (`{"segment": ..., "binary": ...}`), in the `gc` block of
-  `/health` and `/health/deep`, and, for remote readers, in the `gc` block of
-  `GET /v1/federation`.
+- **Reported** in `GET /v1/gc/status` (`{"segment": ..., "binary": ...}`), and, for remote readers,
+  in the `gc` block of `GET /v1/federation`.
 - **Estimation and memory guards** stay on with Oak's defaults (1 GiB growth since the last full
   GC, 15 % free heap) and are settings: `estimation.size.delta.bytes`,
   `memory.threshold.percent`.

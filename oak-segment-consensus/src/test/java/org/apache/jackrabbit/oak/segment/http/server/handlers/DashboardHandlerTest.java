@@ -121,7 +121,7 @@ public class DashboardHandlerTest {
         assertFalse(json.contains("/v1/ops/ipfs/"));
         assertFalse(json.contains("/v1/binary/declare-intent"));
         assertTrue(json.contains("\"path\":\"/v1/binary/download-url/{blobId}?ttl=300\""));
-        assertTrue(json.contains("\"path\":\"/v1/proposals/{id}/status\",\"description\":\"Proposal status by id (short-term: proposals this validator queued, until retention eviction)\""));
+        assertTrue(json.contains("\"path\":\"/v1/proposals/{id}/status\",\"description\":\"Proposal status by id; after a leader change or queue eviction it answers from replicated state\""));
         assertFalse(json.contains("\"path\":\"/api/segments/tars\""));
         assertFalse(json.contains("\"path\":\"/api/segments/recent\""));
         assertFalse(json.contains("\"path\":\"/api/metrics\""));

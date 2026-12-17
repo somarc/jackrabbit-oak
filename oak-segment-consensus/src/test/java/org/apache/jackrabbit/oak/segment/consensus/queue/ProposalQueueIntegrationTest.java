@@ -1894,6 +1894,9 @@ public class ProposalQueueIntegrationTest {
             assertEquals("Raw backpressure pending should still expose underlying counter drift", 2L,
                 longStat(stats, "backpressurePendingRawCount"));
             assertFalse("Backpressure should not be active for tiny idle residual", (Boolean) stats.get("backpressureActive"));
+            assertEquals(2L, longStat(stats, "backpressureSentCount"));
+            assertEquals(0L, longStat(stats, "backpressureAckedCount"));
+            assertFalse("The toString summary is not part of the stats contract", stats.containsKey("backpressureStats"));
         } finally {
             testQueue.stop();
         }

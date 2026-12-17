@@ -17,7 +17,6 @@
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.api.Type;
-import org.apache.jackrabbit.oak.segment.consensus.mount.RemoteMountStatus;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.util.ApiErrorUtil;
@@ -50,36 +49,6 @@ public class WalletQueryHandler {
     }
 
     /**
-     * Query wallet statistics - GET /v1/wallets/stats
-     * Returns aggregated stats for all wallets or specific wallet.
-     */
-    public void handleWalletStats(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        String wallet = request.getParameter("wallet");
-
-        try {
-            response.setContentType("application/json");
-            Object payload;
-            if (wallet != null && !wallet.isEmpty()) {
-                if (rejectInvalidWallet(response, wallet)
-                    || RemoteMountGate.rejectIfWalletUnavailable(context, response, wallet)) {
-                    return;
-                }
-                // Single wallet stats
-                payload = queryWalletNode(wallet);
-            } else {
-                // All wallets (top 100 by contentCount)
-                payload = queryTopWallets();
-            }
-            response.getWriter().write(JsonOutputUtil.toJson(payload));
-
-        } catch (Exception e) {
-            log.error("Failed to query wallet stats", e);
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                FormatUtils.escapeJson(e.getMessage()));
-        }
-    }
-
-    /**
      * Query content by wallet - GET /v1/wallets/content
      * Returns content items for a specific wallet.
      */
@@ -104,93 +73,6 @@ public class WalletQueryHandler {
             ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
                 FormatUtils.escapeJson(e.getMessage()));
         }
-    }
-
-    /**
-     * Query a single wallet node and return its metadata.
-     */
-    private Map<String, Object> queryWalletNode(String walletAddress) {
-        // Build wallet path
-        String[] levels = WalletPathUtil.getShardLevels(walletAddress);
-        String walletPath = String.format("/oak-chain/%s/%s/%s/%s", levels[0], levels[1], levels[2], walletAddress);
-
-        // Get wallet node
-        NodeState root = context.nodeStore.getRoot();
-        NodeState walletNode = root.getChildNode("oak-chain")
-            .getChildNode(levels[0])
-            .getChildNode(levels[1])
-            .getChildNode(levels[2])
-            .getChildNode(walletAddress);
-
-        if (!walletNode.exists()) {
-            Map<String, Object> error = new LinkedHashMap<>();
-            error.put("error", "Wallet not found");
-            return error;
-        }
-
-        Map<String, Object> json = new LinkedHashMap<>();
-        json.put("wallet", walletAddress);
-        json.put("path", walletPath);
-
-        copyProperty(json, walletNode, "nodeType", Type.STRING);
-        copyProperty(json, walletNode, "walletCreated", Type.LONG);
-        copyProperty(json, walletNode, "lastWrite", Type.LONG);
-        copyProperty(json, walletNode, "contentCount", Type.LONG);
-        copyProperty(json, walletNode, "totalWrites", Type.LONG);
-        copyProperty(json, walletNode, "description", Type.STRING);
-        return json;
-    }
-
-    /**
-     * Query top wallets by content count.
-     */
-    private Map<String, Object> queryTopWallets() {
-        List<Map<String, Object>> wallets = new ArrayList<>();
-
-        // Traverse /oak-chain tree and collect wallet metadata
-        NodeState root = context.nodeStore.getRoot();
-        NodeState oakChain = root.getChildNode("oak-chain");
-
-        if (oakChain.exists()) {
-            // Level 1
-            for (ChildNodeEntry l1 : oakChain.getChildNodeEntries()) {
-                // Level 2
-                for (ChildNodeEntry l2 : l1.getNodeState().getChildNodeEntries()) {
-                    // Level 3
-                    for (ChildNodeEntry l3 : l2.getNodeState().getChildNodeEntries()) {
-                        // Wallets
-                        for (ChildNodeEntry wallet : l3.getNodeState().getChildNodeEntries()) {
-                            String walletName = wallet.getName();
-                            if (walletName.startsWith("0x")) {
-                                NodeState walletNode = wallet.getNodeState();
-
-                                Map<String, Object> walletJson = new LinkedHashMap<>();
-                                walletJson.put("wallet", walletName);
-
-                                copyProperty(walletJson, walletNode, "contentCount", Type.LONG);
-                                copyProperty(walletJson, walletNode, "totalWrites", Type.LONG);
-                                copyProperty(walletJson, walletNode, "lastWrite", Type.LONG);
-                                wallets.add(walletJson);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("wallets", wallets);
-        List<Map<String, Object>> unavailable = new ArrayList<>();
-        for (RemoteMountStatus status : context.remoteMounts.statuses()) {
-            if (!status.available()) {
-                unavailable.add(status.toMap());
-            }
-        }
-        if (!unavailable.isEmpty()) {
-            out.put("partial", true);
-            out.put("unavailableRemoteMounts", unavailable);
-        }
-        return out;
     }
 
     /**

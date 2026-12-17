@@ -163,7 +163,7 @@ public class ProposalQueryHandler {
      * Status fields of a proposal this member's queue does not hold but its committed state records as applied,
      * else null: any member answers after a leader change or queue retention eviction.
      */
-    static Map<String, Object> appliedStatus(ServerContext context, String id) {
+    private static Map<String, Object> appliedStatus(ServerContext context, String id) {
         AppliedProposalIndex.Entry applied = id != null ? AppliedProposalIndex.find(context.authoritativeRoot(), id) : null;
         if (applied == null) {
             return null;
@@ -235,29 +235,6 @@ public class ProposalQueryHandler {
             JsonOutputUtil.write(response, HttpServletResponse.SC_OK, toSettlementPayload(lookupType, lookupValue, context.evmBridge.getNetworkName(), details));
         } catch (Exception e) {
             log.error(errorLog, e);
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Error: " + e.getMessage());
-        }
-    }
-
-    /**
-     * Get pending proposals count.
-     * GET /v1/proposals/pending/count
-     */
-    public void handleGetPendingCount(HttpServletResponse response) throws IOException {
-        response.setContentType("application/json");
-
-        try {
-            if (context.proposalQueueManager == null) {
-                ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Proposal queue not available");
-                return;
-            }
-
-            int count = context.proposalQueueManager.getPendingCount();
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("pendingCount", count);
-            JsonOutputUtil.write(response, HttpServletResponse.SC_OK, payload);
-        } catch (Exception e) {
-            log.error("Error getting pending count", e);
             ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Error: " + e.getMessage());
         }
     }

@@ -111,6 +111,7 @@ public class HealthHandlerTest {
         assertFalse(json, json.contains("\"store\""));
         assertFalse(json, json.contains("\"internalIngressClient\""));
         assertFalse(json, json.contains("\"federation\""));
+        assertFalse(json, json.contains("\"sharding\""));
     }
 
     @Test
@@ -218,83 +219,10 @@ public class HealthHandlerTest {
     }
 
     @Test
-    public void testHandleClusterHealthUnavailableWithoutEngine() throws Exception {
+    public void testHealthAndStorageSnapshotsReportHealthySubsystemsAndSharding() throws Exception {
         StringWriter body = new StringWriter();
         HttpServletResponse response = responseWithBody(body);
-        ServerContext context = newContext(Files.createTempDirectory("health-cluster-unavailable"));
-
-        HealthHandler handler = newHandler(context);
-        handler.handleClusterHealth(response);
-
-        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-        String json = body.toString();
-        assertTrue(json.contains("\"status\":\"UNAVAILABLE\""));
-        assertTrue(json.contains("\"reason\":\"cluster_not_initialized\""));
-        assertTrue(json.contains("\"success\":false"));
-    }
-
-    @Test
-    public void testHandleClusterHealthUnhealthyIncludesQuorumMetrics() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        ServerContext context = newContext(Files.createTempDirectory("health-cluster-unhealthy"));
-        AeronConsensusEngine engine = mock(AeronConsensusEngine.class);
-        when(engine.isClusterHealthy()).thenReturn(false);
-        when(engine.getUnhealthyReason()).thenReturn("session_timeout");
-        when(engine.getReachableValidatorCount()).thenReturn(1);
-        when(engine.getTotalMemberCount()).thenReturn(3);
-        when(engine.getQuorumSize()).thenReturn(2);
-        when(engine.hasQuorum()).thenReturn(false);
-        when(engine.getCurrentLeaderHint()).thenReturn("http://leader:8090");
-        context.aeronConsensusEngine = engine;
-
-        HealthHandler handler = newHandler(context);
-        handler.handleClusterHealth(response);
-
-        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-        String json = body.toString();
-        assertTrue(json.contains("\"status\":\"UNHEALTHY\""));
-        assertTrue(json.contains("\"unhealthyReason\":\"session_timeout\""));
-        assertTrue(json.contains("\"reachableCount\":1"));
-        assertTrue(json.contains("\"hasQuorum\":false"));
-        assertTrue(json.contains("\"leaderUrl\":\"http://leader:8090\""));
-    }
-
-    @Test
-    public void testHandleClusterHealthHealthy() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        ServerContext context = newContext(Files.createTempDirectory("health-cluster-healthy"));
-        AeronConsensusEngine engine = mock(AeronConsensusEngine.class);
-        when(engine.isClusterHealthy()).thenReturn(true);
-        when(engine.getReachableValidatorCount()).thenReturn(3);
-        when(engine.getTotalMemberCount()).thenReturn(3);
-        when(engine.getQuorumSize()).thenReturn(2);
-        when(engine.hasQuorum()).thenReturn(true);
-        when(engine.getCurrentLeaderHint()).thenReturn("http://leader:8090");
-        context.aeronConsensusEngine = engine;
-
-        HealthHandler handler = newHandler(context);
-        handler.handleClusterHealth(response);
-
-        verify(response).setStatus(HttpServletResponse.SC_OK);
-        String json = body.toString();
-        assertTrue(json.contains("\"status\":\"UP\""));
-        assertTrue(json.contains("\"success\":true"));
-        assertTrue(json.contains("\"hasQuorum\":true"));
-        assertTrue(json.contains("\"leaderUrl\":\"http://leader:8090\""));
-    }
-
-    @Test
-    public void testHandleDeepHealthHealthySubsystems() throws Exception {
-        assertDeepHealth(mock(org.apache.jackrabbit.oak.spi.blob.BlobStore.class), HttpServletResponse.SC_OK, true);
-    }
-
-    private String assertDeepHealth(org.apache.jackrabbit.oak.spi.blob.BlobStore blobStore, int status, boolean success)
-            throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        Path storeDirectory = Files.createTempDirectory("health-deep-healthy");
+        Path storeDirectory = Files.createTempDirectory("health-snapshots-healthy");
         FileStore fileStore = mock(FileStore.class, RETURNS_DEEP_STUBS);
         when(fileStore.getHead().getRecordId().toString10()).thenReturn("0123456789abcdef0123456789");
         NodeStore nodeStore = mock(NodeStore.class);
@@ -306,7 +234,7 @@ public class HealthHandlerTest {
         context.registeredValidators.put("validator-1",
             new ValidatorRegistration("validator-1", "http://validator-1:8090"));
         context.blobStoreType = "aws";
-        context.blobStore = blobStore;
+        context.blobStore = mock(org.apache.jackrabbit.oak.spi.blob.BlobStore.class);
         context.setAuthoritativeNodeStore(mock(NodeStore.class));
         context.setShardingRuntimeConfig(ShardingRuntimeConfig.fromSpecs(
             true,
@@ -319,6 +247,7 @@ public class HealthHandlerTest {
         when(engine.getReachableValidatorCount()).thenReturn(3);
         when(engine.getTotalMemberCount()).thenReturn(3);
         when(engine.getQuorumSize()).thenReturn(2);
+        when(engine.hasQuorum()).thenReturn(true);
         when(engine.getCurrentRole()).thenReturn(ValidatorRole.LEADER);
         when(engine.getCurrentLeaderHint()).thenReturn("http://leader:8090");
         when(engine.isLeader()).thenReturn(true);
@@ -331,17 +260,21 @@ public class HealthHandlerTest {
         context.aeronConsensusEngine = engine;
 
         HealthHandler handler = newHandler(context);
-        handler.handleDeepHealth(response);
+        handler.handleGetOpsHealthSnapshot(response);
+        StringWriter storageBody = new StringWriter();
+        handler.handleGetOpsStorageSnapshot(responseWithBody(storageBody));
 
-        verify(response).setStatus(status);
+        verify(response).setStatus(HttpServletResponse.SC_OK);
+        String storage = storageBody.toString();
+        assertTrue(storage, storage.contains("\"type\":\"aws\""));
+        assertTrue(storage, storage.contains("\"note\":\"aws storage configured\""));
+        assertTrue(storage, storage.contains("\"latestHead\":\"latest-head\""));
+        assertFalse(storage, storage.contains("ipfs"));
         String json = body.toString();
-        assertTrue(json.contains("\"success\":" + success));
-        assertTrue(json.contains("\"mode\":\"aeron-cluster\""));
+        assertTrue(json.contains("\"status\":\"UP\""));
+        assertTrue(json.contains("\"hasQuorum\":true"));
         assertTrue(json.contains("\"registeredClients\":1"));
         assertTrue(json.contains("\"registeredValidators\":1"));
-        assertTrue(json.contains("\"type\":\"aws\""));
-        assertTrue(json.contains("\"note\":\"aws storage configured\""));
-        assertFalse(json.contains("ipfs"));
         assertTrue(json.contains("\"sharding\":"));
         assertTrue(json.contains("\"enabled\":true"));
         assertTrue(json.contains("\"localPrefixes\":\"80-ff\""));
@@ -350,13 +283,10 @@ public class HealthHandlerTest {
         assertTrue(json.contains("\"configDigest\":\"" + context.shardingRuntimeConfig.configDigest() + "\""));
         assertTrue(json.contains("\"remoteEndpointCount\":0"));
         assertTrue(json.contains("\"remoteMounts\":[]"));
-        assertTrue(json.matches("(?s).*\"overall\":\\{[^}]*\"status\":\"" + (success ? "UP" : "DEGRADED")
-            + "\"[^}]*}.*"));
-        return json;
     }
 
     @Test
-    public void testHealthReportsLiveRemoteMountState() throws Exception {
+    public void testHealthSnapshotReportsLiveRemoteMountState() throws Exception {
         StringWriter body = new StringWriter();
         HttpServletResponse response = responseWithBody(body);
         Path storeDirectory = Files.createTempDirectory("health-remote-mounts");
@@ -373,7 +303,7 @@ public class HealthHandlerTest {
             new RemoteMountStatus("http://127.0.0.1:8290", "ab-ff", false, false, "OPEN", null, null, "connection refused")));
         context.remoteMounts = remoteMounts;
 
-        newHandler(context).handleHealth(response);
+        newHandler(context).handleGetOpsHealthSnapshot(response);
 
         String json = body.toString();
         assertTrue(json.contains("\"remoteEndpointCount\":2"));
@@ -385,7 +315,7 @@ public class HealthHandlerTest {
     }
 
     @Test
-    public void testHealthReportsDirectoryDerivedMounts() throws Exception {
+    public void testHealthSnapshotReportsDirectoryDerivedMounts() throws Exception {
         StringWriter body = new StringWriter();
         HttpServletResponse response = responseWithBody(body);
         Path storeDirectory = Files.createTempDirectory("health-directory-mounts");
@@ -407,7 +337,7 @@ public class HealthHandlerTest {
                 "http://b1:8190", true, 7L))));
         context.remoteMounts = remoteMounts;
 
-        newHandler(context).handleHealth(response);
+        newHandler(context).handleGetOpsHealthSnapshot(response);
 
         String json = body.toString();
         assertTrue(json.contains("\"mountSource\":\"directory\""));
@@ -421,7 +351,7 @@ public class HealthHandlerTest {
     }
 
     @Test
-    public void testHandleDeepHealthDegradedSubsystemsAndMediaDriver() throws Exception {
+    public void testSnapshotsReportDegradedSubsystemsAndMediaDriver() throws Exception {
         StringWriter body = new StringWriter();
         HttpServletResponse response = responseWithBody(body);
         Path storeDirectory = Files.createTempDirectory("health-deep-degraded");
@@ -465,28 +395,29 @@ public class HealthHandlerTest {
             context.registeredValidators,
             context
         );
-        handler.handleDeepHealth(response);
+        handler.handleGetOpsStorageSnapshot(response);
+        StringWriter runtimeBody = new StringWriter();
+        handler.handleGetOpsRuntimeSnapshot(responseWithBody(runtimeBody));
 
-        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-        String json = body.toString();
-        assertTrue(json.contains("FileStore not initialized"));
-        assertTrue(json.contains("NodeStore not initialized"));
-        assertTrue(json.contains("\"status\":\"UNHEALTHY\""));
-        assertTrue(json.contains("\"unhealthyReason\":\"session_timeout\""));
-        assertTrue(json.contains("\"status\":\"DEGRADED\""));
-        assertTrue(json.contains("\"hasCrashed\":true"));
-        assertTrue(json.contains("\"type\":\"s3\""));
-        assertTrue(json.contains("\"error\":\"BlobStore not initialized\""));
-        assertTrue(json.matches("(?s).*\"overall\":\\{[^}]*\"status\":\"DEGRADED\"[^}]*}.*"));
+        String storage = body.toString();
+        assertTrue(storage, storage.contains("FileStore not initialized"));
+        assertTrue(storage, storage.contains("NodeStore not initialized"));
+        assertTrue(storage, storage.contains("\"type\":\"s3\""));
+        assertTrue(storage, storage.contains("\"error\":\"BlobStore not initialized\""));
+        String runtime = runtimeBody.toString();
+        assertTrue(runtime, runtime.contains("\"status\":\"UNHEALTHY\""));
+        assertTrue(runtime, runtime.contains("\"unhealthyReason\":\"session_timeout\""));
+        assertTrue(runtime, runtime.contains("\"status\":\"DEGRADED\""));
+        assertTrue(runtime, runtime.contains("\"hasCrashed\":true"));
     }
 
     @Test
-    public void testDeepHealthReportsAMissingBlobStoreAsDegraded() throws Exception {
+    public void testStorageSnapshotReportsAMissingBlobStoreAsDegraded() throws Exception {
         ServerContext context = newContext(Files.createTempDirectory("health-no-blob-store"));
         context.blobStoreType = null;
         StringWriter body = new StringWriter();
 
-        newHandler(context).handleDeepHealth(responseWithBody(body));
+        newHandler(context).handleGetOpsStorageSnapshot(responseWithBody(body));
 
         String json = body.toString();
         assertTrue(json, json.contains("\"type\":\"none\""));
@@ -495,55 +426,20 @@ public class HealthHandlerTest {
     }
 
     @Test
-    public void testDeepHealthReportsGcStateAndPublicHealthDoesNot() throws Exception {
+    public void testGcStateComesFromTheGcStatusPayloadNotPublicHealth() throws Exception {
         ServerContext context = newContext(Files.createTempDirectory("health-gc"));
         context.segmentGcStatus = new RevisionGcScheduler(new RevisionGcConfig(true, 86_400_000L, 604_800_000L,
             2, 0, 0, 15), context.fileStore, new RevisionGcMonitor(), () -> true)::status;
-        HealthHandler handler = newHandler(context);
 
         StringWriter shallow = new StringWriter();
-        handler.handleHealth(responseWithBody(shallow));
-        StringWriter deep = new StringWriter();
-        handler.handleDeepHealth(responseWithBody(deep));
+        newHandler(context).handleHealth(responseWithBody(shallow));
 
-        String json = deep.toString();
-        assertTrue(json, json.contains("\"gc\":{\"segment\":{\"enabled\":true,\"retainedGenerations\":2,"));
+        String json = JsonOutputUtil.toJson(context.gcStatusPayload());
+        assertTrue(json, json.startsWith("{\"segment\":{\"enabled\":true,\"retainedGenerations\":2,"));
         assertTrue(json, json.contains("\"readerWindowMs\":86400000"));
         assertTrue(json, json.contains("\"oakStatus\":\"idle\""));
-        assertTrue(json, json.contains("\"binary\":null}"));
+        assertTrue(json, json.endsWith("\"binary\":null}"));
         assertFalse(shallow.toString(), shallow.toString().contains("\"gc\""));
-    }
-
-    @Test
-    public void testDeepHealthReportsAnUnfederatedClusterWithoutNulls() throws Exception {
-        ServerContext context = newContext(Files.createTempDirectory("health-federation"));
-        context.setAuthoritativeNodeStore(new MemoryNodeStore());
-        FederationCoordinator coordinator = new FederationCoordinator(null, null, context::authoritativeRoot,
-            new FederationCoordinator.Proposer() {
-                @Override
-                public boolean canPropose() {
-                    return false;
-                }
-
-                @Override
-                public boolean propose(int templateId, String json) {
-                    return false;
-                }
-            }, System::currentTimeMillis, 1000L);
-        coordinator.tick();
-        context.federationCoordinator = coordinator;
-        StringWriter body = new StringWriter();
-
-        newHandler(context).handleDeepHealth(responseWithBody(body));
-
-        String json = body.toString();
-        String federation = json.substring(json.indexOf("\"federation\":{"));
-        federation = federation.substring(0, federation.indexOf('}') + 1);
-        assertTrue(federation, federation.contains("\"federated\":false"));
-        assertTrue(federation, federation.contains("\"available\":true"));
-        assertFalse(federation, federation.contains("null"));
-        assertFalse(json, json.contains("\"directoryEpoch\""));
-        assertTrue(json, json.matches("(?s).*\"overall\":\\{\"status\":\"[A-Z]+\"}.*"));
     }
 
     @Test
@@ -556,6 +452,7 @@ public class HealthHandlerTest {
         when(engine.getQuorumSize()).thenReturn(2);
         when(engine.getCurrentRole()).thenReturn(ValidatorRole.FOLLOWER);
         when(engine.getCurrentLeaderHint()).thenReturn("http://leader:8090");
+        when(engine.hasQuorum()).thenReturn(true);
         context.aeronConsensusEngine = engine;
 
         HealthHandler handler = newHandler(context);
@@ -565,6 +462,7 @@ public class HealthHandlerTest {
         handler.handleGetOpsHealthSnapshot(firstResponse);
         verify(firstResponse).setStatus(HttpServletResponse.SC_OK);
         assertTrue(firstBody.toString().contains("\"hit\":false"));
+        assertTrue(firstBody.toString(), firstBody.toString().contains("\"hasQuorum\":true"));
 
         StringWriter secondBody = new StringWriter();
         HttpServletResponse secondResponse = responseWithBody(secondBody);
