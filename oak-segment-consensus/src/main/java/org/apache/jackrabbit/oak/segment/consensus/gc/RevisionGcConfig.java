@@ -17,26 +17,22 @@
 package org.apache.jackrabbit.oak.segment.consensus.gc;
 
 import org.apache.jackrabbit.oak.segment.compaction.SegmentGCOptions;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * Settings for member-local Oak revision GC on the validator {@code FileStore}.
  *
- * <p>Config precedence: OSGi override, system property, environment variable, default.
+ * <p>Configured by {@link RevisionGcTuningConfig}.
  */
 public final class RevisionGcConfig {
 
     private static final Logger log = LoggerFactory.getLogger(RevisionGcConfig.class);
 
-    public static final String ENABLED_PROPERTY = "oak.gc.enabled";
-    public static final String TAIL_INTERVAL_PROPERTY = "oak.gc.tail.interval.ms";
-    public static final String FULL_INTERVAL_PROPERTY = "oak.gc.full.interval.ms";
-    public static final String RETAINED_GENERATIONS_PROPERTY = "oak.gc.retained.generations";
-    public static final String FORCE_TIMEOUT_PROPERTY = "oak.gc.force.timeout.seconds";
-    public static final String SIZE_DELTA_PROPERTY = "oak.gc.estimation.size.delta.bytes";
-    public static final String MEMORY_THRESHOLD_PROPERTY = "oak.gc.memory.threshold.percent";
+    static final String TAIL_INTERVAL_PROPERTY = "tail.interval.ms";
+    static final String FULL_INTERVAL_PROPERTY = "full.interval.ms";
+    static final String RETAINED_GENERATIONS_PROPERTY = "retained.generations";
 
     public static final long DEFAULT_TAIL_INTERVAL_MS = 24L * 60 * 60 * 1000;
     public static final long DEFAULT_FULL_INTERVAL_MS = 7 * DEFAULT_TAIL_INTERVAL_MS;
@@ -89,23 +85,19 @@ public final class RevisionGcConfig {
         this.memoryThresholdPercent = memoryThresholdPercent;
     }
 
-    /** Reads the settings; out-of-range values are raised to their minimum or fall back to the default. */
+    /** Reads the current configuration; out-of-range values are raised to their minimum or fall back to the default. */
     public static RevisionGcConfig load() {
-        boolean enabled = RuntimeConfigValueResolver.readBoolean(ENABLED_PROPERTY, "OAK_GC_ENABLED", true);
-        long tail = atLeast(TAIL_INTERVAL_PROPERTY, RuntimeConfigValueResolver.readLong(
-            TAIL_INTERVAL_PROPERTY, "OAK_GC_TAIL_INTERVAL_MS", DEFAULT_TAIL_INTERVAL_MS), MIN_INTERVAL_MS);
-        long full = atLeast(FULL_INTERVAL_PROPERTY, RuntimeConfigValueResolver.readLong(
-            FULL_INTERVAL_PROPERTY, "OAK_GC_FULL_INTERVAL_MS", DEFAULT_FULL_INTERVAL_MS), MIN_INTERVAL_MS);
-        int retained = (int) atLeast(RETAINED_GENERATIONS_PROPERTY, RuntimeConfigValueResolver.readInt(
-            RETAINED_GENERATIONS_PROPERTY, "OAK_GC_RETAINED_GENERATIONS",
-            SegmentGCOptions.RETAINED_GENERATIONS_DEFAULT), MIN_RETAINED_GENERATIONS);
-        int force = RuntimeConfigValueResolver.readInt(
-            FORCE_TIMEOUT_PROPERTY, "OAK_GC_FORCE_TIMEOUT_SECONDS", DEFAULT_FORCE_TIMEOUT_SECONDS);
-        long sizeDelta = RuntimeConfigValueResolver.readLong(
-            SIZE_DELTA_PROPERTY, "OAK_GC_ESTIMATION_SIZE_DELTA_BYTES", SegmentGCOptions.SIZE_DELTA_ESTIMATION_DEFAULT);
-        int memory = RuntimeConfigValueResolver.readInt(
-            MEMORY_THRESHOLD_PROPERTY, "OAK_GC_MEMORY_THRESHOLD_PERCENT", SegmentGCOptions.MEMORY_THRESHOLD_DEFAULT);
-        return new RevisionGcConfig(enabled, tail, full, retained,
+        return from(ValidatorConfiguration.current().get(RevisionGcTuningConfig.class));
+    }
+
+    static RevisionGcConfig from(RevisionGcTuningConfig config) {
+        long tail = atLeast(TAIL_INTERVAL_PROPERTY, config.tail_interval_ms(), MIN_INTERVAL_MS);
+        long full = atLeast(FULL_INTERVAL_PROPERTY, config.full_interval_ms(), MIN_INTERVAL_MS);
+        int retained = (int) atLeast(RETAINED_GENERATIONS_PROPERTY, config.retained_generations(), MIN_RETAINED_GENERATIONS);
+        int force = config.force_timeout_seconds();
+        long sizeDelta = config.estimation_size_delta_bytes();
+        int memory = config.memory_threshold_percent();
+        return new RevisionGcConfig(config.enabled(), tail, full, retained,
             force >= 0 ? force : DEFAULT_FORCE_TIMEOUT_SECONDS,
             sizeDelta >= 0 ? sizeDelta : SegmentGCOptions.SIZE_DELTA_ESTIMATION_DEFAULT,
             memory >= 0 && memory <= 100 ? memory : SegmentGCOptions.MEMORY_THRESHOLD_DEFAULT);

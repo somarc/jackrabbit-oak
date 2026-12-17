@@ -60,12 +60,12 @@ public final class RpcDomainAttestor {
         boolean pinned = expectedCodeHash != null && !expectedCodeHash.trim().isEmpty();
         if (!pinned && mode.requiresContractCodeHash()) {
             throw new AttestationException(mode.getKey() + " mode requires a pinned contract code hash "
-                + "(OAK_BLOCKCHAIN_CONTRACT_CODEHASH/oak.blockchain.contract.codehash)");
+                + "(contract.codehash of the payment configuration)");
         }
         attestChainId();
         String actual = attestContract(contractAddress, pinned ? expectedCodeHash.trim() : null);
         if (!pinned && WARNED_UNPINNED_CODE.compareAndSet(false, true)) {
-            log.warn("Contract {} code hash is not pinned; set OAK_BLOCKCHAIN_CONTRACT_CODEHASH={} to fail closed "
+            log.warn("Contract {} code hash is not pinned; set contract.codehash to {} to fail closed "
                 + "on a redeployed or substituted contract", contractAddress, actual);
         }
     }

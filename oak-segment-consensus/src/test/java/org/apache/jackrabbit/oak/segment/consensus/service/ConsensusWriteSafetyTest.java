@@ -25,13 +25,14 @@ import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.MessageDispatcher;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.SimpleMessageHeader;
+import org.apache.jackrabbit.oak.segment.consensus.config.FileStoreFlushTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
 import org.apache.jackrabbit.oak.spi.commit.EmptyHook;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
 import org.apache.jackrabbit.oak.spi.state.NodeState;
-import org.junit.After;
-import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -50,22 +51,11 @@ public class ConsensusWriteSafetyTest {
     private static final String WALLET = "0x1234567890abcdef1234567890abcdef12345678";
     private static final String WALLET_PATH = "/oak-chain/12/34/56/" + WALLET;
     private static final String PATH = WALLET_PATH + "/content/probe";
-    private String flushInterval;
-    private String flushBatch;
 
-    @Before
-    public void synchronousFlush() {
-        flushInterval = System.getProperty("oak.filestore.flush.ms");
-        flushBatch = System.getProperty("oak.filestore.flush.batch");
-        System.setProperty("oak.filestore.flush.ms", "0");
-        System.setProperty("oak.filestore.flush.batch", "1");
-    }
-
-    @After
-    public void restoreProperties() {
-        restore("oak.filestore.flush.ms", flushInterval);
-        restore("oak.filestore.flush.batch", flushBatch);
-    }
+    @Rule
+    public final ValidatorConfigurationRule synchronousFlush = new ValidatorConfigurationRule()
+        .set(FileStoreFlushTuningConfig.class, "flush.interval.ms", 0)
+        .set(FileStoreFlushTuningConfig.class, "flush.batch", 1);
 
     @Test
     public void duplicateWriteMustFlushBeforeAcknowledgingDurability() throws Exception {
@@ -192,13 +182,5 @@ public class ConsensusWriteSafetyTest {
             node = node.getChildNode(part);
         }
         return node;
-    }
-
-    private static void restore(String name, String value) {
-        if (value == null) {
-            System.clearProperty(name);
-        } else {
-            System.setProperty(name, value);
-        }
     }
 }

@@ -16,6 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.util.Arrays;
@@ -25,17 +27,15 @@ import static org.junit.Assert.assertTrue;
 
 public class AeronClusterTopologyTest {
 
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
+
     @Test
-    public void calculatePortUsesConfiguredBasePortSystemProperty() {
-        String previous = System.getProperty(AeronClusterTopology.PORT_BASE_PROPERTY);
-        System.setProperty(AeronClusterTopology.PORT_BASE_PROPERTY, "9400");
-        try {
-            assertEquals(9402, AeronClusterTopology.calculatePort(0, AeronClusterTopology.CLIENT_FACING_PORT_OFFSET));
-            assertEquals(9502, AeronClusterTopology.calculatePort(1, AeronClusterTopology.CLIENT_FACING_PORT_OFFSET));
-            assertEquals(9607, AeronClusterTopology.calculatePort(2, 7));
-        } finally {
-            restorePortBase(previous);
-        }
+    public void calculatePortUsesConfiguredBasePort() {
+        config.set(AeronClusterConfig.class, "basePort", 9400);
+        assertEquals(9402, AeronClusterTopology.calculatePort(0, AeronClusterTopology.CLIENT_FACING_PORT_OFFSET));
+        assertEquals(9502, AeronClusterTopology.calculatePort(1, AeronClusterTopology.CLIENT_FACING_PORT_OFFSET));
+        assertEquals(9607, AeronClusterTopology.calculatePort(2, 7));
     }
 
     @Test
@@ -78,13 +78,5 @@ public class AeronClusterTopologyTest {
                 + "1,validator-1:9102,validator-1:9103,validator-1:9104,validator-1:9105,validator-1:9101|",
             members
         );
-    }
-
-    private static void restorePortBase(String previous) {
-        if (previous == null) {
-            System.clearProperty(AeronClusterTopology.PORT_BASE_PROPERTY);
-        } else {
-            System.setProperty(AeronClusterTopology.PORT_BASE_PROPERTY, previous);
-        }
     }
 }

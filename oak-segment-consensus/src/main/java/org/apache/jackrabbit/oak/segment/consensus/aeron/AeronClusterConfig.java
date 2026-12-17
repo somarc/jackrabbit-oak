@@ -16,141 +16,109 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
+import io.aeron.cluster.ConsensusModule;
 import org.osgi.service.metatype.annotations.AttributeDefinition;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 /**
- * OSGi configuration for Aeron cluster service.
+ * This member's place in its Aeron cluster and the Aeron transport settings. Aeron and Agrona's own
+ * system properties ({@code aeron.dir}, {@code aeron.rcv.initial.window.length}) stay JVM options.
  */
 @ObjectClassDefinition(
-    name = "Blockchain AEM - Aeron Cluster",
-    description = "Configuration for Aeron cluster consensus service"
+    name = "Oak Chain - Aeron Cluster",
+    description = "Consensus membership, member identity and Aeron Cluster transport. Every member of a cluster "
+        + "needs the same hostnames, base port and peer URL set; changes apply on restart."
 )
 public @interface AeronClusterConfig {
 
-    @AttributeDefinition(
-        name = "Enabled",
-        description = "Enable Aeron cluster service"
-    )
-    boolean enabled() default true;
+    @AttributeDefinition(name = "Enabled",
+        description = "Start Aeron Cluster consensus. When false, Aeron does not start and writes return 503.")
+    boolean enabled() default false;
 
-    @AttributeDefinition(
-        name = "Node ID",
-        description = "Aeron cluster node ID"
-    )
+    @AttributeDefinition(name = "Node ID", description = "This member's index in Hostnames.")
     int nodeId() default 0;
 
-    @AttributeDefinition(
-        name = "Base Port",
-        description = "Aeron cluster base port. 0 = use built-in default."
-    )
-    int basePort() default 0;
+    @AttributeDefinition(name = "Hostnames",
+        description = "Host of each member, in member order; the count sets the cluster size on a fresh start. "
+            + "Empty: this member alone.")
+    String[] hostnames() default {};
 
-    @AttributeDefinition(
-        name = "Self URL",
-        description = "Validator self URL (e.g., http://localhost:8090)"
-    )
-    String selfUrl() default "http://localhost:8090";
+    @AttributeDefinition(name = "Base Port",
+        description = "Aeron uses UDP ports basePort + 100 x nodeId + 1 to 7.")
+    int basePort() default AeronClusterTopology.DEFAULT_PORT_BASE;
 
-    @AttributeDefinition(
-        name = "Peer URLs",
-        description = "Peer validator URLs"
-    )
+    @AttributeDefinition(name = "Self URL",
+        description = "This member's HTTP URL, as its peers reach it. Empty: http://localhost:<port>.")
+    String selfUrl() default "";
+
+    @AttributeDefinition(name = "Peer URLs", description = "HTTP URLs of the other members.")
     String[] peerUrls() default {};
 
-    @AttributeDefinition(
-        name = "Observe Elections",
-        description = "Observe elections on startup before genesis writes"
-    )
-    boolean observeElections() default true;
+    @AttributeDefinition(name = "Observe Elections", description = "Observe elections before the genesis write.")
+    boolean observeElections() default false;
 
-    @AttributeDefinition(
-        name = "Log Cluster State Details",
-        description = "Enable verbose cluster state logging on startup"
-    )
+    @AttributeDefinition(name = "Log Cluster State Details", description = "Verbose cluster startup logging.")
     boolean logClusterStateDetails() default false;
 
-    @AttributeDefinition(
-        name = "Cluster Environment",
-        description = "Environment label (dev/staging/prod), reported only. Optional."
-    )
+    @AttributeDefinition(name = "Cluster Environment", description = "Environment label (dev, staging, prod); reported only.")
     String clusterEnvironment() default "";
 
-    @AttributeDefinition(
-        name = "Session Timeout Minutes",
-        description = "Aeron cluster session timeout in minutes. 0 = 30 s default; the oak.cluster.session.timeout.seconds system property takes precedence."
-    )
-    int sessionTimeoutMinutes() default 0;
+    @AttributeDefinition(name = "Session Timeout (s)", description = "Aeron cluster client session timeout.")
+    int sessionTimeoutSeconds() default AeronClusterLauncher.DEFAULT_SESSION_TIMEOUT_SECONDS;
 
-    @AttributeDefinition(
-        name = "Media Driver Timeout (ms)",
-        description = "MediaDriver driverTimeoutMs. 0 = use built-in default."
-    )
-    int mediaDriverTimeoutMs() default 0;
+    @AttributeDefinition(name = "Media Driver Timeout (ms)",
+        description = "Media driver liveness timeout (driverTimeoutMs). It also bounds how long a restart waits for a "
+            + "killed driver's directory.")
+    int mediaDriverTimeoutMs() default AeronClusterLauncher.DEFAULT_DRIVER_TIMEOUT_MS;
 
-    @AttributeDefinition(
-        name = "Socket Send Buffer (bytes)",
-        description = "Aeron UDP socket send buffer length. 0 = use built-in default."
-    )
-    int socketSendBufferBytes() default 0;
+    @AttributeDefinition(name = "Socket Send Buffer (bytes)", description = "Media driver SO_SNDBUF.")
+    int socketSendBufferBytes() default AeronClusterLauncher.DEFAULT_SOCKET_SNDBUF_BYTES;
 
-    @AttributeDefinition(
-        name = "Socket Receive Buffer (bytes)",
-        description = "Aeron UDP socket receive buffer length. 0 = use built-in default."
-    )
+    @AttributeDefinition(name = "Socket Receive Buffer (bytes)",
+        description = "Media driver SO_RCVBUF; at least the initial window length (aeron.rcv.initial.window.length), "
+            + "or Aeron refuses to start. 0: the initial window length.")
     int socketReceiveBufferBytes() default 0;
 
-    @AttributeDefinition(
-        name = "Publication Term Buffer Length (bytes)",
-        description = "MediaDriver publicationTermBufferLength. 0 = use built-in default."
-    )
-    int publicationTermBufferLengthBytes() default 0;
+    @AttributeDefinition(name = "Publication Term Buffer Length (bytes)", description = "Media driver publication term buffer length.")
+    int publicationTermBufferLengthBytes() default AeronClusterLauncher.DEFAULT_PUBLICATION_TERM_BUFFER_LENGTH_BYTES;
 
-    @AttributeDefinition(
-        name = "Cluster Term Length (bytes)",
-        description = "Aeron cluster channel term length used for log/ingress channels. 0 = use built-in default."
-    )
-    int clusterTermLengthBytes() default 0;
+    @AttributeDefinition(name = "Cluster Term Length (bytes)", description = "Term length of the ingress and log channels.")
+    int clusterTermLengthBytes() default AeronClusterLauncher.DEFAULT_CLUSTER_TERM_LENGTH_BYTES;
 
-    @AttributeDefinition(
-        name = "Heartbeat Max Age (ms)",
-        description = "Maximum heartbeat age before stale health. 0 = use built-in default."
-    )
-    long heartbeatMaxAgeMs() default 0L;
+    @AttributeDefinition(name = "Max Concurrent Sessions", description = "Consensus module client session limit.")
+    int maxConcurrentSessions() default ConsensusModule.Configuration.MAX_CONCURRENT_SESSIONS_DEFAULT;
 
-    @AttributeDefinition(
-        name = "Reachability Cache (ms)",
-        description = "Peer reachability cache duration in ms. 0 = use built-in default."
-    )
-    long reachabilityCacheMs() default 0L;
+    @AttributeDefinition(name = "Snapshot Interval (ms)",
+        description = "The leader requests an Aeron snapshot this often; 0 disables the time trigger.")
+    long snapshotIntervalMs() default SnapshotTrigger.DEFAULT_INTERVAL_MS;
 
-    @AttributeDefinition(
-        name = "Reachability Connect Timeout (ms)",
-        description = "HTTP connect timeout for peer reachability checks. 0 = use built-in default."
-    )
-    int reachabilityConnectTimeoutMs() default 0;
+    @AttributeDefinition(name = "Snapshot Entry Interval",
+        description = "The leader requests an Aeron snapshot after this many applied entries; 0 disables the entry trigger.")
+    long snapshotEntryInterval() default SnapshotTrigger.DEFAULT_ENTRY_INTERVAL;
 
-    @AttributeDefinition(
-        name = "Reachability Read Timeout (ms)",
-        description = "HTTP read timeout for peer reachability checks. 0 = use built-in default."
-    )
-    int reachabilityReadTimeoutMs() default 0;
+    @AttributeDefinition(name = "Reachability Cache (ms)", description = "How long a peer reachability probe result is reused.")
+    long reachabilityCacheMs() default 5000L;
 
-    @AttributeDefinition(
-        name = "Reconnect Max Attempts",
-        description = "Maximum reconnect attempts for internal Aeron client. 0 = use built-in default."
-    )
-    int reconnectMaxAttempts() default 0;
+    @AttributeDefinition(name = "Reachability Connect Timeout (ms)", description = "Peer reachability probe connect timeout.")
+    int reachabilityConnectTimeoutMs() default 1500;
 
-    @AttributeDefinition(
-        name = "Max Concurrent Sessions",
-        description = "ConsensusModule max concurrent sessions. 0 = use built-in default."
-    )
-    int maxConcurrentSessions() default 0;
+    @AttributeDefinition(name = "Reachability Read Timeout (ms)", description = "Peer reachability probe read timeout.")
+    int reachabilityReadTimeoutMs() default 1500;
 
-    @AttributeDefinition(
-        name = "Peer Probe Mode",
-        description = "Peer probe mode for health checks: http or none. Defaults to http."
-    )
+    @AttributeDefinition(name = "Ingress Authentication",
+        description = "off, or ml-dsa-65: the consensus module admits only sessions of members listed in the trusted keys "
+            + "that prove their ML-DSA-65 identity. Every member needs the same mode and keys.")
+    String ingressAuth() default IngressAuth.MODE_OFF;
+
+    @AttributeDefinition(name = "Ingress Identity",
+        description = "This member's ML-DSA-65 identity file. Empty: pq-identity.properties in the store directory.")
+    String ingressAuthIdentity() default "";
+
+    @AttributeDefinition(name = "Ingress Trusted Keys",
+        description = "Trusted member keys. Empty: pq-trusted-keys.txt in the directory above the store.")
+    String ingressAuthTrustedKeys() default "";
+
+    @AttributeDefinition(name = "Peer Probe Mode",
+        description = "http: health probes each peer over HTTP; none: no peer probes.")
     String peerProbeMode() default "http";
 }

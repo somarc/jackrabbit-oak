@@ -59,7 +59,7 @@ public final class BlockchainRuntimeValidator {
 
         if (rpcUrl == null || rpcUrl.trim().isEmpty()) {
             throw new IllegalStateException(
-                "Chain-backed modes require OAK_BLOCKCHAIN_RPC_URL/oak.blockchain.rpcUrl to be configured."
+                "Chain-backed modes require rpc.url to be configured."
             );
         }
         requireRpcUrlShape(rpcUrl.trim());
@@ -81,7 +81,7 @@ public final class BlockchainRuntimeValidator {
         }
 
         if (codeHash != null && !codeHash.trim().isEmpty() && !HASH.matcher(codeHash.trim()).matches()) {
-            throw new IllegalStateException("OAK_BLOCKCHAIN_CONTRACT_CODEHASH/oak.blockchain.contract.codehash must be "
+            throw new IllegalStateException("contract.codehash must be "
                 + "a 0x-prefixed 32-byte keccak256 hex hash: " + codeHash.trim());
         }
     }
@@ -92,11 +92,11 @@ public final class BlockchainRuntimeValidator {
             String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
             if (!RPC_SCHEMES.contains(scheme) || uri.getHost() == null || uri.getHost().isEmpty()) {
                 throw new IllegalStateException("Blockchain RPC URL must be an absolute http(s) or ws(s) URL with a "
-                    + "host (OAK_BLOCKCHAIN_RPC_URL/oak.blockchain.rpcUrl)");
+                    + "host (rpc.url)");
             }
         } catch (URISyntaxException e) {
             throw new IllegalStateException("Blockchain RPC URL is not a valid URI "
-                + "(OAK_BLOCKCHAIN_RPC_URL/oak.blockchain.rpcUrl): " + e.getMessage(), e);
+                + "(rpc.url): " + e.getMessage(), e);
         }
     }
 }

@@ -16,11 +16,12 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.queue;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker;
 import org.apache.jackrabbit.oak.segment.consensus.eth.BeaconChainClient;
 import org.apache.jackrabbit.oak.segment.consensus.evm.EvmBridge;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueueTestSupport.NoopRaftAppendCallback;
-import org.junit.After;
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.lang.reflect.Field;
@@ -38,10 +39,8 @@ public class ProposalQueueManagerReportingTest {
 
     private static final String WALLET = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
 
-    @After
-    public void tearDown() {
-        System.clearProperty("oak.proposal.counter.rotation.ms");
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void getProposalReleaseFlowStatsExposesAdaptiveContractSnapshot() {
@@ -84,8 +83,8 @@ public class ProposalQueueManagerReportingTest {
 
     @Test
     public void counterRotationPersistsLifetimeTotalsAcrossRestart() throws Exception {
-        System.setProperty("oak.proposal.counter.rotation.ms", "1");
-        ProposalQueueTuning tuning = ProposalQueueTuning.fromSystemProperties();
+        config.set(ProposalQueueTuningConfig.class, "counter.rotation.interval.ms", "1");
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         Path persistenceDir = Files.createTempDirectory("proposal-queue-counters");
         BeaconChainClient beaconClient = beaconClient(6L, 4L);
 

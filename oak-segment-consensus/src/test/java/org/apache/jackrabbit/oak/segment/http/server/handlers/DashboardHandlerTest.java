@@ -19,9 +19,15 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.junit.After;
+import org.junit.Rule;
 import org.junit.Test;
 
 import jakarta.servlet.http.HttpServletResponse;
@@ -41,10 +47,11 @@ import java.util.Map;
 
 public class DashboardHandlerTest {
 
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
+
     @After
     public void tearDown() {
-        System.clearProperty("oak.dashboard.external.url");
-        System.clearProperty("oak.blockchain.mode");
         BlockchainConfig.reset();
     }
 
@@ -81,8 +88,9 @@ public class DashboardHandlerTest {
         assertTrue(json.contains("\"surfaceClass\":\"internal\""));
         assertTrue(json.contains("\"path\":\"/v1/ops/snapshots/runtime\""));
         assertTrue(json.contains("\"path\":\"/v1/ops/snapshots/storage\""));
-        assertTrue(json.contains("\"path\":\"/v1/config/osgi/coverage\""));
-        assertTrue(json.contains("\"path\":\"/v1/config/osgi/delta\""));
+        assertTrue(json.contains("\"path\":\"/v1/config\""));
+        assertTrue(json.contains("\"contractVersion\":\"config.v1\""));
+        assertFalse(json.contains("/v1/config/osgi"));
         assertTrue(json.contains("\"path\":\"/v1/proposals/queue/stats\""));
         assertTrue(json.contains("\"path\":\"/v1/proposals/release-flow\""));
         assertTrue(json.contains("\"path\":\"/v1/settlement/proposals/{proposalId}\""));
@@ -257,7 +265,7 @@ public class DashboardHandlerTest {
 
     @Test
     public void testHandleDashboardRendersExternalDashboardLinkWhenConfigured() throws Exception {
-        System.setProperty("oak.dashboard.external.url", "https://ops.example.invalid/dashboard");
+        config.set(RuntimeUiTuningConfig.class, "external.dashboard.url", "https://ops.example.invalid/dashboard");
 
         StringWriter body = new StringWriter();
         HttpServletResponse response = mock(HttpServletResponse.class);
@@ -323,7 +331,7 @@ public class DashboardHandlerTest {
 
     @Test
     public void testHandleExplorerUiRendersSepoliaModeBadge() throws Exception {
-        System.setProperty("oak.blockchain.mode", "sepolia");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
         BlockchainConfig.reset();
 
         StringWriter body = new StringWriter();
@@ -349,7 +357,7 @@ public class DashboardHandlerTest {
 
     @Test
     public void testHandleApiBrowserUiRendersMainnetModeBadge() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mainnet");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mainnet");
         BlockchainConfig.reset();
 
         StringWriter body = new StringWriter();
@@ -387,14 +395,19 @@ public class DashboardHandlerTest {
 
     @Test
     public void testHandleConfigConsoleRendersEveryDeclaredConfigurationReadOnly() throws Exception {
+        config.set(TokenAuthTuningConfig.class, "auth.token", "console-secret-token");
         String html = renderConfigConsole(new DashboardHandler(newContext()));
 
         assertTrue(html.contains("<h1>Blockchain AEM Web Console<br>Configuration</h1>"));
         assertTrue(html.contains("aria-current=\"page\">Configuration</a>"));
-        assertTrue(html.contains("org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningService"));
-        assertTrue(html.contains("org.apache.jackrabbit.oak.segment.consensus.server.lifecycle.ValidatorLifecycleManager"));
-        assertTrue(html.contains("Configuration Admin Service is not running."));
-        assertTrue(html.contains("<th colspan=\"2\">Configuration Information</th>"));
+        for (Class<?> type : ValidatorConfiguration.TYPES) {
+            assertTrue(type.getName(), html.contains(ValidatorConfiguration.pid(type)));
+        }
+        assertTrue(html.contains("No configuration directory: every property is at its default."));
+        assertTrue(html.contains("Configuration information: " + ValidatorConfiguration.TYPES.size() + " PIDs"));
+        assertTrue(html.contains("set (not shown)"));
+        assertFalse(html.contains("console-secret-token"));
+        assertTrue(html.contains("changed from default"));
         assertFalse(html.contains("{{"));
         assertFalse(html.contains("<form"));
         assertFalse(html.contains("<input type=\"text\""));

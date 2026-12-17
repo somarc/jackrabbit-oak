@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import io.aeron.Image;
 import io.aeron.cluster.codecs.CloseReason;
 import io.aeron.cluster.service.ClientSession;
@@ -88,7 +89,8 @@ public class AeronConsensusEngine implements ClusteredService {
     private final AeronInternalIngressClientManager internalIngressClientManager;
     private volatile String latestHead;
     private SnapshotTrigger snapshotTrigger =
-        SnapshotTrigger.fromSystemProperties(() -> SnapshotTrigger.toggleSnapshot(this.cluster), System.currentTimeMillis());
+        SnapshotTrigger.fromConfig(ValidatorConfiguration.current().get(AeronClusterConfig.class),
+            () -> SnapshotTrigger.toggleSnapshot(this.cluster), System.currentTimeMillis());
     
     // Aeron Cluster components
     private Cluster cluster;
@@ -209,10 +211,11 @@ public class AeronConsensusEngine implements ClusteredService {
         this.wallet = wallet;
         this.storeDirectory = storeDirectory;
         this.backpressureManager = new org.apache.jackrabbit.oak.segment.consensus.queue.BackpressureManager();
-        this.peerProbeMode = parsePeerProbeMode();
-        this.reachabilityCacheMs = Long.getLong("oak.cluster.reachability.cacheMs", 5000L);
-        this.reachabilityConnectTimeoutMs = Integer.getInteger("oak.cluster.reachability.connectTimeoutMs", 1500);
-        this.reachabilityReadTimeoutMs = Integer.getInteger("oak.cluster.reachability.readTimeoutMs", 1500);
+        AeronClusterConfig clusterConfig = ValidatorConfiguration.current().get(AeronClusterConfig.class);
+        this.peerProbeMode = parsePeerProbeMode(clusterConfig.peerProbeMode());
+        this.reachabilityCacheMs = clusterConfig.reachabilityCacheMs();
+        this.reachabilityConnectTimeoutMs = clusterConfig.reachabilityConnectTimeoutMs();
+        this.reachabilityReadTimeoutMs = clusterConfig.reachabilityReadTimeoutMs();
         
         // Build node ID to URL mapping (will be populated when cluster starts)
         // This allows us to map Aeron Cluster leaderMemberId to validator URL
@@ -409,7 +412,7 @@ public class AeronConsensusEngine implements ClusteredService {
     @Override
     public void onStart(Cluster cluster, Image snapshotImage) {
         if (!ConsensusSafety.isEnabled()) {
-            throw new IllegalStateException("Genesis v2 requires oak.consensus.safety.enabled=true on every member");
+            throw new IllegalStateException("Genesis v2 requires consensus.safety.enabled=true on every member");
         }
         log.info("Aeron Cluster service starting - Dir: {}, Role: {}, Snapshot: {}", 
             cluster.context().clusterDir(), cluster.role(), snapshotImage != null ? "present" : "none");
@@ -1575,11 +1578,7 @@ public class AeronConsensusEngine implements ClusteredService {
             && (System.currentTimeMillis() - leaderLogPositionObservedAtMs) <= (LEADER_LOG_POSITION_TTL_MS * 2L);
     }
     
-    private static PeerProbeMode parsePeerProbeMode() {
-        String raw = System.getProperty("oak.health.peerProbeMode");
-        if (raw == null || raw.isEmpty()) {
-            raw = System.getenv("OAK_HEALTH_PEER_PROBE_MODE");
-        }
+    private static PeerProbeMode parsePeerProbeMode(String raw) {
         if (raw == null || raw.isEmpty()) {
             return PeerProbeMode.HTTP;
         }

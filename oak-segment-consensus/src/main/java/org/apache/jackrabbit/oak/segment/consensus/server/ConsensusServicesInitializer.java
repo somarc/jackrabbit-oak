@@ -22,7 +22,8 @@ import java.util.function.Supplier;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainRuntimeValidator;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
+import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.evm.EvmBridge;
 import org.apache.jackrabbit.oak.segment.consensus.evm.impl.EventDrivenEvmBridge;
 import org.apache.jackrabbit.oak.segment.consensus.evm.impl.SimpleEvmBridge;
@@ -46,7 +47,7 @@ final class ConsensusServicesInitializer {
     private final EvmBridgeFactory evmBridgeFactory;
     private final Supplier<BeaconChainClient> beaconChainClientFactory;
     private final ProposalQueueManagerFactory proposalQueueManagerFactory;
-    private final RuntimeConfigReader runtimeConfigReader;
+    private final Supplier<ProposalQueueTuningConfig> queueConfigSupplier;
 
     ConsensusServicesInitializer() {
         this(BlockchainConfig::getInstance,
@@ -56,7 +57,7 @@ final class ConsensusServicesInitializer {
                     blockchainConfig.getContractCodeHash()),
             BeaconChainClient::new,
             ProposalQueueManagerOptimized::new,
-            RuntimeConfigValueResolver::readString);
+            () -> ValidatorConfiguration.current().get(ProposalQueueTuningConfig.class));
     }
 
     ConsensusServicesInitializer(
@@ -64,12 +65,12 @@ final class ConsensusServicesInitializer {
             EvmBridgeFactory evmBridgeFactory,
             Supplier<BeaconChainClient> beaconChainClientFactory,
             ProposalQueueManagerFactory proposalQueueManagerFactory,
-            RuntimeConfigReader runtimeConfigReader) {
+            Supplier<ProposalQueueTuningConfig> queueConfigSupplier) {
         this.blockchainConfigSupplier = blockchainConfigSupplier;
         this.evmBridgeFactory = evmBridgeFactory;
         this.beaconChainClientFactory = beaconChainClientFactory;
         this.proposalQueueManagerFactory = proposalQueueManagerFactory;
-        this.runtimeConfigReader = runtimeConfigReader;
+        this.queueConfigSupplier = queueConfigSupplier;
     }
 
     void initialize(AeronConsensusEngine aeronEngine,
@@ -101,11 +102,10 @@ final class ConsensusServicesInitializer {
             log.info("✅ Reusing Aeron engine Beacon Chain client for proposal queue epoch telemetry");
         }
 
-        String proposalPersistenceDir = runtimeConfigReader.readString(
-            "oak.proposal.persistence.dir",
-            "OAK_PROPOSAL_PERSISTENCE_DIR",
-            new java.io.File(storeDirectory, "proposal-queue").getAbsolutePath()
-        );
+        String configuredPersistenceDir = queueConfigSupplier.get().persistence_dir().trim();
+        String proposalPersistenceDir = !configuredPersistenceDir.isEmpty()
+            ? configuredPersistenceDir
+            : new java.io.File(storeDirectory, "proposal-queue").getAbsolutePath();
 
         ProposalQueueManagerOptimized proposalQueueManager = proposalQueueManagerFactory.create(
             evmBridge,
@@ -206,9 +206,5 @@ final class ConsensusServicesInitializer {
                                              BackpressureManager backpressureManager,
                                              BeaconChainClient beaconClient,
                                              String proposalPersistenceDir);
-    }
-
-    interface RuntimeConfigReader {
-        String readString(String propertyName, String environmentVariable, String defaultValue);
     }
 }

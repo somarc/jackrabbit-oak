@@ -29,6 +29,10 @@ import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcMonitor;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcScheduler;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.LeadershipChange;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.evm.EvmBridge;
 import org.apache.jackrabbit.oak.segment.consensus.evm.PaymentProof;
 import org.apache.jackrabbit.oak.segment.consensus.leader.ValidatorRole;
@@ -40,6 +44,7 @@ import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfi
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.binary.BlobUrlSigner;
+import org.apache.jackrabbit.oak.segment.http.server.binary.BlobUrlTuningConfig;
 import org.apache.jackrabbit.oak.segment.http.server.handlers.DashboardHandler;
 import org.apache.jackrabbit.oak.segment.http.server.model.ClientRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.model.ValidatorRegistration;
@@ -49,6 +54,7 @@ import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
 import org.apache.jackrabbit.oak.spi.commit.EmptyHook;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
+import org.junit.Rule;
 import org.junit.Test;
 
 import jakarta.servlet.AsyncContext;
@@ -97,6 +103,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class RequestRouterTest {
+
+    @Rule
+    public final ValidatorConfigurationRule config = ValidatorConfigurationRule.withoutAuth();
 
     @Test
     public void testQuarantinedMemberDoesNotServeRepositoryContent() throws Exception {
@@ -147,72 +156,31 @@ public class RequestRouterTest {
     }
 
     @Test
-    public void testOsgiConfigRouteReturnsEffectiveConfig() throws Exception {
+    public void testConfigRouteReturnsEffectiveConfig() throws Exception {
         withRoutingProperties(true, () -> {
             RequestRouter router = new RequestRouter(newContext());
-            HttpServletRequest request = request("GET", "/v1/config/osgi");
+            HttpServletRequest request = request("GET", "/v1/config");
             HttpServletResponse response = responseWithBody();
 
             router.route(request, response);
 
             verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"contractVersion\":\"config.osgi.v1\""));
+            assertTrue(body.toString().contains("\"contractVersion\":\"config.v1\""));
         });
     }
 
     @Test
-    public void testOsgiConfigDeltaRouteReturnsDeltaPayload() throws Exception {
+    public void testRetiredOsgiConfigRoutesAreNotFound() throws Exception {
         withRoutingProperties(true, () -> {
             RequestRouter router = new RequestRouter(newContext());
-            HttpServletRequest request = request("GET", "/v1/config/osgi/delta");
-            HttpServletResponse response = responseWithBody();
+            for (String path : new String[] {"/v1/config/osgi", "/v1/config/osgi/delta", "/v1/config/osgi/schema",
+                    "/v1/config/osgi/sources", "/v1/config/osgi/coverage"}) {
+                HttpServletResponse response = responseWithBody();
 
-            router.route(request, response);
+                router.route(request("GET", path), response);
 
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"contractVersion\":\"config.osgi.delta.v1\""));
-        });
-    }
-
-    @Test
-    public void testOsgiConfigSchemaRouteReturnsSchemaPayload() throws Exception {
-        withRoutingProperties(true, () -> {
-            RequestRouter router = new RequestRouter(newContext());
-            HttpServletRequest request = request("GET", "/v1/config/osgi/schema");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"contractVersion\":\"config.osgi.schema.v1\""));
-        });
-    }
-
-    @Test
-    public void testOsgiConfigSourcesRouteReturnsSourcesPayload() throws Exception {
-        withRoutingProperties(true, () -> {
-            RequestRouter router = new RequestRouter(newContext());
-            HttpServletRequest request = request("GET", "/v1/config/osgi/sources");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"contractVersion\":\"config.osgi.sources.v1\""));
-        });
-    }
-
-    @Test
-    public void testOsgiConfigCoverageRouteReturnsCoveragePayload() throws Exception {
-        withRoutingProperties(true, () -> {
-            RequestRouter router = new RequestRouter(newContext());
-            HttpServletRequest request = request("GET", "/v1/config/osgi/coverage");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"contractVersion\":\"config.osgi.coverage.v1\""));
+                verify(response).setStatus(HttpServletResponse.SC_NOT_FOUND);
+            }
         });
     }
 
@@ -1113,106 +1081,68 @@ public class RequestRouterTest {
     @Test
     public void testDashboardRouteRequiresTokenWhenAuthEnabled() throws Exception {
         withRoutingProperties(true, () -> {
-            String previousToken = System.getProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME);
-            try {
-                System.setProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME, "secret-token");
-                RequestRouter router = new RequestRouter(newContext());
-                HttpServletRequest request = request("GET", "/dashboard");
-                HttpServletResponse response = responseWithBody();
+            config.set(TokenAuthTuningConfig.class, "auth.token", "secret-token");
+            RequestRouter router = new RequestRouter(newContext());
+            HttpServletRequest request = request("GET", "/dashboard");
+            HttpServletResponse response = responseWithBody();
 
-                router.route(request, response);
+            router.route(request, response);
 
-                verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                assertTrue(body.toString().contains("Missing Authorization header"));
-            } finally {
-                if (previousToken == null) {
-                    System.clearProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME);
-                } else {
-                    System.setProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME, previousToken);
-                }
-            }
+            verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            assertTrue(body.toString().contains("Missing Authorization header"));
         });
     }
 
     @Test
     public void testConfigRouteReturns429WhenRateLimited() throws Exception {
-        String previousBrowser = System.getProperty("oak.http.browser.ui.enabled");
-        String previousRateLimit = System.getProperty("rate.limit.enabled");
-        String previousClientRps = System.getProperty(RateLimiter.PROP_REQUESTS_PER_SECOND);
-        String previousBurst = System.getProperty(RateLimiter.PROP_BURST_SIZE);
-        String previousGlobalRps = System.getProperty(RateLimiter.PROP_GLOBAL_RPS);
-        String previousToken = System.getProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME);
-        try {
-            System.setProperty("oak.http.browser.ui.enabled", "true");
-            System.setProperty("rate.limit.enabled", "true");
-            System.setProperty(RateLimiter.PROP_REQUESTS_PER_SECOND, "1");
-            System.setProperty(RateLimiter.PROP_BURST_SIZE, "1");
-            System.setProperty(RateLimiter.PROP_GLOBAL_RPS, "100");
-            System.clearProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME);
+        config.set(RuntimeUiTuningConfig.class, "browser.ui.enabled", true);
+        strictRateLimit();
 
-            RequestRouter router = new RequestRouter(newContext());
+        RequestRouter router = new RequestRouter(newContext());
 
-            HttpServletResponse firstResponse = responseWithBody();
-            router.route(request("GET", "/v1/config/osgi"), firstResponse);
-            verify(firstResponse).setStatus(HttpServletResponse.SC_OK);
+        HttpServletResponse firstResponse = responseWithBody();
+        router.route(request("GET", "/v1/config"), firstResponse);
+        verify(firstResponse).setStatus(HttpServletResponse.SC_OK);
 
-            HttpServletResponse secondResponse = responseWithBody();
-            router.route(request("GET", "/v1/config/osgi"), secondResponse);
+        HttpServletResponse secondResponse = responseWithBody();
+        router.route(request("GET", "/v1/config"), secondResponse);
 
-            verify(secondResponse).setStatus(429);
-            assertTrue(body.toString().contains("rate_limit_exceeded"));
-        } finally {
-            restoreProperty("oak.http.browser.ui.enabled", previousBrowser);
-            restoreProperty("rate.limit.enabled", previousRateLimit);
-            restoreProperty(RateLimiter.PROP_REQUESTS_PER_SECOND, previousClientRps);
-            restoreProperty(RateLimiter.PROP_BURST_SIZE, previousBurst);
-            restoreProperty(RateLimiter.PROP_GLOBAL_RPS, previousGlobalRps);
-            restoreProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME, previousToken);
-        }
+        verify(secondResponse).setStatus(429);
+        assertTrue(body.toString().contains("rate_limit_exceeded"));
     }
 
     @Test
     public void testManifestAndJournalBypassRateLimiter() throws Exception {
-        String previousRateLimit = System.getProperty("rate.limit.enabled");
-        String previousClientRps = System.getProperty(RateLimiter.PROP_REQUESTS_PER_SECOND);
-        String previousBurst = System.getProperty(RateLimiter.PROP_BURST_SIZE);
-        String previousGlobalRps = System.getProperty(RateLimiter.PROP_GLOBAL_RPS);
-        String previousToken = System.getProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME);
+        strictRateLimit();
+
+        Path storeDirectory = Files.createTempDirectory("router-rate-bypass");
         try {
-            System.setProperty("rate.limit.enabled", "true");
-            System.setProperty(RateLimiter.PROP_REQUESTS_PER_SECOND, "1");
-            System.setProperty(RateLimiter.PROP_BURST_SIZE, "1");
-            System.setProperty(RateLimiter.PROP_GLOBAL_RPS, "100");
-            System.clearProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME);
+            Files.write(storeDirectory.resolve("manifest"), "manifest-data".getBytes(StandardCharsets.UTF_8));
+            Files.write(storeDirectory.resolve("journal.log"), "journal-entry".getBytes(StandardCharsets.UTF_8));
 
-            Path storeDirectory = Files.createTempDirectory("router-rate-bypass");
-            try {
-                Files.write(storeDirectory.resolve("manifest"), "manifest-data".getBytes(StandardCharsets.UTF_8));
-                Files.write(storeDirectory.resolve("journal.log"), "journal-entry".getBytes(StandardCharsets.UTF_8));
+            RequestRouter router = new RequestRouter(newContext(mock(NodeStore.class), storeDirectory));
 
-                RequestRouter router = new RequestRouter(newContext(mock(NodeStore.class), storeDirectory));
+            HttpServletResponse firstResponse = responseWithBody();
+            router.route(request("GET", "/v1/config"), firstResponse);
+            verify(firstResponse).setStatus(HttpServletResponse.SC_OK);
 
-                HttpServletResponse firstResponse = responseWithBody();
-                router.route(request("GET", "/v1/config/osgi"), firstResponse);
-                verify(firstResponse).setStatus(HttpServletResponse.SC_OK);
+            HttpServletResponse manifestResponse = responseWithBody();
+            router.route(request("HEAD", "/manifest"), manifestResponse);
+            verify(manifestResponse).setStatus(HttpServletResponse.SC_OK);
 
-                HttpServletResponse manifestResponse = responseWithBody();
-                router.route(request("HEAD", "/manifest"), manifestResponse);
-                verify(manifestResponse).setStatus(HttpServletResponse.SC_OK);
-
-                HttpServletResponse journalResponse = responseWithBody();
-                router.route(request("GET", "/journal.log"), journalResponse);
-                verify(journalResponse).setStatus(HttpServletResponse.SC_OK);
-            } finally {
-                deleteRecursively(storeDirectory);
-            }
+            HttpServletResponse journalResponse = responseWithBody();
+            router.route(request("GET", "/journal.log"), journalResponse);
+            verify(journalResponse).setStatus(HttpServletResponse.SC_OK);
         } finally {
-            restoreProperty("rate.limit.enabled", previousRateLimit);
-            restoreProperty(RateLimiter.PROP_REQUESTS_PER_SECOND, previousClientRps);
-            restoreProperty(RateLimiter.PROP_BURST_SIZE, previousBurst);
-            restoreProperty(RateLimiter.PROP_GLOBAL_RPS, previousGlobalRps);
-            restoreProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME, previousToken);
+            deleteRecursively(storeDirectory);
         }
+    }
+
+    private void strictRateLimit() {
+        config.set(RateLimiterTuningConfig.class, "enabled", true);
+        config.set(RateLimiterTuningConfig.class, "requests.per.second", 1);
+        config.set(RateLimiterTuningConfig.class, "burst.size", 1);
+        config.set(RateLimiterTuningConfig.class, "global.rps", 100);
     }
 
     @Test
@@ -1430,99 +1360,102 @@ public class RequestRouterTest {
     @Test
     public void testSignedBlobUrlsStandInForTheTokenAndNothingElse() throws Exception {
         String keys = "k1;k1:" + Base64.getEncoder().encodeToString(new byte[32]);
-        withProperties(Map.of(AuthTokenValidator.TOKEN_PROPERTY_NAME, "secret-token", BlobUrlSigner.KEYS_PROPERTY, keys),
-            () -> withRoutingProperties(true, () -> {
-                ServerContext context = newContext();
-                BlobStore blobStore = mock(BlobStore.class);
-                when(blobStore.getInputStream("ed06f9cb-demo"))
-                    .thenAnswer(invocation -> new ByteArrayInputStream("blob-demo".getBytes(StandardCharsets.UTF_8)));
-                context.blobStore = blobStore;
-                RequestRouter router = new RequestRouter(context);
+        config.set(TokenAuthTuningConfig.class, "auth.token", "secret-token");
+        config.set(BlobUrlTuningConfig.class, "keys", keys);
+        withRoutingProperties(true, () -> {
+            ServerContext context = newContext();
+            BlobStore blobStore = mock(BlobStore.class);
+            when(blobStore.getInputStream("ed06f9cb-demo"))
+                .thenAnswer(invocation -> new ByteArrayInputStream("blob-demo".getBytes(StandardCharsets.UTF_8)));
+            context.blobStore = blobStore;
+            RequestRouter router = new RequestRouter(context);
 
-                HttpServletResponse issued = responseWithBody();
-                HttpServletRequest issue = attributedRequest("GET", "/v1/binary/download-url/ed06f9cb-demo%2322216",
-                    Map.of("ttl", "120"));
-                when(issue.getHeader(AuthTokenValidator.AUTHORIZATION_HEADER)).thenReturn("secret-token");
-                router.route(issue, issued);
-                verify(issued).setStatus(HttpServletResponse.SC_OK);
-                String json = body.toString();
-                String url = json.substring(json.indexOf("\"url\":\"") + 7, json.indexOf("\"", json.indexOf("\"url\":\"") + 7));
-                assertTrue(url, url.startsWith("/api/blob/ed06f9cb-demo?exp="));
+            HttpServletResponse issued = responseWithBody();
+            HttpServletRequest issue = attributedRequest("GET", "/v1/binary/download-url/ed06f9cb-demo%2322216",
+                Map.of("ttl", "120"));
+            when(issue.getHeader(AuthTokenValidator.AUTHORIZATION_HEADER)).thenReturn("secret-token");
+            router.route(issue, issued);
+            verify(issued).setStatus(HttpServletResponse.SC_OK);
+            String json = body.toString();
+            String url = json.substring(json.indexOf("\"url\":\"") + 7, json.indexOf("\"", json.indexOf("\"url\":\"") + 7));
+            assertTrue(url, url.startsWith("/api/blob/ed06f9cb-demo?exp="));
 
-                Map<String, String> query = new HashMap<>();
-                for (String pair : url.substring(url.indexOf('?') + 1).split("&")) {
-                    query.put(pair.substring(0, pair.indexOf('=')), pair.substring(pair.indexOf('=') + 1));
-                }
-                HttpServletRequest signed = attributedRequest("GET", "/api/blob/ed06f9cb-demo", query);
-                RecordingServletOutputStream output = new RecordingServletOutputStream();
-                HttpServletResponse streamed = mock(HttpServletResponse.class);
-                when(streamed.getOutputStream()).thenReturn(output);
-                router.route(signed, streamed);
-                verify(streamed).setStatus(HttpServletResponse.SC_OK);
-                verify(streamed).setHeader(eq("Cache-Control"), startsWith("private, max-age="));
-                verify(streamed).setHeader("Referrer-Policy", "no-referrer");
-                verify(streamed).setHeader("X-Content-Type-Options", "nosniff");
-                assertEquals("blob-demo", new String(output.toByteArray(), StandardCharsets.UTF_8));
+            Map<String, String> query = new HashMap<>();
+            for (String pair : url.substring(url.indexOf('?') + 1).split("&")) {
+                query.put(pair.substring(0, pair.indexOf('=')), pair.substring(pair.indexOf('=') + 1));
+            }
+            HttpServletRequest signed = attributedRequest("GET", "/api/blob/ed06f9cb-demo", query);
+            RecordingServletOutputStream output = new RecordingServletOutputStream();
+            HttpServletResponse streamed = mock(HttpServletResponse.class);
+            when(streamed.getOutputStream()).thenReturn(output);
+            router.route(signed, streamed);
+            verify(streamed).setStatus(HttpServletResponse.SC_OK);
+            verify(streamed).setHeader(eq("Cache-Control"), startsWith("private, max-age="));
+            verify(streamed).setHeader("Referrer-Policy", "no-referrer");
+            verify(streamed).setHeader("X-Content-Type-Options", "nosniff");
+            assertEquals("blob-demo", new String(output.toByteArray(), StandardCharsets.UTF_8));
 
-                Map<String, String> tampered = new HashMap<>(query);
-                tampered.put("exp", String.valueOf(Long.parseLong(query.get("exp")) + 1));
-                HttpServletRequest forged = attributedRequest("GET", "/api/blob/ed06f9cb-demo", tampered);
-                when(forged.getHeader(AuthTokenValidator.AUTHORIZATION_HEADER)).thenReturn("secret-token");
-                HttpServletResponse refused = responseWithBody();
-                router.route(forged, refused);
-                verify(refused).setStatus(HttpServletResponse.SC_FORBIDDEN);
-                assertTrue(body.toString().contains("blob_url_invalid"));
+            Map<String, String> tampered = new HashMap<>(query);
+            tampered.put("exp", String.valueOf(Long.parseLong(query.get("exp")) + 1));
+            HttpServletRequest forged = attributedRequest("GET", "/api/blob/ed06f9cb-demo", tampered);
+            when(forged.getHeader(AuthTokenValidator.AUTHORIZATION_HEADER)).thenReturn("secret-token");
+            HttpServletResponse refused = responseWithBody();
+            router.route(forged, refused);
+            verify(refused).setStatus(HttpServletResponse.SC_FORBIDDEN);
+            assertTrue(body.toString().contains("blob_url_invalid"));
 
-                HttpServletResponse unsigned = responseWithBody();
-                router.route(attributedRequest("GET", "/api/blob/ed06f9cb-demo", Map.of()), unsigned);
-                verify(unsigned).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            HttpServletResponse unsigned = responseWithBody();
+            router.route(attributedRequest("GET", "/api/blob/ed06f9cb-demo", Map.of()), unsigned);
+            verify(unsigned).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
 
-                HttpServletResponse otherRoute = responseWithBody();
-                router.route(attributedRequest("GET", "/api/cid/stats", query), otherRoute);
-                verify(otherRoute).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            }));
+            HttpServletResponse otherRoute = responseWithBody();
+            router.route(attributedRequest("GET", "/api/cid/stats", query), otherRoute);
+            verify(otherRoute).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        });
     }
 
     @Test
     public void testSignedBlobUrlsAreBoundToTheirBlobAndLifetime() throws Exception {
         String keys = "k1;k1:" + Base64.getEncoder().encodeToString(new byte[32]);
-        withProperties(Map.of(AuthTokenValidator.TOKEN_PROPERTY_NAME, "secret-token", BlobUrlSigner.KEYS_PROPERTY, keys,
-                BlobUrlSigner.REQUIRED_PROPERTY, "true"),
-            () -> withRoutingProperties(true, () -> {
-                ServerContext context = newContext();
-                BlobStore blobStore = mock(BlobStore.class);
-                when(blobStore.getInputStream(anyString()))
-                    .thenAnswer(invocation -> new ByteArrayInputStream("blob".getBytes(StandardCharsets.UTF_8)));
-                context.blobStore = blobStore;
-                RequestRouter router = new RequestRouter(context);
-                BlobUrlSigner signer = BlobUrlSigner.fromConfig();
-                long now = System.currentTimeMillis() / 1000;
+        config.set(TokenAuthTuningConfig.class, "auth.token", "secret-token");
+        config.set(BlobUrlTuningConfig.class, "keys", keys);
+        config.set(BlobUrlTuningConfig.class, "required", true);
+        withRoutingProperties(true, () -> {
+            ServerContext context = newContext();
+            BlobStore blobStore = mock(BlobStore.class);
+            when(blobStore.getInputStream(anyString()))
+                .thenAnswer(invocation -> new ByteArrayInputStream("blob".getBytes(StandardCharsets.UTF_8)));
+            context.blobStore = blobStore;
+            RequestRouter router = new RequestRouter(context);
+            BlobUrlSigner signer = BlobUrlSigner.fromConfig();
+            long now = System.currentTimeMillis() / 1000;
 
-                Map<String, String> forA = query(signer.sign("blob-a", 60L, now).url());
-                assertEquals(HttpServletResponse.SC_OK, status(router, "/api/blob/blob-a", forA, null));
-                assertEquals(HttpServletResponse.SC_FORBIDDEN, status(router, "/api/blob/blob-b", forA, null));
-                assertEquals(HttpServletResponse.SC_FORBIDDEN, status(router, "/api/blob/blob-a%2312", forA, null));
-                assertTrue(body.toString().contains("blob_url_invalid"));
+            Map<String, String> forA = query(signer.sign("blob-a", 60L, now).url());
+            assertEquals(HttpServletResponse.SC_OK, status(router, "/api/blob/blob-a", forA, null));
+            assertEquals(HttpServletResponse.SC_FORBIDDEN, status(router, "/api/blob/blob-b", forA, null));
+            assertEquals(HttpServletResponse.SC_FORBIDDEN, status(router, "/api/blob/blob-a%2312", forA, null));
+            assertTrue(body.toString().contains("blob_url_invalid"));
 
-                Map<String, String> expired = query(signer.sign("blob-a", 60L, now - 1000).url());
-                assertEquals(HttpServletResponse.SC_FORBIDDEN, status(router, "/api/blob/blob-a", expired, "secret-token"));
-                assertTrue(body.toString().contains("blob_url_expired"));
+            Map<String, String> expired = query(signer.sign("blob-a", 60L, now - 1000).url());
+            assertEquals(HttpServletResponse.SC_FORBIDDEN, status(router, "/api/blob/blob-a", expired, "secret-token"));
+            assertTrue(body.toString().contains("blob_url_expired"));
 
-                assertEquals("required: a token alone is not enough",
-                    HttpServletResponse.SC_FORBIDDEN, status(router, "/api/blob/blob-a", Map.of(), "secret-token"));
+            assertEquals("required: a token alone is not enough",
+                HttpServletResponse.SC_FORBIDDEN, status(router, "/api/blob/blob-a", Map.of(), "secret-token"));
 
-                assertEquals(HttpServletResponse.SC_UNAUTHORIZED,
-                    status(router, "/v1/binary/download-url/blob-a", Map.of(), null));
-                assertEquals(HttpServletResponse.SC_BAD_REQUEST,
-                    status(router, "/v1/binary/download-url/blob-a", Map.of("ttl", "soon"), "secret-token"));
-                assertEquals(HttpServletResponse.SC_BAD_REQUEST,
-                    status(router, "/v1/binary/download-url/blob-a", Map.of("ttl", "3601"), "secret-token"));
-            }));
+            assertEquals(HttpServletResponse.SC_UNAUTHORIZED,
+                status(router, "/v1/binary/download-url/blob-a", Map.of(), null));
+            assertEquals(HttpServletResponse.SC_BAD_REQUEST,
+                status(router, "/v1/binary/download-url/blob-a", Map.of("ttl", "soon"), "secret-token"));
+            assertEquals(HttpServletResponse.SC_BAD_REQUEST,
+                status(router, "/v1/binary/download-url/blob-a", Map.of("ttl", "3601"), "secret-token"));
+        });
     }
 
     @Test
     public void testUnsignedDownloadsUnderTokenAuthAreNotPubliclyCacheable() throws Exception {
-        withProperties(Map.of(AuthTokenValidator.TOKEN_PROPERTY_NAME, "secret-token"), () -> withRoutingProperties(true, () -> {
+        config.set(TokenAuthTuningConfig.class, "auth.token", "secret-token");
+        withRoutingProperties(true, () -> {
             ServerContext context = newContext();
             BlobStore blobStore = mock(BlobStore.class);
             when(blobStore.getInputStream("blob-a")).thenReturn(new ByteArrayInputStream(new byte[1]));
@@ -1535,23 +1468,27 @@ public class RequestRouterTest {
             new RequestRouter(context).route(request, response);
 
             verify(response).setHeader("Cache-Control", "private, max-age=31536000, immutable");
-        }));
+        });
     }
 
     @Test
     public void testMalformedSignedUrlSettingsFailStartup() throws Exception {
-        for (Map<String, String> settings : List.of(
-                Map.of(BlobUrlSigner.REQUIRED_PROPERTY, "yes"),
-                Map.of(BlobUrlSigner.TTL_PROPERTY, "5m"),
-                Map.of(BlobUrlSigner.REQUIRED_PROPERTY, "true"))) {
-            withProperties(settings, () -> {
-                try {
-                    new RequestRouter(newContext());
-                    fail("Expected " + settings + " to be refused");
-                } catch (IllegalArgumentException expected) {
-                    assertTrue(expected.getMessage().startsWith("oak.blob.url."));
-                }
-            });
+        for (Map<String, Object> settings : List.<Map<String, Object>>of(
+                Map.of("required", "yes"),
+                Map.of("ttl.seconds", "5m"))) {
+            try {
+                ValidatorConfiguration.of(Map.of(BlobUrlTuningConfig.class, settings));
+                fail("Expected " + settings + " to be refused");
+            } catch (IllegalArgumentException expected) {
+                assertTrue(expected.getMessage(), expected.getMessage().startsWith(settings.keySet().iterator().next()));
+            }
+        }
+        config.set(BlobUrlTuningConfig.class, "required", true);
+        try {
+            new RequestRouter(newContext());
+            fail("Expected required without keys to be refused");
+        } catch (IllegalArgumentException expected) {
+            assertEquals("required=true needs keys", expected.getMessage());
         }
     }
 
@@ -1579,16 +1516,17 @@ public class RequestRouterTest {
     @Test
     public void testRequiredSignedBlobUrlsRefuseUnsignedDownloads() throws Exception {
         String keys = "k1;k1:" + Base64.getEncoder().encodeToString(new byte[32]);
-        withProperties(Map.of(BlobUrlSigner.KEYS_PROPERTY, keys, BlobUrlSigner.REQUIRED_PROPERTY, "true"),
-            () -> withRoutingProperties(true, () -> {
-                RequestRouter router = new RequestRouter(newContext());
-                HttpServletResponse response = responseWithBody();
+        config.set(BlobUrlTuningConfig.class, "keys", keys);
+        config.set(BlobUrlTuningConfig.class, "required", true);
+        withRoutingProperties(true, () -> {
+            RequestRouter router = new RequestRouter(newContext());
+            HttpServletResponse response = responseWithBody();
 
-                router.route(attributedRequest("GET", "/api/blob/ed06f9cb-demo", Map.of()), response);
+            router.route(attributedRequest("GET", "/api/blob/ed06f9cb-demo", Map.of()), response);
 
-                verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
-                assertTrue(body.toString().contains("blob_url_required"));
-            }));
+            verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+            assertTrue(body.toString().contains("blob_url_required"));
+        });
     }
 
     @Test
@@ -1612,25 +1550,6 @@ public class RequestRouterTest {
             .when(request).setAttribute(anyString(), any());
         when(request.getAttribute(anyString())).thenAnswer(invocation -> attributes.get(invocation.getArgument(0)));
         return request;
-    }
-
-    private static void withProperties(Map<String, String> properties, ThrowingRunnable block) throws Exception {
-        Map<String, String> previous = new HashMap<>();
-        properties.forEach((key, value) -> {
-            previous.put(key, System.getProperty(key));
-            System.setProperty(key, value);
-        });
-        try {
-            block.run();
-        } finally {
-            previous.forEach((key, value) -> {
-                if (value == null) {
-                    System.clearProperty(key);
-                } else {
-                    System.setProperty(key, value);
-                }
-            });
-        }
     }
 
     @Test
@@ -1692,10 +1611,8 @@ public class RequestRouterTest {
 
     @Test
     public void testBlockchainConfigRouteReturnsConfigPayload() throws Exception {
-        String previousMode = System.getProperty("oak.blockchain.mode");
+        BlockchainConfig.reset();
         try {
-            System.clearProperty("oak.blockchain.mode");
-            BlockchainConfig.reset();
             withRoutingProperties(true, () -> {
                 RequestRouter router = new RequestRouter(newContext());
                 HttpServletRequest request = request("GET", "/v1/blockchain/config");
@@ -1708,7 +1625,6 @@ public class RequestRouterTest {
                 assertTrue(body.toString().contains("\"validatorUrl\":\"http://localhost:8090\""));
             });
         } finally {
-            restoreProperty("oak.blockchain.mode", previousMode);
             BlockchainConfig.reset();
         }
     }
@@ -2029,32 +1945,9 @@ public class RequestRouterTest {
     }
 
     private void withRoutingProperties(boolean browserUiEnabled, ThrowingRunnable runnable) throws Exception {
-        String previousBrowser = System.getProperty("oak.http.browser.ui.enabled");
-        String previousRateLimit = System.getProperty("rate.limit.enabled");
-        try {
-            System.setProperty("oak.http.browser.ui.enabled", Boolean.toString(browserUiEnabled));
-            System.setProperty("rate.limit.enabled", "false");
-            runnable.run();
-        } finally {
-            if (previousBrowser == null) {
-                System.clearProperty("oak.http.browser.ui.enabled");
-            } else {
-                System.setProperty("oak.http.browser.ui.enabled", previousBrowser);
-            }
-            if (previousRateLimit == null) {
-                System.clearProperty("rate.limit.enabled");
-            } else {
-                System.setProperty("rate.limit.enabled", previousRateLimit);
-            }
-        }
-    }
-
-    private void restoreProperty(String key, String value) {
-        if (value == null) {
-            System.clearProperty(key);
-        } else {
-            System.setProperty(key, value);
-        }
+        config.set(RuntimeUiTuningConfig.class, "browser.ui.enabled", browserUiEnabled);
+        config.set(RateLimiterTuningConfig.class, "enabled", false);
+        runnable.run();
     }
 
     @FunctionalInterface

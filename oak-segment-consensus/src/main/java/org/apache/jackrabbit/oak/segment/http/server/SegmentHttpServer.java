@@ -16,7 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.model.ValidatorRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.util.ApiErrorUtil;
@@ -99,7 +100,9 @@ public class SegmentHttpServer {
         
         // With TLS, --port serves HTTPS and http.port adds an optional plain-HTTP connector.
         try {
-            int httpPort = tlsConfig.isEnabled() ? RuntimeConfigValueResolver.readInt("http.port", 0) : port;
+            int httpPort = tlsConfig.isEnabled()
+                ? ValidatorConfiguration.current().get(NodeRuntimeTuningConfig.class).http_port()
+                : port;
             tlsConfig.configureServer(server, httpPort, port);
         } catch (Exception e) {
             throw new RuntimeException("Failed to configure TLS", e);
@@ -117,8 +120,8 @@ public class SegmentHttpServer {
     }
 
     static void configureBindHost(Server server) {
-        String host = RuntimeConfigValueResolver.readString("http.bind.host", null);
-        if (host != null) {
+        String host = ValidatorConfiguration.current().get(NodeRuntimeTuningConfig.class).http_bind_host().trim();
+        if (!host.isEmpty()) {
             for (Connector connector : server.getConnectors()) {
                 if (connector instanceof ServerConnector) {
                     ((ServerConnector) connector).setHost(host);

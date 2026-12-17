@@ -28,7 +28,7 @@ public final class ProposalQueueTuningIntrospection {
     }
 
     public static Map<String, Object> effectiveValues() {
-        ProposalQueueTuning tuning = ProposalQueueTuningRegistry.get();
+        ProposalQueueTuning tuning = ProposalQueueTuning.current();
         Map<String, Object> values = new LinkedHashMap<>();
         values.put("confirmation_timeout_ms", tuning.confirmationTimeoutMs());
         values.put("required_confirmations", tuning.requiredConfirmations());
@@ -54,9 +54,5 @@ public final class ProposalQueueTuningIntrospection {
         values.put("hard_max_pending_proposals", tuning.hardMaxPendingProposals());
         values.put("payload_spill_dir", tuning.payloadSpillDir());
         return values;
-    }
-
-    public static String source() {
-        return ProposalQueueTuningRegistry.getSource();
     }
 }

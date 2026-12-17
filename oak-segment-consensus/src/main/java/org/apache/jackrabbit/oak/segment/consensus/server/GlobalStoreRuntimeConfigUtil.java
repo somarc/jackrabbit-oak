@@ -17,7 +17,8 @@
 package org.apache.jackrabbit.oak.segment.consensus.server;
 
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,48 +29,30 @@ final class GlobalStoreRuntimeConfigUtil {
     }
 
     static String resolveNodeKeystorePath(String storeDirectory) {
-        return RuntimeConfigValueResolver.readString(
-            "wallet.keystore.path",
-            storeDirectory + "/validator-keystore.properties"
-        );
+        String configured = ValidatorConfiguration.current().get(NodeRuntimeTuningConfig.class).wallet_keystore_path();
+        return configured.trim().isEmpty() ? storeDirectory + "/validator-keystore.properties" : configured.trim();
     }
 
     static boolean isConfiguredSelfUrl(AeronClusterConfig config) {
-        if (config != null && config.selfUrl() != null && !config.selfUrl().trim().isEmpty()) {
-            return true;
-        }
-        return RuntimeConfigValueResolver.hasConfiguredValue("consensus.self.url");
+        return !orCurrent(config).selfUrl().trim().isEmpty();
     }
 
     static String resolveSelfUrl(int port, AeronClusterConfig config) {
-        if (config != null && config.selfUrl() != null && !config.selfUrl().trim().isEmpty()) {
-            return ServerNetworkUtil.canonicalHttpUrl(config.selfUrl());
-        }
-        String configured = RuntimeConfigValueResolver.readString("consensus.self.url", null);
-        if (configured != null && !configured.trim().isEmpty()) {
-            return ServerNetworkUtil.canonicalHttpUrl(configured);
-        }
-        return ServerNetworkUtil.canonicalHttpUrl("http://localhost:" + port);
+        String configured = orCurrent(config).selfUrl().trim();
+        return ServerNetworkUtil.canonicalHttpUrl(configured.isEmpty() ? "http://localhost:" + port : configured);
     }
 
     static List<String> resolvePeerUrls(AeronClusterConfig config) {
-        if (config != null && config.peerUrls() != null && config.peerUrls().length > 0) {
-            List<String> peerUrls = new ArrayList<>();
-            for (String peerUrl : config.peerUrls()) {
-                if (peerUrl != null && !peerUrl.trim().isEmpty()) {
-                    peerUrls.add(ServerNetworkUtil.canonicalHttpUrl(peerUrl));
-                }
-            }
-            if (!peerUrls.isEmpty()) {
-                return peerUrls;
+        List<String> peerUrls = new ArrayList<>();
+        for (String peerUrl : orCurrent(config).peerUrls()) {
+            if (peerUrl != null && !peerUrl.trim().isEmpty()) {
+                peerUrls.add(ServerNetworkUtil.canonicalHttpUrl(peerUrl));
             }
         }
-        List<String> peers = new ArrayList<>();
-        for (String peer : RuntimeConfigValueResolver.readString("consensus.peers", "").split(",")) {
-            if (!peer.trim().isEmpty()) {
-                peers.add(ServerNetworkUtil.canonicalHttpUrl(peer));
-            }
-        }
-        return peers;
+        return peerUrls;
+    }
+
+    private static AeronClusterConfig orCurrent(AeronClusterConfig config) {
+        return config != null ? config : ValidatorConfiguration.current().get(AeronClusterConfig.class);
     }
 }

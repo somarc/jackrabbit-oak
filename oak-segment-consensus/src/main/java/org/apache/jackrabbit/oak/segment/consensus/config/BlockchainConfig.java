@@ -34,37 +34,7 @@ import java.util.StringJoiner;
  *   <li><strong>MAINNET</strong> - Reserved namespace; disabled for oak-chain v1 runtime</li>
  * </ul>
  *
- * <p>Configuration Priority:
- * <ol>
- *   <li>Environment variables (highest priority)</li>
- *   <li>System properties (-D flags)</li>
- *   <li>Default values (lowest priority)</li>
- * </ol>
- *
- * <p>Environment Variables:
- * <ul>
- *   <li>{@code OAK_BLOCKCHAIN_MODE} - Mode: "mock", "local", "sepolia", "mainnet" (default: "mock")</li>
- *   <li>{@code OAK_BLOCKCHAIN_CONTRACT_ADDRESS} - Contract address (required for chain-backed modes)</li>
- *   <li>{@code OAK_BLOCKCHAIN_RPC_URL} - RPC URL for Web3j (required for chain-backed modes)</li>
- *   <li>{@code OAK_BLOCKCHAIN_CONTRACT_CODEHASH} - keccak256 of the contract's deployed bytecode (optional
- *       for local/sepolia, mandatory for mainnet)</li>
- *   <li>{@code OAK_BLOCKCHAIN_GAS_PRICE_GWEI} - Gas price assumption in gwei for pricing estimates</li>
- *   <li>{@code OAK_BLOCKCHAIN_GAS_WRITE_STANDARD} - Measured gas units for STANDARD write tx</li>
- *   <li>{@code OAK_BLOCKCHAIN_GAS_WRITE_EXPRESS} - Measured gas units for EXPRESS write tx</li>
- *   <li>{@code OAK_BLOCKCHAIN_GAS_WRITE_PRIORITY} - Measured gas units for PRIORITY write tx</li>
- * </ul>
- *
- * <p>System Properties (alternative to env vars):
- * <ul>
- *   <li>{@code oak.blockchain.mode}</li>
- *   <li>{@code oak.blockchain.contractAddress}</li>
- *   <li>{@code oak.blockchain.rpcUrl}</li>
- *   <li>{@code oak.blockchain.contract.codehash}</li>
- *   <li>{@code oak.blockchain.gasPriceGwei}</li>
- *   <li>{@code oak.blockchain.gas.write.standard}</li>
- *   <li>{@code oak.blockchain.gas.write.express}</li>
- *   <li>{@code oak.blockchain.gas.write.priority}</li>
- * </ul>
+ * <p>Configured by {@link BlockchainConfigTuningConfig}.
  */
 public class BlockchainConfig {
 
@@ -144,7 +114,8 @@ public class BlockchainConfig {
                 }
             }
             throw new IllegalArgumentException("Unknown blockchain mode '" + str.trim() + "' ("
-                + PROP_MODE + " / " + ENV_MODE + "); allowed values: " + allowedValues());
+                + "mode of " + ValidatorConfiguration.pid(BlockchainConfigTuningConfig.class) + "); allowed values: "
+                + allowedValues());
         }
 
         static String allowedValues() {
@@ -155,26 +126,6 @@ public class BlockchainConfig {
             return joiner.toString();
         }
     }
-
-    // Environment variable names
-    private static final String ENV_MODE = "OAK_BLOCKCHAIN_MODE";
-    private static final String ENV_CONTRACT_ADDRESS = "OAK_BLOCKCHAIN_CONTRACT_ADDRESS";
-    private static final String ENV_RPC_URL = "OAK_BLOCKCHAIN_RPC_URL";
-    private static final String ENV_CONTRACT_CODEHASH = "OAK_BLOCKCHAIN_CONTRACT_CODEHASH";
-    private static final String ENV_GAS_PRICE_GWEI = "OAK_BLOCKCHAIN_GAS_PRICE_GWEI";
-    private static final String ENV_GAS_WRITE_STANDARD = "OAK_BLOCKCHAIN_GAS_WRITE_STANDARD";
-    private static final String ENV_GAS_WRITE_EXPRESS = "OAK_BLOCKCHAIN_GAS_WRITE_EXPRESS";
-    private static final String ENV_GAS_WRITE_PRIORITY = "OAK_BLOCKCHAIN_GAS_WRITE_PRIORITY";
-
-    // System property names (alternative to env vars)
-    private static final String PROP_MODE = "oak.blockchain.mode";
-    private static final String PROP_CONTRACT_ADDRESS = "oak.blockchain.contractAddress";
-    private static final String PROP_RPC_URL = "oak.blockchain.rpcUrl";
-    private static final String PROP_CONTRACT_CODEHASH = "oak.blockchain.contract.codehash";
-    private static final String PROP_GAS_PRICE_GWEI = "oak.blockchain.gasPriceGwei";
-    private static final String PROP_GAS_WRITE_STANDARD = "oak.blockchain.gas.write.standard";
-    private static final String PROP_GAS_WRITE_EXPRESS = "oak.blockchain.gas.write.express";
-    private static final String PROP_GAS_WRITE_PRIORITY = "oak.blockchain.gas.write.priority";
 
     // Default contract addresses
     private static final String SEPOLIA_CONTRACT = "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0";
@@ -191,8 +142,9 @@ public class BlockchainConfig {
     public static final long DEFAULT_GAS_WRITE_EXPRESS = 74_534L;
     public static final long DEFAULT_GAS_WRITE_PRIORITY = 74_534L;
 
-    // Singleton instance
     private static volatile BlockchainConfig instance;
+
+    private final ValidatorConfiguration configuration;
 
     private final Mode mode;
     private final String contractAddress;
@@ -207,39 +159,35 @@ public class BlockchainConfig {
      * Get singleton instance (lazy initialization).
      */
     public static BlockchainConfig getInstance() {
-        if (instance == null) {
+        ValidatorConfiguration configuration = ValidatorConfiguration.current();
+        BlockchainConfig config = instance;
+        if (config == null || config.configuration != configuration) {
             synchronized (BlockchainConfig.class) {
-                if (instance == null) {
-                    instance = new BlockchainConfig();
+                config = instance;
+                if (config == null || config.configuration != configuration) {
+                    config = new BlockchainConfig(configuration);
+                    instance = config;
                 }
             }
         }
-        return instance;
+        return config;
     }
 
     /**
-     * Create configuration from environment variables and system properties.
+     * Create configuration from {@link BlockchainConfigTuningConfig} of {@code configuration}.
      */
-    private BlockchainConfig() {
-        // Read mode (env var > system property > default)
-        String modeStr = RuntimeConfigValueResolver.readStringEnvFirst(PROP_MODE, ENV_MODE, "mock");
-        this.mode = Mode.fromString(modeStr);
-
-        // Determine default contract address based on mode
-        String defaultContract = mode == Mode.MAINNET ? MAINNET_CONTRACT : SEPOLIA_CONTRACT;
-
-        // Read contract address (env var > system property > mode-based default)
-        this.contractAddress = RuntimeConfigValueResolver.readStringEnvFirst(PROP_CONTRACT_ADDRESS, ENV_CONTRACT_ADDRESS, defaultContract);
-
-        // Read RPC URL (env var > system property > null)
-        this.rpcUrl = RuntimeConfigValueResolver.readStringEnvFirst(PROP_RPC_URL, ENV_RPC_URL, null);
-        this.contractCodeHash = RuntimeConfigValueResolver.readStringEnvFirst(PROP_CONTRACT_CODEHASH, ENV_CONTRACT_CODEHASH, null);
-
-        // Read measured gas assumptions used for user-facing write pricing estimates
-        this.gasPriceGwei = RuntimeConfigValueResolver.readLongEnvFirst(PROP_GAS_PRICE_GWEI, ENV_GAS_PRICE_GWEI, DEFAULT_GAS_PRICE_GWEI);
-        this.gasWriteStandard = RuntimeConfigValueResolver.readLongEnvFirst(PROP_GAS_WRITE_STANDARD, ENV_GAS_WRITE_STANDARD, DEFAULT_GAS_WRITE_STANDARD);
-        this.gasWriteExpress = RuntimeConfigValueResolver.readLongEnvFirst(PROP_GAS_WRITE_EXPRESS, ENV_GAS_WRITE_EXPRESS, DEFAULT_GAS_WRITE_EXPRESS);
-        this.gasWritePriority = RuntimeConfigValueResolver.readLongEnvFirst(PROP_GAS_WRITE_PRIORITY, ENV_GAS_WRITE_PRIORITY, DEFAULT_GAS_WRITE_PRIORITY);
+    private BlockchainConfig(ValidatorConfiguration configuration) {
+        BlockchainConfigTuningConfig config = configuration.get(BlockchainConfigTuningConfig.class);
+        this.configuration = configuration;
+        this.mode = Mode.fromString(config.mode());
+        String contract = config.contract_address().trim();
+        this.contractAddress = !contract.isEmpty() ? contract : mode == Mode.MAINNET ? MAINNET_CONTRACT : SEPOLIA_CONTRACT;
+        this.rpcUrl = textOrNull(config.rpc_url());
+        this.contractCodeHash = textOrNull(config.contract_codehash());
+        this.gasPriceGwei = config.gas_price_gwei();
+        this.gasWriteStandard = config.gas_write_standard();
+        this.gasWriteExpress = config.gas_write_express();
+        this.gasWritePriority = config.gas_write_priority();
 
         // Log configuration
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
@@ -255,7 +203,7 @@ public class BlockchainConfig {
         switch (mode) {
             case MOCK:
                 log.warn("⚠️  MOCK MODE - Instant payment simulation (no blockchain)");
-                log.warn("   Set {}=local or {}=sepolia for real verification", ENV_MODE, ENV_MODE);
+                log.warn("   Set mode to local or sepolia for real verification");
                 break;
 
             case LOCAL:
@@ -266,7 +214,7 @@ public class BlockchainConfig {
                 log.info("✅ SEPOLIA MODE - Testnet verification (test ETH)");
                 if (rpcUrl == null) {
                     log.warn("⚠️  RPC URL not configured - Web3j connections may fail");
-                    log.warn("   Set {} to configure RPC endpoint", ENV_RPC_URL);
+                    log.warn("   Set rpc.url to configure the RPC endpoint");
                 }
                 break;
 
@@ -274,7 +222,7 @@ public class BlockchainConfig {
                 log.info("🔴 MAINNET MODE - Disabled for oak-chain v1");
                 if (rpcUrl == null) {
                     log.error("❌ RPC URL REQUIRED for mainnet mode!");
-                    log.error("   Set {} to configure RPC endpoint", ENV_RPC_URL);
+                    log.error("   Set rpc.url to configure the RPC endpoint");
                 }
                 log.error("❌ MAINNET RUNTIME IS NOT ENABLED FOR V1 MERGE POSTURE");
                 log.error("   Keep mainnet disabled until contract, verification, and operational review are complete");
@@ -378,6 +326,10 @@ public class BlockchainConfig {
 
     public BigInteger estimateWriteTotalCostWei(int tier) {
         return getTierBasePriceWei(tier).add(estimateWriteGasFeeWei(tier));
+    }
+
+    private static String textOrNull(String value) {
+        return value == null || value.trim().isEmpty() ? null : value.trim();
     }
 
     /**

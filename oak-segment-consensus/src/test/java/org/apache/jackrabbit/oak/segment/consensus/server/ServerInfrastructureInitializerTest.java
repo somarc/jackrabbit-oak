@@ -20,6 +20,8 @@ import java.lang.reflect.Proxy;
 
 import org.apache.jackrabbit.oak.segment.RecordId;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcConfig;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcMonitor;
 import org.apache.jackrabbit.oak.segment.consensus.mount.RemoteMounts;
@@ -51,6 +53,10 @@ public class ServerInfrastructureInitializerTest {
 
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
+
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
+
     private MockedStatic<StorageBackendFactory> storageFactory;
 
     @Before
@@ -61,14 +67,12 @@ public class ServerInfrastructureInitializerTest {
     @After
     public void tearDown() {
         storageFactory.close();
-        System.clearProperty("oak.blob.backend");
-        System.clearProperty("oak.blob.aws.bucket");
     }
 
     @Test
     public void testInitializeBuildsRuntimeAndWiresContext() throws Exception {
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "oak-blobs");
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "aws");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.bucket", "oak-blobs");
 
         Fixture fixture = newFixture();
 

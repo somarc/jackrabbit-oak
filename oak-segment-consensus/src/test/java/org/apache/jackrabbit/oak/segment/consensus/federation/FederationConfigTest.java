@@ -16,12 +16,18 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.federation;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.junit.After;
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.nio.file.Paths;
 
 import static org.apache.jackrabbit.oak.segment.consensus.federation.FederationFixtures.ENTERPRISE_A;
 import static org.apache.jackrabbit.oak.segment.consensus.federation.FederationFixtures.charterA;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -29,6 +35,56 @@ import static org.junit.Assert.assertTrue;
 public class FederationConfigTest {
 
     private static final String REGISTRY = "0x" + "e1".repeat(20);
+
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
+
+    @After
+    public void resetBlockchainConfig() {
+        BlockchainConfig.reset();
+    }
+
+    @Test
+    public void readsTheFederationConfiguration() {
+        BlockchainConfig.reset();
+        FederationConfig none = FederationConfig.fromRuntime();
+        assertNull(none.getCharter());
+        assertNull(none.getDirectoryFile());
+        assertEquals(FederationConfig.DEFAULT_POLL_MS, none.getPollMs());
+
+        config.set(FederationTuningConfig.class, "enterprise.id", ENTERPRISE_A)
+            .set(FederationTuningConfig.class, "directory.file", " /tmp/directory.json ")
+            .set(FederationTuningConfig.class, "poll.ms", 10L);
+        FederationConfig mock = FederationConfig.fromRuntime();
+        assertEquals(ENTERPRISE_A, mock.getCharter().getEnterpriseId());
+        assertEquals("mock", mock.getCharter().getMode());
+        assertEquals(BlockchainConfig.Mode.fromString("mock").getExpectedChainId(), mock.getCharter().getChainId());
+        assertEquals(Charter.STATIC_REGISTRY, mock.getCharter().getRegistry());
+        assertEquals(Paths.get("/tmp/directory.json"), mock.getDirectoryFile());
+        assertEquals(1000L, mock.getPollMs());
+    }
+
+    @Test
+    public void aRegistryCharterReadsTheFederationOrElseThePaymentRpcEndpoint() {
+        config.set(FederationTuningConfig.class, "enterprise.id", ENTERPRISE_A)
+            .set(FederationTuningConfig.class, "mode", "local")
+            .set(FederationTuningConfig.class, "chain.id", 31337L)
+            .set(FederationTuningConfig.class, "registry", REGISTRY);
+        BlockchainConfig.reset();
+        IllegalArgumentException missing = assertThrows(IllegalArgumentException.class, FederationConfig::fromRuntime);
+        assertTrue(missing.getMessage().contains("rpc.url"));
+
+        config.set(BlockchainConfigTuningConfig.class, "rpc.url", "http://127.0.0.1:8545");
+        BlockchainConfig.reset();
+        FederationConfig fromPayment = FederationConfig.fromRuntime();
+        assertEquals(31337L, fromPayment.getCharter().getChainId());
+        assertTrue(fromPayment.directorySource() instanceof RegistryDirectorySource);
+
+        config.set(FederationTuningConfig.class, "rpc.url", "http://127.0.0.1:9545")
+            .set(FederationTuningConfig.class, "directory.file", "/tmp/directory.json");
+        IllegalArgumentException staticOnly = assertThrows(IllegalArgumentException.class, FederationConfig::fromRuntime);
+        assertTrue(staticOnly.getMessage().contains("directory.file"));
+    }
 
     @Test
     public void choosesTheDirectorySourceFromTheCharter() {

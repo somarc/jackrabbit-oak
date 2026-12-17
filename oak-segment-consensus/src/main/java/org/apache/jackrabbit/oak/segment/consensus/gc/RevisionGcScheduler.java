@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcStatus.GcType;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcStatus.Outcome;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcStatus.Run;
@@ -98,7 +99,7 @@ public final class RevisionGcScheduler implements AutoCloseable {
         this.schedule = new RevisionGcSchedule(config.getTailIntervalMs(), config.getFullIntervalMs(),
             this.memberIndex, this.memberCount);
         if (!config.isEnabled()) {
-            log.info("Segment GC disabled ({}=false)", RevisionGcConfig.ENABLED_PROPERTY);
+            log.info("Segment GC disabled (enabled=false in {})", ValidatorConfiguration.pid(RevisionGcTuningConfig.class));
             return;
         }
         nextSlot = schedule.firstSlot(clock.getAsLong());

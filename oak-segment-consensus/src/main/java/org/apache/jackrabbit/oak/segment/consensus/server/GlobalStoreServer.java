@@ -19,8 +19,11 @@ package org.apache.jackrabbit.oak.segment.consensus.server;
 import java.io.File;
 import java.io.Closeable;
 import java.io.IOException;
+import java.nio.file.Paths;
 
+import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcScheduler;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.file.InvalidFileStoreVersionException;
@@ -45,36 +48,23 @@ import org.slf4j.LoggerFactory;
  * <p>Other AEM instances (Sling authors) connect to validator servers via HTTP
  * and mount the content as a read-only Composite NodeStore mount.
  * 
- * <p><strong>Distributed Deployment Example:</strong>
+ * <p><strong>Configuration:</strong> every setting is an OSGi configuration, read from
+ * {@code <PID>.cfg.json} files of the {@code --config} directory (default {@code <store>/config}); see
+ * {@link ValidatorConfiguration}. For example, validator 0 of three:
  * <pre>
- * # Validator 0 (US-East data center)
- * java -jar oak-segment-consensus.jar \
- *   --port 8090 \
- *   --store /var/oak-chain/segmentstore \
- *   -Dconsensus.enabled=true \
- *   -Dconsensus.mode=aeron \
- *   -Dconsensus.self.url=http://validator-0.us-east.example.com:8090 \
- *   -Dconsensus.peers=http://validator-1.eu-west.example.com:8090,http://validator-2.ap-south.example.com:8090
- * 
- * # Validator 1 (EU-West data center)
- * java -jar oak-segment-consensus.jar \
- *   --port 8090 \
- *   --store /var/oak-chain/segmentstore \
- *   -Dconsensus.enabled=true \
- *   -Dconsensus.mode=aeron \
- *   -Dconsensus.self.url=http://validator-1.eu-west.example.com:8090 \
- *   -Dconsensus.peers=http://validator-0.us-east.example.com:8090,http://validator-2.ap-south.example.com:8090
- * 
- * # Validator 2 (AP-South data center)
- * java -jar oak-segment-consensus.jar \
- *   --port 8090 \
- *   --store /var/oak-chain/segmentstore \
- *   -Dconsensus.enabled=true \
- *   -Dconsensus.mode=aeron \
- *   -Dconsensus.self.url=http://validator-2.ap-south.example.com:8090 \
- *   -Dconsensus.peers=http://validator-0.us-east.example.com:8090,http://validator-1.eu-west.example.com:8090
+ * # config/org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig.cfg.json
+ * {
+ *   "enabled": true,
+ *   "nodeId": 0,
+ *   "hostnames": ["validator-0.us-east.example.com", "validator-1.eu-west.example.com",
+ *                 "validator-2.ap-south.example.com"],
+ *   "selfUrl": "http://validator-0.us-east.example.com:8090",
+ *   "peerUrls": ["http://validator-1.eu-west.example.com:8090", "http://validator-2.ap-south.example.com:8090"]
+ * }
+ *
+ * java -jar oak-segment-consensus.jar --port 8090 --store /var/oak-chain/segmentstore --config config
  * </pre>
- * 
+ *
  * <p><strong>Network Requirements:</strong>
  * <ul>
  *   <li>UDP/IP connectivity between validators (Aeron Cluster)</li>
@@ -261,7 +251,7 @@ public class GlobalStoreServer {
 
     /**
      * Starts member-local segment GC. The member index is this validator's Aeron node id, the
-     * same {@code aeron.cluster.nodeId} the cluster was launched with; the count is the configured
+     * same {@code nodeId} the cluster was launched with; the count is the configured
      * Aeron membership. Without Aeron the validator is member 0 of 1.
      */
     void startRevisionGc() {
@@ -270,7 +260,7 @@ public class GlobalStoreServer {
         }
         AeronConsensusEngine engine = httpServer != null ? httpServer.getContext().aeronConsensusEngine : null;
         int memberCount = engine != null ? engine.getTotalMemberCount() : 1;
-        int memberIndex = engine != null ? Integer.getInteger("aeron.cluster.nodeId", 0) : 0;
+        int memberIndex = engine != null ? ValidatorConfiguration.current().get(AeronClusterConfig.class).nodeId() : 0;
         revisionGc.start(memberIndex, memberCount);
     }
 
@@ -350,8 +340,10 @@ public class GlobalStoreServer {
         }
     }
 
-    private org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig currentAeronConfig() {
-        return aeronClusterService != null ? aeronClusterService.getConfig() : null;
+    private AeronClusterConfig currentAeronConfig() {
+        return aeronClusterService != null && aeronClusterService.getConfig() != null
+            ? aeronClusterService.getConfig()
+            : ValidatorConfiguration.current().get(AeronClusterConfig.class);
     }
 
     /**
@@ -366,6 +358,8 @@ public class GlobalStoreServer {
     public static void main(String[] args) {
         int port = 8090;
         String storeDir = "/var/oak-chain/segmentstore-composite-mount-oak-chain";
+        String configDir = null;
+        String secretsDir = null;
         boolean showHelp = false;
         
         // Parse arguments
@@ -375,6 +369,12 @@ public class GlobalStoreServer {
                 i++;
             } else if ("--store".equals(args[i]) && i + 1 < args.length) {
                 storeDir = args[i + 1];
+                i++;
+            } else if ("--config".equals(args[i]) && i + 1 < args.length) {
+                configDir = args[i + 1];
+                i++;
+            } else if ("--secrets".equals(args[i]) && i + 1 < args.length) {
+                secretsDir = args[i + 1];
                 i++;
             } else if ("--help".equals(args[i]) || "-h".equals(args[i])) {
                 showHelp = true;
@@ -392,6 +392,18 @@ public class GlobalStoreServer {
             return;
         }
         
+        try {
+            ValidatorConfiguration.rejectRemovedSystemProperties(System.getProperties());
+            ValidatorConfiguration.install(ValidatorConfiguration.load(
+                configDir != null ? Paths.get(configDir) : Paths.get(storeDir, "config"),
+                configDir != null,
+                System::getenv,
+                secretsDir != null ? Paths.get(secretsDir) : null));
+        } catch (RuntimeException e) {
+            LoggerFactory.getLogger(GlobalStoreServer.class).error("Invalid configuration: {}", e.getMessage());
+            System.exit(1);
+        }
+
         final GlobalStoreServer server = new GlobalStoreServer(port, storeDir);
         
         // Shutdown hook
@@ -417,6 +429,8 @@ public class GlobalStoreServer {
             + "Options:" + lineSeparator
             + "  --port <port>        Server port (default: 8090)" + lineSeparator
             + "  --store <directory>  Segment store directory (default: /var/oak-chain/segmentstore-composite-mount-oak-chain)" + lineSeparator
+            + "  --config <directory> OSGi configuration: one <PID>.cfg.json file per PID (default: <store>/config)" + lineSeparator
+            + "  --secrets <directory> Files that $[secret:name] values read (default: none)" + lineSeparator
             + "  --help, -h           Show this help message" + lineSeparator
             + lineSeparator
             + "Example:" + lineSeparator

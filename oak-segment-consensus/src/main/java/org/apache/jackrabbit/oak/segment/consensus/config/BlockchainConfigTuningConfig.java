@@ -20,50 +20,38 @@ import org.osgi.service.metatype.annotations.AttributeDefinition;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
-    name = "Oak Blockchain Runtime Tuning",
-    description = "OSGi-managed blockchain mode, endpoint, and write gas pricing assumptions."
+    pid = "org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig",
+    name = "Oak Chain - Payments",
+    description = "Payment mode, chain endpoint and payment contract, checked before the store, HTTP or Aeron start."
 )
 public @interface BlockchainConfigTuningConfig {
 
-    @AttributeDefinition(
-        name = "Mode",
-        description = "Blockchain mode override (mock, local, sepolia, mainnet); other values fail startup. Empty keeps env/system default."
-    )
-    String mode() default "";
+    @AttributeDefinition(name = "Mode",
+        description = "mock simulates payments; local (chain id 31337) and sepolia (11155111) verify them on chain; "
+            + "mainnet is rejected in this version.")
+    String mode() default "mock";
 
-    @AttributeDefinition(
-        name = "Contract Address",
-        description = "Smart contract address override. Empty keeps env/system default."
-    )
+    @AttributeDefinition(name = "Contract Address",
+        description = "Deployed Oak payment contract. Empty: the mode's example address, which chain-backed modes reject.")
     String contract_address() default "";
 
-    @AttributeDefinition(
-        name = "RPC URL",
-        description = "Ethereum RPC URL override. Empty keeps env/system default."
-    )
+    @AttributeDefinition(name = "RPC URL",
+        description = "Absolute http(s) or ws(s) URL; eth_chainId must equal the mode's chain id.")
     String rpc_url() default "";
 
-    @AttributeDefinition(
-        name = "Gas Price (gwei)",
-        description = "Gas price assumption for write cost estimates. <=0 keeps env/system/default."
-    )
-    long gas_price_gwei() default -1;
+    @AttributeDefinition(name = "Contract Code Hash",
+        description = "keccak256 of the contract's deployed code. Empty: not checked (a warning prints the observed hash).")
+    String contract_codehash() default "";
 
-    @AttributeDefinition(
-        name = "Write Gas Units - STANDARD",
-        description = "Measured gas units for standard write path. <=0 keeps env/system/default."
-    )
-    long gas_write_standard() default -1;
+    @AttributeDefinition(name = "Gas Price (gwei)", description = "Gas price assumed by write cost estimates.")
+    long gas_price_gwei() default BlockchainConfig.DEFAULT_GAS_PRICE_GWEI;
 
-    @AttributeDefinition(
-        name = "Write Gas Units - EXPRESS",
-        description = "Measured gas units for express write path. <=0 keeps env/system/default."
-    )
-    long gas_write_express() default -1;
+    @AttributeDefinition(name = "Write Gas Units - STANDARD", description = "Measured gas of a STANDARD write payment.")
+    long gas_write_standard() default BlockchainConfig.DEFAULT_GAS_WRITE_STANDARD;
 
-    @AttributeDefinition(
-        name = "Write Gas Units - PRIORITY",
-        description = "Measured gas units for priority write path. <=0 keeps env/system/default."
-    )
-    long gas_write_priority() default -1;
+    @AttributeDefinition(name = "Write Gas Units - EXPRESS", description = "Measured gas of an EXPRESS write payment.")
+    long gas_write_express() default BlockchainConfig.DEFAULT_GAS_WRITE_EXPRESS;
+
+    @AttributeDefinition(name = "Write Gas Units - PRIORITY", description = "Measured gas of a PRIORITY write payment.")
+    long gas_write_priority() default BlockchainConfig.DEFAULT_GAS_WRITE_PRIORITY;
 }

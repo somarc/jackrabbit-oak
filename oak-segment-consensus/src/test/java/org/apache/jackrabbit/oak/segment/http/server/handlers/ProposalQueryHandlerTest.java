@@ -19,6 +19,8 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.evm.EvmBridge;
 import org.apache.jackrabbit.oak.segment.consensus.evm.PaymentProof;
 import org.apache.jackrabbit.oak.segment.consensus.evm.impl.SimpleEvmBridge;
@@ -32,6 +34,7 @@ import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonParser;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -54,6 +57,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class ProposalQueryHandlerTest {
+
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     private static final String WALLET = "0x1234567890abcdef1234567890abcdef12345678";
 
@@ -187,8 +193,7 @@ public class ProposalQueryHandlerTest {
 
     @Test
     public void testGetSettlementByProposalIdReturnsNotFoundForUnregisteredProposalInMockMode() throws Exception {
-        String previousMode = System.getProperty("oak.blockchain.mode");
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
         try {
             SimpleEvmBridge mockBridge = new SimpleEvmBridge("mock", "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0");
@@ -203,11 +208,6 @@ public class ProposalQueryHandlerTest {
             assertTrue(body.toString().contains("\"error\":\"Settlement details not found\""));
             assertTrue(!body.toString().contains("SECURITY VIOLATION"));
         } finally {
-            if (previousMode == null) {
-                System.clearProperty("oak.blockchain.mode");
-            } else {
-                System.setProperty("oak.blockchain.mode", previousMode);
-            }
             BlockchainConfig.reset();
         }
     }

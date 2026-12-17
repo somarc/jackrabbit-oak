@@ -18,12 +18,11 @@ package org.apache.jackrabbit.oak.segment.consensus.config;
 
 /** Default-on genesis-v2 startup gate; disabling it never restores unsafe apply behavior. */
 public final class ConsensusSafety {
-    public static final String ENABLED_PROPERTY = "oak.consensus.safety.enabled";
 
     private ConsensusSafety() {
     }
 
     public static boolean isEnabled() {
-        return !"false".equalsIgnoreCase(RuntimeConfigValueResolver.readString(ENABLED_PROPERTY, "true").trim());
+        return ValidatorConfiguration.current().get(NodeRuntimeTuningConfig.class).consensus_safety_enabled();
     }
 }

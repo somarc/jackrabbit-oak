@@ -31,6 +31,7 @@ import io.aeron.security.CredentialsSupplier;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.BackoffIdleStrategy;
 import org.agrona.concurrent.ShutdownSignalBarrier;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.security.TrustedValidatorKeys;
 import org.apache.jackrabbit.oak.segment.consensus.security.ValidatorPqIdentity;
 import org.junit.AfterClass;
@@ -42,6 +43,7 @@ import org.junit.rules.TemporaryFolder;
 import java.io.File;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ThreadLocalRandom;
@@ -65,7 +67,7 @@ public class PqIngressAuthClusterTest {
     private static final Queue<String> PRINCIPALS = new ConcurrentLinkedQueue<>();
     private static final Queue<Throwable> ERRORS = new ConcurrentLinkedQueue<>();
 
-    private static String previousPortBase;
+    private static ValidatorConfiguration previousConfiguration;
     private static int portBase;
     private static String aeronDir;
     private static ValidatorPqIdentity member;
@@ -81,9 +83,9 @@ public class PqIngressAuthClusterTest {
         IngressAuth auth = IngressAuth.of(member,
             TrustedValidatorKeys.parse(List.of("validator-0 " + member.publicKeyBase64())));
 
-        previousPortBase = System.getProperty(AeronClusterTopology.PORT_BASE_PROPERTY);
+        previousConfiguration = ValidatorConfiguration.current();
         portBase = 39_000 + ThreadLocalRandom.current().nextInt(200) * 10;
-        System.setProperty(AeronClusterTopology.PORT_BASE_PROPERTY, String.valueOf(portBase));
+        ValidatorConfiguration.install(ValidatorConfiguration.of(Map.of(AeronClusterConfig.class, Map.of("basePort", portBase))));
         aeronDir = new File(root, "aeron").getAbsolutePath();
 
         AeronClusterContextFactory.LaunchContexts contexts = AeronClusterContextFactory.create(
@@ -104,11 +106,7 @@ public class PqIngressAuthClusterTest {
         if (driver != null) {
             driver.close();
         }
-        if (previousPortBase == null) {
-            System.clearProperty(AeronClusterTopology.PORT_BASE_PROPERTY);
-        } else {
-            System.setProperty(AeronClusterTopology.PORT_BASE_PROPERTY, previousPortBase);
-        }
+        ValidatorConfiguration.install(previousConfiguration);
     }
 
     @Test

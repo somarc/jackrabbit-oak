@@ -155,7 +155,7 @@ not sampled from potentially newer state when the callback runs.
 
 ## Startup feature gate
 
-The startup gate `oak.consensus.safety.enabled` defaults to true. The explicit value
+The startup gate `consensus.safety.enabled` (`NodeRuntimeTuningConfig`) defaults to true. The explicit value
 `false` prevents the validator from starting, because genesis v2 requires these
 invariants on every member; a misspelling does not disable safety.
 It is read at startup, not used to switch replicated semantics while a member is

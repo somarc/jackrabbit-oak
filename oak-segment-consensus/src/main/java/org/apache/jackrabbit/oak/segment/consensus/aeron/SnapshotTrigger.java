@@ -22,12 +22,11 @@ import org.agrona.concurrent.status.AtomicCounter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /**
- * Asks Aeron for a cluster snapshot every {@value #INTERVAL_MS_PROPERTY} ms or every
- * {@value #ENTRY_INTERVAL_PROPERTY} applied session messages, whichever comes first (0 disables either).
+ * Asks Aeron for a cluster snapshot every {@code snapshotIntervalMs} or every {@code snapshotEntryInterval}
+ * applied session messages of {@link AeronClusterConfig}, whichever comes first (0 disables either).
  *
  * <p>Only the leader toggles {@link ClusterControl.ToggleState#SNAPSHOT}; its consensus module appends a
  * SNAPSHOT action to the log and every member's service snapshots at that log position. Snapshots only bound
@@ -38,9 +37,7 @@ public final class SnapshotTrigger {
 
     private static final Logger log = LoggerFactory.getLogger(SnapshotTrigger.class);
 
-    static final String INTERVAL_MS_PROPERTY = "oak.aeron.snapshot.intervalMs";
-    static final String ENTRY_INTERVAL_PROPERTY = "oak.aeron.snapshot.entryInterval";
-    public static final long DEFAULT_INTERVAL_MS = TimeUnit.MINUTES.toMillis(10);
+    public static final long DEFAULT_INTERVAL_MS = 10 * 60 * 1000L;
     public static final long DEFAULT_ENTRY_INTERVAL = 10_000L;
 
     private final long intervalMs;
@@ -56,9 +53,8 @@ public final class SnapshotTrigger {
         this.lastSnapshotMs = nowMs;
     }
 
-    static SnapshotTrigger fromSystemProperties(BooleanSupplier toggle, long nowMs) {
-        return new SnapshotTrigger(Long.getLong(INTERVAL_MS_PROPERTY, DEFAULT_INTERVAL_MS),
-            Long.getLong(ENTRY_INTERVAL_PROPERTY, DEFAULT_ENTRY_INTERVAL), toggle, nowMs);
+    static SnapshotTrigger fromConfig(AeronClusterConfig config, BooleanSupplier toggle, long nowMs) {
+        return new SnapshotTrigger(config.snapshotIntervalMs(), config.snapshotEntryInterval(), toggle, nowMs);
     }
 
     /** Toggles the SNAPSHOT state of the cluster's control counter; false if it is not NEUTRAL or not found. */

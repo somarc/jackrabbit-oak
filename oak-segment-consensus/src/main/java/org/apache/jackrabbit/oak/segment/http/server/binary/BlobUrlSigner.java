@@ -16,7 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.binary;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -39,17 +39,6 @@ import java.util.regex.Pattern;
  * configured; key material is never logged or reported.</p>
  */
 public final class BlobUrlSigner {
-
-    public static final String KEYS_PROPERTY = "oak.blob.url.keys";
-    public static final String KEYS_ENV = "OAK_BLOB_URL_KEYS";
-    public static final String TTL_PROPERTY = "oak.blob.url.ttl-seconds";
-    public static final String TTL_ENV = "OAK_BLOB_URL_TTL_SECONDS";
-    public static final String MAX_TTL_PROPERTY = "oak.blob.url.max-ttl-seconds";
-    public static final String MAX_TTL_ENV = "OAK_BLOB_URL_MAX_TTL_SECONDS";
-    public static final String SKEW_PROPERTY = "oak.blob.url.clock-skew-seconds";
-    public static final String SKEW_ENV = "OAK_BLOB_URL_CLOCK_SKEW_SECONDS";
-    public static final String REQUIRED_PROPERTY = "oak.blob.url.required";
-    public static final String REQUIRED_ENV = "OAK_BLOB_URL_REQUIRED";
 
     public static final String PATH_PREFIX = "/api/blob/";
 
@@ -92,14 +81,14 @@ public final class BlobUrlSigner {
         }
         Map<String, byte[]> parsed = new LinkedHashMap<>();
         String current = null;
-        if (RuntimeConfigValueResolver.hasText(keySpec)) {
+        if (keySpec != null && !keySpec.trim().isEmpty()) {
             String[] parts = keySpec.trim().split(";", -1);
             current = checkKeyId(parts[0].trim());
             for (int i = 1; i < parts.length; i++) {
                 String entry = parts[i].trim();
                 int colon = entry.indexOf(':');
                 if (colon < 0) {
-                    throw new IllegalArgumentException(KEYS_PROPERTY + " entry " + i + " is not of the form id:base64Key");
+                    throw new IllegalArgumentException("keys entry " + i + " is not of the form id:base64Key");
                 }
                 String keyId = checkKeyId(entry.substring(0, colon).trim());
                 if (parsed.put(keyId, decodeKey(keyId, entry.substring(colon + 1).trim())) != null) {
@@ -111,7 +100,7 @@ public final class BlobUrlSigner {
             }
         }
         if (required && current == null) {
-            throw new IllegalArgumentException(REQUIRED_PROPERTY + "=true needs " + KEYS_PROPERTY);
+            throw new IllegalArgumentException("required=true needs keys");
         }
         this.currentKeyId = current;
         this.keys = Collections.unmodifiableMap(parsed);
@@ -122,52 +111,27 @@ public final class BlobUrlSigner {
     }
 
     /**
-     * Reads the keyring and limits from system properties or environment
-     * variables.
+     * Reads the keyring and limits from {@link BlobUrlTuningConfig} of the current configuration.
      *
      * @throws IllegalArgumentException if the configuration is malformed
      */
     public static BlobUrlSigner fromConfig() {
-        return new BlobUrlSigner(
-            RuntimeConfigValueResolver.readString(KEYS_PROPERTY, KEYS_ENV, null),
-            number(TTL_PROPERTY, TTL_ENV, 300),
-            number(MAX_TTL_PROPERTY, MAX_TTL_ENV, 3600),
-            number(SKEW_PROPERTY, SKEW_ENV, 60),
-            flag(REQUIRED_PROPERTY, REQUIRED_ENV));
+        return from(ValidatorConfiguration.current().get(BlobUrlTuningConfig.class));
+    }
+
+    static BlobUrlSigner from(BlobUrlTuningConfig config) {
+        return new BlobUrlSigner(config.keys(), config.ttl_seconds(), config.max_ttl_seconds(),
+            config.clock_skew_seconds(), config.required());
     }
 
     /**
      * Reads a number strictly: a malformed value fails startup instead of
      * silently becoming the default.
      */
-    private static long number(String property, String env, long defaultValue) {
-        String value = RuntimeConfigValueResolver.readString(property, env, null);
-        if (!RuntimeConfigValueResolver.hasText(value)) {
-            return defaultValue;
-        }
-        try {
-            return Long.parseLong(value.trim());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(property + " must be a whole number of seconds", e);
-        }
-    }
-
     /**
      * Reads {@code true} or {@code false} strictly, so a typo cannot turn
      * {@code required} off.
      */
-    private static boolean flag(String property, String env) {
-        String value = RuntimeConfigValueResolver.readString(property, env, null);
-        if (!RuntimeConfigValueResolver.hasText(value)) {
-            return false;
-        }
-        String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
-        if (!normalized.equals("true") && !normalized.equals("false")) {
-            throw new IllegalArgumentException(property + " must be true or false");
-        }
-        return Boolean.parseBoolean(normalized);
-    }
-
     public boolean enabled() {
         return currentKeyId != null;
     }

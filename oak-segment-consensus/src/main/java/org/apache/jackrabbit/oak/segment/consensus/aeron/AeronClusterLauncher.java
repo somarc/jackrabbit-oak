@@ -28,6 +28,7 @@ import io.aeron.driver.MediaDriver;
 import io.aeron.driver.Configuration;
 import io.aeron.driver.ThreadingMode;
 import org.agrona.ErrorHandler;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.agrona.concurrent.ShutdownSignalBarrier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,19 +57,12 @@ public class AeronClusterLauncher {
     
     private static final Logger log = LoggerFactory.getLogger(AeronClusterLauncher.class);
     
-    private static final int DEFAULT_CLUSTER_TERM_LENGTH_BYTES = 128 * 1024 * 1024; // 128MB
-    private static final int DEFAULT_PUBLICATION_TERM_BUFFER_LENGTH_BYTES = 64 * 1024 * 1024; // 64MB
-    private static final int DEFAULT_DRIVER_TIMEOUT_MS = 60000;
-    private static final int DEFAULT_SOCKET_SNDBUF_BYTES = 16 * 1024;
-    private static final String SOCKET_SNDBUF_PROPERTY = "aeron.socket.so_sndbuf";
-    private static final String SOCKET_RCVBUF_PROPERTY = "aeron.socket.so_rcvbuf";
-    private static final String MEDIA_DRIVER_TIMEOUT_MS_PROPERTY = "oak.cluster.media.driver.timeout.ms";
-    private static final String PUBLICATION_TERM_BUFFER_LENGTH_PROPERTY = "oak.cluster.publication.term.buffer.length.bytes";
-    private static final String CLUSTER_TERM_LENGTH_PROPERTY = "oak.cluster.term.length.bytes";
+    static final int DEFAULT_CLUSTER_TERM_LENGTH_BYTES = 128 * 1024 * 1024; // 128MB
+    static final int DEFAULT_PUBLICATION_TERM_BUFFER_LENGTH_BYTES = 64 * 1024 * 1024; // 64MB
+    static final int DEFAULT_DRIVER_TIMEOUT_MS = 60000;
+    static final int DEFAULT_SOCKET_SNDBUF_BYTES = 16 * 1024;
     // Our only ingress clients are internal and send a keepalive every second.
-    public static final long DEFAULT_SESSION_TIMEOUT_SECONDS = 30;
-    private static final String SESSION_TIMEOUT_SECONDS_PROPERTY = "oak.cluster.session.timeout.seconds";
-    private static final String SESSION_TIMEOUT_MINUTES_PROPERTY = "oak.cluster.session.timeout.minutes";
+    public static final int DEFAULT_SESSION_TIMEOUT_SECONDS = 30;
     /**
      * How long Aeron treats a cluster or archive mark file as owned after its last heartbeat. Aeron 1.53 fixes it
      * (10 heartbeats of 1 s) for both the cluster mark files and, through Archive.Configuration, the archive's.
@@ -238,17 +232,15 @@ public class AeronClusterLauncher {
         // - Error handler provides graceful shutdown on FATAL errors
         // The receive buffer must accommodate Aeron's configured initial window.
         // Explicit socket overrides remain subject to Aeron's validation.
-        int socketSndbufLength = getPositiveIntProperty(SOCKET_SNDBUF_PROPERTY, DEFAULT_SOCKET_SNDBUF_BYTES);
-        int socketRcvbufLength = resolveSocketReceiveBufferLength();
-        int publicationTermBufferLength = getPositiveIntProperty(
-            PUBLICATION_TERM_BUFFER_LENGTH_PROPERTY,
+        AeronClusterConfig config = ValidatorConfiguration.current().get(AeronClusterConfig.class);
+        int socketSndbufLength = positiveOr(config.socketSendBufferBytes(), DEFAULT_SOCKET_SNDBUF_BYTES);
+        int socketRcvbufLength = resolveSocketReceiveBufferLength(config);
+        int publicationTermBufferLength = positiveOr(
+            config.publicationTermBufferLengthBytes(),
             DEFAULT_PUBLICATION_TERM_BUFFER_LENGTH_BYTES
         );
-        int driverTimeoutMs = getPositiveIntProperty(
-            MEDIA_DRIVER_TIMEOUT_MS_PROPERTY,
-            DEFAULT_DRIVER_TIMEOUT_MS
-        );
-        int clusterTermLengthBytes = resolveClusterTermLengthBytes();
+        int driverTimeoutMs = positiveOr(config.mediaDriverTimeoutMs(), DEFAULT_DRIVER_TIMEOUT_MS);
+        int clusterTermLengthBytes = positiveOr(config.clusterTermLengthBytes(), DEFAULT_CLUSTER_TERM_LENGTH_BYTES);
         log.info("📡 Socket buffer configuration: SO_SNDBUF={}KB, SO_RCVBUF={}KB", 
             socketSndbufLength / 1024, socketRcvbufLength / 1024);
         log.info(
@@ -261,9 +253,8 @@ public class AeronClusterLauncher {
         // Aeron never snapshots on its own; the service's SnapshotTrigger toggles ClusterControl SNAPSHOT on the leader.
         log.info("📸 Aeron snapshots: leader requests one every {} ms or {} entries (0 = off); "
                 + "each holds only the Oak applied-log watermark and the archive log is never purged",
-            Long.getLong(SnapshotTrigger.INTERVAL_MS_PROPERTY, SnapshotTrigger.DEFAULT_INTERVAL_MS),
-            Long.getLong(SnapshotTrigger.ENTRY_INTERVAL_PROPERTY, SnapshotTrigger.DEFAULT_ENTRY_INTERVAL));
-        SessionTimeoutConfig sessionTimeoutConfig = resolveSessionTimeoutConfig();
+            config.snapshotIntervalMs(), config.snapshotEntryInterval());
+        SessionTimeoutConfig sessionTimeoutConfig = resolveSessionTimeoutConfig(config);
         log.info("⏱️  Aeron session timeout: {} s [source={}]",
             TimeUnit.NANOSECONDS.toSeconds(sessionTimeoutConfig.timeoutNs), sessionTimeoutConfig.source);
 
@@ -480,41 +471,19 @@ public class AeronClusterLauncher {
         return healthMonitor;
     }
 
-    static SessionTimeoutConfig resolveSessionTimeoutConfig() {
-        Integer seconds = parsePositiveInt(System.getProperty(SESSION_TIMEOUT_SECONDS_PROPERTY));
-        if (seconds != null) {
-            return new SessionTimeoutConfig(TimeUnit.SECONDS.toNanos(seconds), SESSION_TIMEOUT_SECONDS_PROPERTY);
-        }
-        Integer minutes = parsePositiveInt(System.getProperty(SESSION_TIMEOUT_MINUTES_PROPERTY));
-        if (minutes != null) {
-            return new SessionTimeoutConfig(TimeUnit.MINUTES.toNanos(minutes), SESSION_TIMEOUT_MINUTES_PROPERTY);
+    static SessionTimeoutConfig resolveSessionTimeoutConfig(AeronClusterConfig config) {
+        if (config.sessionTimeoutSeconds() > 0) {
+            return new SessionTimeoutConfig(TimeUnit.SECONDS.toNanos(config.sessionTimeoutSeconds()), "config");
         }
         return new SessionTimeoutConfig(TimeUnit.SECONDS.toNanos(DEFAULT_SESSION_TIMEOUT_SECONDS), "default");
     }
 
-    private static Integer parsePositiveInt(String value) {
-        if (value == null || value.trim().isEmpty()) {
-            return null;
-        }
-        try {
-            int parsed = Integer.parseInt(value.trim());
-            return parsed > 0 ? parsed : null;
-        } catch (NumberFormatException e) {
-            return null;
-        }
+    static int resolveSocketReceiveBufferLength(AeronClusterConfig config) {
+        return positiveOr(config.socketReceiveBufferBytes(), Configuration.initialWindowLength());
     }
 
-    static int resolveSocketReceiveBufferLength() {
-        return getPositiveIntProperty(SOCKET_RCVBUF_PROPERTY, Configuration.initialWindowLength());
-    }
-
-    private static int getPositiveIntProperty(String key, int defaultValue) {
-        Integer configured = parsePositiveInt(System.getProperty(key));
-        return configured != null ? configured : defaultValue;
-    }
-
-    private static int resolveClusterTermLengthBytes() {
-        return getPositiveIntProperty(CLUSTER_TERM_LENGTH_PROPERTY, DEFAULT_CLUSTER_TERM_LENGTH_BYTES);
+    private static int positiveOr(int configured, int defaultValue) {
+        return configured > 0 ? configured : defaultValue;
     }
 
     private void performShutdown() {

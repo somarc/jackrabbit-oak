@@ -222,7 +222,7 @@ public class ProposalQueueManagerOptimized {
             BackpressureManager backpressureManager,
             BeaconChainClient beaconClient) {
         this(evmBridge, raftAppendCallback, backpressureManager, beaconClient, null,
-            ProposalQueueTuningRegistry.get());
+            ProposalQueueTuning.current());
     }
     
     /**
@@ -241,7 +241,7 @@ public class ProposalQueueManagerOptimized {
             BeaconChainClient beaconClient,
             String persistenceDir) {
         this(evmBridge, raftAppendCallback, backpressureManager, beaconClient, persistenceDir,
-            ProposalQueueTuningRegistry.get());
+            ProposalQueueTuning.current());
     }
 
     ProposalQueueManagerOptimized(
@@ -258,7 +258,7 @@ public class ProposalQueueManagerOptimized {
         this.agentRuntime = new ProposalQueueAgentRuntime();
         this.adaptivePackingBuffer = new AdaptivePackingBuffer();
         this.backpressureOverflowBuffer = new BackpressureOverflowBuffer();
-        ProposalQueueTuning resolved = tuning != null ? tuning : ProposalQueueTuningRegistry.get();
+        ProposalQueueTuning resolved = tuning != null ? tuning : ProposalQueueTuning.current();
         this.persistenceStore = createPersistenceStore(persistenceDir, resolved);
         this.payloadStore = createPayloadStore(persistenceDir, resolved);
         this.counterStateStore = createCounterStateStore(persistenceDir);

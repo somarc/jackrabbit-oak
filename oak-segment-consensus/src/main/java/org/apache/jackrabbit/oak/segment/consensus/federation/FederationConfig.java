@@ -17,7 +17,7 @@
 package org.apache.jackrabbit.oak.segment.consensus.federation;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.jetbrains.annotations.Nullable;
 import org.web3j.protocol.Web3j;
 import org.web3j.protocol.http.HttpService;
@@ -28,7 +28,7 @@ import java.nio.file.Paths;
 /**
  * This member's federation settings. The enterprise id, mode, chain and registry make up the charter the
  * cluster's leader proposes; a member whose settings differ from the committed charter refuses writes.
- * Nothing is proposed while {@code oak.federation.enterpriseId} is unset.
+ * Nothing is proposed while {@code enterprise.id} of {@link FederationTuningConfig} is empty.
  */
 public final class FederationConfig {
 
@@ -54,29 +54,31 @@ public final class FederationConfig {
     }
 
     /**
-     * Reads {@code oak.federation.*} system properties, falling back to {@code OAK_FEDERATION_*} variables.
+     * Reads {@link FederationTuningConfig} of the current configuration.
      *
      * @throws IllegalArgumentException when an enterprise is configured with an invalid charter
      */
     public static FederationConfig fromRuntime() {
-        String enterpriseId = read("oak.federation.enterpriseId", "OAK_FEDERATION_ENTERPRISE_ID", "");
-        String file = read("oak.federation.directoryFile", "OAK_FEDERATION_DIRECTORY_FILE", "");
-        long pollMs = pollMsFromRuntime();
+        return from(ValidatorConfiguration.current().get(FederationTuningConfig.class),
+            BlockchainConfig.getInstance());
+    }
+
+    static FederationConfig from(FederationTuningConfig settings, BlockchainConfig blockchain) {
+        String enterpriseId = settings.enterprise_id().trim();
+        String file = settings.directory_file().trim();
         Charter charter = null;
         if (!enterpriseId.isEmpty()) {
-            String mode = read("oak.federation.mode", "OAK_FEDERATION_MODE",
-                BlockchainConfig.getInstance().getMode().getKey());
-            long chainId = Long.parseLong(read("oak.federation.chainId", "OAK_FEDERATION_CHAIN_ID",
-                Long.toString(BlockchainConfig.Mode.fromString(mode).getExpectedChainId())));
-            String registry = read("oak.federation.registry", "OAK_FEDERATION_REGISTRY",
-                "mock".equals(mode) || "local".equals(mode) ? Charter.STATIC_REGISTRY : "");
+            String mode = settings.mode().trim().isEmpty() ? blockchain.getMode().getKey() : settings.mode().trim();
+            long chainId = settings.chain_id() >= 0 ? settings.chain_id()
+                : BlockchainConfig.Mode.fromString(mode).getExpectedChainId();
+            String registry = !settings.registry().trim().isEmpty() ? settings.registry().trim()
+                : "mock".equals(mode) || "local".equals(mode) ? Charter.STATIC_REGISTRY : "";
             charter = Charter.of(enterpriseId, mode, chainId, registry);
         }
-        String rpcUrl = read("oak.federation.rpcUrl", "OAK_FEDERATION_RPC_URL",
-            read("oak.blockchain.rpcUrl", "OAK_BLOCKCHAIN_RPC_URL", ""));
-        String codeHash = read("oak.federation.registry.codehash", "OAK_FEDERATION_REGISTRY_CODEHASH", "");
-        FederationConfig config = new FederationConfig(charter, file.isEmpty() ? null : Paths.get(file), pollMs,
-            rpcUrl, codeHash);
+        String rpcUrl = !settings.rpc_url().trim().isEmpty() ? settings.rpc_url().trim()
+            : blockchain.getRpcUrl() != null ? blockchain.getRpcUrl() : "";
+        FederationConfig config = new FederationConfig(charter, file.isEmpty() ? null : Paths.get(file),
+            pollMs(settings), rpcUrl, settings.registry_codehash().trim());
         config.validate();
         return config;
     }
@@ -87,14 +89,14 @@ public final class FederationConfig {
             return;
         }
         if (rpcUrl.isEmpty()) {
-            throw new IllegalArgumentException("oak.federation.rpcUrl (or oak.blockchain.rpcUrl) is required to read"
+            throw new IllegalArgumentException("rpc.url of the federation (or of the payment) configuration is required to read"
                 + " registry " + charter.getRegistry());
         }
         if (directoryFile != null) {
-            throw new IllegalArgumentException("oak.federation.directoryFile applies only to a static registry");
+            throw new IllegalArgumentException("directory.file applies only to a static registry");
         }
         if ("mainnet".equals(charter.getMode()) && registryCodeHash.isEmpty()) {
-            throw new IllegalArgumentException("oak.federation.registry.codehash is required on mainnet");
+            throw new IllegalArgumentException("registry.codehash is required on mainnet");
         }
     }
 
@@ -112,14 +114,13 @@ public final class FederationConfig {
         return directoryFile != null ? new StaticFileDirectorySource(directoryFile, charter) : null;
     }
 
-    /** {@code oak.federation.pollMs}, at least one second. */
+    /** {@code poll.ms} of the current configuration, at least one second. */
     public static long pollMsFromRuntime() {
-        return Math.max(1000L, RuntimeConfigValueResolver.readLong("oak.federation.pollMs", DEFAULT_POLL_MS));
+        return pollMs(ValidatorConfiguration.current().get(FederationTuningConfig.class));
     }
 
-    private static String read(String property, String env, String defaultValue) {
-        String value = RuntimeConfigValueResolver.readString(property, env, defaultValue);
-        return value == null ? defaultValue : value.trim();
+    private static long pollMs(FederationTuningConfig settings) {
+        return Math.max(1000L, settings.poll_ms());
     }
 
     /** The charter this member expects, or null when no enterprise is configured. */

@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.Random;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcConfig;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcMonitor;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcScheduler;
@@ -54,19 +56,16 @@ public class StorageBackendFactoryGcTest {
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
 
+    @Rule
+    public final ValidatorConfigurationRule validatorConfig = new ValidatorConfigurationRule();
+
     @Test
     public void scheduledFullGcReclaimsDeletedContent() throws Exception {
         RevisionGcConfig config = new RevisionGcConfig(true, 3_600_000, FULL_INTERVAL_MS, 2, 0, 0, 15);
         RevisionGcMonitor monitor = new RevisionGcMonitor();
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "unused");
-        StorageBackendConfig storageConfig;
-        try {
-            storageConfig = StorageBackendConfig.load();
-        } finally {
-            System.clearProperty("oak.blob.backend");
-            System.clearProperty("oak.blob.aws.bucket");
-        }
+        validatorConfig.set(StorageBackendTuningConfig.class, "blob.backend", "aws");
+        validatorConfig.set(StorageBackendTuningConfig.class, "blob.aws.bucket", "unused");
+        StorageBackendConfig storageConfig = StorageBackendConfig.load();
         ServerStorageRuntime runtime = StorageBackendFactory.createStorageRuntime(folder.getRoot(),
             new MemoryBlobStore(), storageConfig, config, monitor);
         FileStore fileStore = runtime.fileStore();

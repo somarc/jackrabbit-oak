@@ -17,11 +17,14 @@
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 
 import jakarta.servlet.http.HttpServletResponse;
@@ -36,31 +39,24 @@ import static org.mockito.Mockito.when;
 
 public class BlockchainConfigApiHandlerTest {
 
-    private static final String PROP_MODE = "oak.blockchain.mode";
-    private static final String PROP_RPC = "oak.blockchain.rpcUrl";
-    private static final String PROP_GAS_PRICE_GWEI = "oak.blockchain.gasPriceGwei";
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Before
     public void setUp() {
-        System.clearProperty(PROP_MODE);
-        System.clearProperty(PROP_RPC);
-        System.clearProperty(PROP_GAS_PRICE_GWEI);
         BlockchainConfig.reset();
     }
 
     @After
     public void tearDown() {
-        System.clearProperty(PROP_MODE);
-        System.clearProperty(PROP_RPC);
-        System.clearProperty(PROP_GAS_PRICE_GWEI);
         BlockchainConfig.reset();
     }
 
     @Test
     public void testHandleReturnsSepoliaConfig() throws Exception {
-        System.setProperty(PROP_MODE, "sepolia");
-        System.setProperty(PROP_RPC, "https://example.invalid/rpc");
-        System.setProperty(PROP_GAS_PRICE_GWEI, "3");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
+        config.set(BlockchainConfigTuningConfig.class, "rpc.url", "https://example.invalid/rpc");
+        config.set(BlockchainConfigTuningConfig.class, "gas.price.gwei", 3);
         BlockchainConfig.reset();
 
         StringWriter body = new StringWriter();
@@ -96,7 +92,7 @@ public class BlockchainConfigApiHandlerTest {
 
     @Test
     public void testHandleReportsLocalChainIdFromTheMode() throws Exception {
-        System.setProperty(PROP_MODE, "local");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "local");
         BlockchainConfig.reset();
 
         StringWriter body = new StringWriter();

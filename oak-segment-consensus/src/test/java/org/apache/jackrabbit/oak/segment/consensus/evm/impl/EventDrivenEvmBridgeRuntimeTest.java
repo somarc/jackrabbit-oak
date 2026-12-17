@@ -18,11 +18,12 @@ package org.apache.jackrabbit.oak.segment.consensus.evm.impl;
 
 import io.reactivex.Flowable;
 import io.reactivex.disposables.Disposable;
-import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker;
 import org.apache.jackrabbit.oak.segment.consensus.evm.PaymentProof;
 import org.apache.jackrabbit.oak.segment.consensus.evm.RpcDomainAttestor;
-import org.junit.After;
+import org.junit.Rule;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.web3j.abi.EventEncoder;
@@ -93,11 +94,8 @@ public class EventDrivenEvmBridgeRuntimeTest {
             new TypeReference<Uint256>() {}
         ));
 
-    @After
-    public void tearDown() {
-        System.clearProperty("oak.blockchain.rpcUrl");
-        BlockchainConfig.reset();
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void verifyPaymentAutoConfirmsMockProposalAndRefreshesConfirmations() {
@@ -242,8 +240,7 @@ public class EventDrivenEvmBridgeRuntimeTest {
 
     @Test
     public void startRealModeSchedulesReconnectAfterSubscriptionFailure() throws Exception {
-        System.setProperty("oak.blockchain.rpcUrl", "https://rpc.example/v3/abcdef1234567890");
-        BlockchainConfig.reset();
+        config.set(BlockchainConfigTuningConfig.class, "rpc.url", "https://rpc.example/v3/abcdef1234567890");
 
         Web3j web3j = attestableWeb3j(11155111L, CODE);
         doReturn(clientVersionRequest("test-client")).when(web3j).web3ClientVersion();
@@ -294,8 +291,7 @@ public class EventDrivenEvmBridgeRuntimeTest {
 
     @Test
     public void startFailsClosedWhenRpcServesAnotherChain() throws Exception {
-        System.setProperty("oak.blockchain.rpcUrl", "http://127.0.0.1:8545");
-        BlockchainConfig.reset();
+        config.set(BlockchainConfigTuningConfig.class, "rpc.url", "http://127.0.0.1:8545");
         Web3j web3j = attestableWeb3j(1L, CODE);
         EventDrivenEvmBridge bridge = new EventDrivenEvmBridge("local", CONTRACT, new OakPaymentEventParser(),
             rpcUrl -> web3j, (threadName, delayMs, task) -> { throw new AssertionError("no reconnect"); }, null);
@@ -312,8 +308,7 @@ public class EventDrivenEvmBridgeRuntimeTest {
 
     @Test
     public void startFailsClosedOnPinnedCodeHashMismatchOrMissingCode() throws Exception {
-        System.setProperty("oak.blockchain.rpcUrl", "http://127.0.0.1:8545");
-        BlockchainConfig.reset();
+        config.set(BlockchainConfigTuningConfig.class, "rpc.url", "http://127.0.0.1:8545");
         String[][] cases = {{CODE, "0x" + "22".repeat(32), "does not match the pinned"}, {"0x", null, "No contract code"}};
         for (String[] c : cases) {
             Web3j web3j = attestableWeb3j(31337L, c[0]);
@@ -330,8 +325,7 @@ public class EventDrivenEvmBridgeRuntimeTest {
 
     @Test
     public void startAttestsThenSubscribesWithPinnedCodeHash() throws Exception {
-        System.setProperty("oak.blockchain.rpcUrl", "http://127.0.0.1:8545");
-        BlockchainConfig.reset();
+        config.set(BlockchainConfigTuningConfig.class, "rpc.url", "http://127.0.0.1:8545");
         Web3j web3j = attestableWeb3j(31337L, CODE);
         doReturn(clientVersionRequest("anvil")).when(web3j).web3ClientVersion();
         doReturn(blockNumberRequest(10L)).when(web3j).ethBlockNumber();
@@ -351,8 +345,7 @@ public class EventDrivenEvmBridgeRuntimeTest {
 
     @Test
     public void reconnectToASubstitutedRpcDomainLeavesVerificationDisabled() throws Exception {
-        System.setProperty("oak.blockchain.rpcUrl", "http://127.0.0.1:8545");
-        BlockchainConfig.reset();
+        config.set(BlockchainConfigTuningConfig.class, "rpc.url", "http://127.0.0.1:8545");
         Web3j good = attestableWeb3j(31337L, CODE);
         doReturn(clientVersionRequest("anvil")).when(good).web3ClientVersion();
         doReturn(blockNumberRequest(10L)).when(good).ethBlockNumber();
@@ -378,8 +371,7 @@ public class EventDrivenEvmBridgeRuntimeTest {
 
     @Test
     public void subscriptionRejectsLogsFromAForeignEmitter() throws Exception {
-        System.setProperty("oak.blockchain.rpcUrl", "http://127.0.0.1:8545");
-        BlockchainConfig.reset();
+        config.set(BlockchainConfigTuningConfig.class, "rpc.url", "http://127.0.0.1:8545");
         String own = "0x" + "11".repeat(32);
         Web3j web3j = attestableWeb3j(11155111L, CODE);
         doReturn(clientVersionRequest("node")).when(web3j).web3ClientVersion();

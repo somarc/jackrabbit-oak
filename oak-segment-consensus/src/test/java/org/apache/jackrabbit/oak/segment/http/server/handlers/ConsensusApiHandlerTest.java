@@ -18,6 +18,8 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
+import org.apache.jackrabbit.oak.segment.consensus.config.FileStoreFlushTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.queue.DurabilityState;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueManagerOptimized;
@@ -75,6 +77,9 @@ public class ConsensusApiHandlerTest {
 
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
+
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Mock
     private FileStore mockFileStore;
@@ -747,24 +752,9 @@ public class ConsensusApiHandlerTest {
     }
 
     private void withSynchronousFlush(ThrowingRunnable runnable) throws Exception {
-        String previousFlushMs = System.getProperty("oak.filestore.flush.ms");
-        String previousFlushBatch = System.getProperty("oak.filestore.flush.batch");
-        try {
-            restoreProperty("oak.filestore.flush.ms", "0");
-            restoreProperty("oak.filestore.flush.batch", "1");
-            runnable.run();
-        } finally {
-            restoreProperty("oak.filestore.flush.ms", previousFlushMs);
-            restoreProperty("oak.filestore.flush.batch", previousFlushBatch);
-        }
-    }
-
-    private void restoreProperty(String key, String value) {
-        if (value == null) {
-            System.clearProperty(key);
-        } else {
-            System.setProperty(key, value);
-        }
+        config.set(FileStoreFlushTuningConfig.class, "flush.interval.ms", 0);
+        config.set(FileStoreFlushTuningConfig.class, "flush.batch", 1);
+        runnable.run();
     }
 
     private void assertJsonErrorStatus(int status) {

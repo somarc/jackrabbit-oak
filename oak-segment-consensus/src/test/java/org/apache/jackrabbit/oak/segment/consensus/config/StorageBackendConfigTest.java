@@ -16,7 +16,9 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.config;
 
-import org.junit.After;
+import java.util.Map;
+
+import org.junit.Rule;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -27,62 +29,41 @@ import static org.junit.Assert.fail;
 
 public class StorageBackendConfigTest {
 
-    private static final String[] ALL_PROPS = {
-        "oak.segment.backend",
-        "oak.segment.azure.connection-string",
-        "oak.segment.azure.container",
-        "oak.segment.azure.root-prefix",
-        "oak.segment.aws.bucket",
-        "oak.segment.aws.region",
-        "oak.segment.aws.dynamodb-table",
-        "oak.segment.aws.endpoint",
-        "oak.blob.backend",
-        "oak.blob.file.path",
-        "blobstore.type",
-        "oak.blob.azure.connection-string",
-        "oak.blob.azure.container",
-        "oak.blob.aws.bucket",
-        "oak.blob.aws.region",
-        "oak.blob.aws.endpoint",
-        "oak.blob.aws.access-key-id",
-        "oak.blob.aws.secret-access-key",
-    };
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
-    @After
-    public void clearProps() {
-        for (String prop : ALL_PROPS) {
-            System.clearProperty(prop);
-        }
+    private void set(String property, String value) {
+        config.set(StorageBackendTuningConfig.class, property, value);
     }
 
-    private static void awsBlob() {
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "blobs");
+    private void awsBlob() {
+        set("blob.backend", "aws");
+        set("blob.aws.bucket", "blobs");
     }
 
-    private static void azureBlob() {
-        System.setProperty("oak.blob.backend", "azure");
-        System.setProperty("oak.blob.azure.connection-string", "blob-cs");
-        System.setProperty("oak.blob.azure.container", "blobs");
+    private void azureBlob() {
+        set("blob.backend", "azure");
+        set("blob.azure.connection.string", "blob-cs");
+        set("blob.azure.container", "blobs");
     }
 
     // ── defaults ─────────────────────────────────────────────────────────────
 
     @Test
     public void testFileBlobBackendRequiresPath() {
-        System.setProperty("oak.blob.backend", "file");
+        set("blob.backend", "file");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException for a file backend without a path");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("OAK_BLOB_FILE_PATH"));
+            assertTrue(e.getMessage().contains("blob.file.path"));
         }
     }
 
     @Test
     public void testFileBlobBackendRejectsARelativePath() {
-        System.setProperty("oak.blob.backend", "file");
-        System.setProperty("oak.blob.file.path", "blobs");
+        set("blob.backend", "file");
+        set("blob.file.path", "blobs");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException for a relative file path");
@@ -93,8 +74,8 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testFileBlobFullConfig() {
-        System.setProperty("oak.blob.backend", "FILE");
-        System.setProperty("oak.blob.file.path", " /var/oak-chain/blobs ");
+        set("blob.backend", "FILE");
+        set("blob.file.path", " /var/oak-chain/blobs ");
         StorageBackendConfig cfg = StorageBackendConfig.load();
         assertEquals(StorageBackendConfig.BlobBackend.FILE, cfg.getBlobBackend());
         assertEquals("/var/oak-chain/blobs", cfg.getBlobFilePath());
@@ -115,24 +96,23 @@ public class StorageBackendConfigTest {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("OAK_BLOB_BACKEND"));
+            assertTrue(e.getMessage().contains("blob.backend"));
         }
     }
 
     @Test
-    public void testLegacyBlobstoreTypeIsNotRead() {
-        System.setProperty("blobstore.type", "aws");
+    public void testLegacyBlobstoreTypeIsNotAProperty() {
         try {
-            StorageBackendConfig.load();
-            fail("Expected IllegalStateException");
-        } catch (IllegalStateException e) {
+            ConfigProxy.of(StorageBackendTuningConfig.class, Map.of("blobstore.type", "aws"));
+            fail("Expected IllegalArgumentException");
+        } catch (IllegalArgumentException e) {
             assertTrue(e.getMessage().contains("blobstore.type"));
         }
     }
 
     @Test
     public void testIpfsBlobBackendRejected() {
-        System.setProperty("oak.blob.backend", "ipfs");
+        set("blob.backend", "ipfs");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
@@ -145,33 +125,33 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testAzureSegmentRequiresConnectionString() {
-        System.setProperty("oak.segment.backend", "azure");
+        set("segment.backend", "azure");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("OAK_SEGMENT_AZURE_CONNECTION_STRING"));
+            assertTrue(e.getMessage().contains("segment.azure.connection.string"));
         }
     }
 
     @Test
     public void testAzureSegmentRequiresContainer() {
-        System.setProperty("oak.segment.backend", "azure");
-        System.setProperty("oak.segment.azure.connection-string", "DefaultEndpointsProtocol=https;...");
+        set("segment.backend", "azure");
+        set("segment.azure.connection.string", "DefaultEndpointsProtocol=https;...");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("OAK_SEGMENT_AZURE_CONTAINER"));
+            assertTrue(e.getMessage().contains("segment.azure.container"));
         }
     }
 
     @Test
     public void testAzureSegmentFullConfig() {
-        System.setProperty("oak.segment.backend", "azure");
-        System.setProperty("oak.segment.azure.connection-string", "cs-value");
-        System.setProperty("oak.segment.azure.container", "my-container");
-        System.setProperty("oak.segment.azure.root-prefix", "prod");
+        set("segment.backend", "azure");
+        set("segment.azure.connection.string", "cs-value");
+        set("segment.azure.container", "my-container");
+        set("segment.azure.root.prefix", "prod");
         azureBlob();
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
@@ -184,9 +164,9 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testAzureSegmentRootPrefixDefaultsToSegments() {
-        System.setProperty("oak.segment.backend", "azure");
-        System.setProperty("oak.segment.azure.connection-string", "cs");
-        System.setProperty("oak.segment.azure.container", "c");
+        set("segment.backend", "azure");
+        set("segment.azure.connection.string", "cs");
+        set("segment.azure.container", "c");
         azureBlob();
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
@@ -198,34 +178,34 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testAwsSegmentRequiresBucket() {
-        System.setProperty("oak.segment.backend", "aws");
+        set("segment.backend", "aws");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("OAK_SEGMENT_AWS_BUCKET"));
+            assertTrue(e.getMessage().contains("segment.aws.bucket"));
         }
     }
 
     @Test
     public void testAwsSegmentRequiresDynamoTable() {
-        System.setProperty("oak.segment.backend", "aws");
-        System.setProperty("oak.segment.aws.bucket", "my-bucket");
+        set("segment.backend", "aws");
+        set("segment.aws.bucket", "my-bucket");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("OAK_SEGMENT_AWS_DYNAMODB_TABLE"));
+            assertTrue(e.getMessage().contains("segment.aws.dynamodb.table"));
         }
     }
 
     @Test
     public void testAwsSegmentFullConfig() {
-        System.setProperty("oak.segment.backend", "aws");
-        System.setProperty("oak.segment.aws.bucket", "seg-bucket");
-        System.setProperty("oak.segment.aws.region", "eu-west-1");
-        System.setProperty("oak.segment.aws.dynamodb-table", "oak-journal");
-        System.setProperty("oak.segment.aws.endpoint", "http://localhost:4566");
+        set("segment.backend", "aws");
+        set("segment.aws.bucket", "seg-bucket");
+        set("segment.aws.region", "eu-west-1");
+        set("segment.aws.dynamodb.table", "oak-journal");
+        set("segment.aws.endpoint", "http://localhost:4566");
         awsBlob();
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
@@ -240,9 +220,9 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testAwsSegmentRegionDefaultsToUsEast1() {
-        System.setProperty("oak.segment.backend", "aws");
-        System.setProperty("oak.segment.aws.bucket", "b");
-        System.setProperty("oak.segment.aws.dynamodb-table", "t");
+        set("segment.backend", "aws");
+        set("segment.aws.bucket", "b");
+        set("segment.aws.dynamodb.table", "t");
         awsBlob();
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
@@ -252,9 +232,9 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testAwsSegmentNoEndpointOverrideByDefault() {
-        System.setProperty("oak.segment.backend", "aws");
-        System.setProperty("oak.segment.aws.bucket", "b");
-        System.setProperty("oak.segment.aws.dynamodb-table", "t");
+        set("segment.backend", "aws");
+        set("segment.aws.bucket", "b");
+        set("segment.aws.dynamodb.table", "t");
         awsBlob();
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
@@ -264,7 +244,7 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testInvalidSegmentBackendRejected() {
-        System.setProperty("oak.segment.backend", "gcs");
+        set("segment.backend", "gcs");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
@@ -277,32 +257,32 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testAzureBlobRequiresConnectionString() {
-        System.setProperty("oak.blob.backend", "azure");
+        set("blob.backend", "azure");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("OAK_BLOB_AZURE_CONNECTION_STRING"));
+            assertTrue(e.getMessage().contains("blob.azure.connection.string"));
         }
     }
 
     @Test
     public void testAzureBlobRequiresContainer() {
-        System.setProperty("oak.blob.backend", "azure");
-        System.setProperty("oak.blob.azure.connection-string", "cs");
+        set("blob.backend", "azure");
+        set("blob.azure.connection.string", "cs");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("OAK_BLOB_AZURE_CONTAINER"));
+            assertTrue(e.getMessage().contains("blob.azure.container"));
         }
     }
 
     @Test
     public void testAzureBlobFullConfig() {
-        System.setProperty("oak.blob.backend", "azure");
-        System.setProperty("oak.blob.azure.connection-string", "blob-cs");
-        System.setProperty("oak.blob.azure.container", "blobs");
+        set("blob.backend", "azure");
+        set("blob.azure.connection.string", "blob-cs");
+        set("blob.azure.container", "blobs");
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
@@ -315,21 +295,21 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testAwsBlobRequiresBucket() {
-        System.setProperty("oak.blob.backend", "aws");
+        set("blob.backend", "aws");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("OAK_BLOB_AWS_BUCKET"));
+            assertTrue(e.getMessage().contains("blob.aws.bucket"));
         }
     }
 
     @Test
     public void testAwsBlobFullConfig() {
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "blob-bucket");
-        System.setProperty("oak.blob.aws.region", "ap-southeast-1");
-        System.setProperty("oak.blob.aws.endpoint", "http://localhost:4566");
+        set("blob.backend", "aws");
+        set("blob.aws.bucket", "blob-bucket");
+        set("blob.aws.region", "ap-southeast-1");
+        set("blob.aws.endpoint", "http://localhost:4566");
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
@@ -344,12 +324,12 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testCloudflareR2ProfileUsesAwsBackendWithEndpointAndKeys() {
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "oak-dev");
-        System.setProperty("oak.blob.aws.region", "auto");
-        System.setProperty("oak.blob.aws.endpoint", "https://acct.r2.cloudflarestorage.com");
-        System.setProperty("oak.blob.aws.access-key-id", " key-id ");
-        System.setProperty("oak.blob.aws.secret-access-key", " secret ");
+        set("blob.backend", "aws");
+        set("blob.aws.bucket", "oak-dev");
+        set("blob.aws.region", "auto");
+        set("blob.aws.endpoint", "https://acct.r2.cloudflarestorage.com");
+        set("blob.aws.access.key.id", " key-id ");
+        set("blob.aws.secret.access.key", " secret ");
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
@@ -363,20 +343,20 @@ public class StorageBackendConfigTest {
     @Test
     public void testAwsBlobKeysMustBeSetTogether() {
         awsBlob();
-        System.setProperty("oak.blob.aws.access-key-id", "key-id");
+        set("blob.aws.access.key.id", "key-id");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("OAK_BLOB_AWS_SECRET_ACCESS_KEY"));
+            assertTrue(e.getMessage().contains("blob.aws.secret.access.key"));
             assertFalse(e.getMessage().contains("key-id"));
         }
     }
 
     @Test
     public void testAwsBlobRegionDefaultsToUsEast1() {
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "b");
+        set("blob.backend", "aws");
+        set("blob.aws.bucket", "b");
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
@@ -385,8 +365,8 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testAwsBlobNoEndpointOverrideByDefault() {
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "b");
+        set("blob.backend", "aws");
+        set("blob.aws.bucket", "b");
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
@@ -395,7 +375,7 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testInvalidBlobBackendRejected() {
-        System.setProperty("oak.blob.backend", "gcs");
+        set("blob.backend", "gcs");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException");
@@ -408,11 +388,11 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testMixedCloudAzureSegmentAwsBlobRejected() {
-        System.setProperty("oak.segment.backend", "azure");
-        System.setProperty("oak.segment.azure.connection-string", "cs");
-        System.setProperty("oak.segment.azure.container", "seg");
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "blobs");
+        set("segment.backend", "azure");
+        set("segment.azure.connection.string", "cs");
+        set("segment.azure.container", "seg");
+        set("blob.backend", "aws");
+        set("blob.aws.bucket", "blobs");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException for mixed-cloud");
@@ -423,12 +403,12 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testMixedCloudAwsSegmentAzureBlobRejected() {
-        System.setProperty("oak.segment.backend", "aws");
-        System.setProperty("oak.segment.aws.bucket", "segs");
-        System.setProperty("oak.segment.aws.dynamodb-table", "t");
-        System.setProperty("oak.blob.backend", "azure");
-        System.setProperty("oak.blob.azure.connection-string", "cs");
-        System.setProperty("oak.blob.azure.container", "blobs");
+        set("segment.backend", "aws");
+        set("segment.aws.bucket", "segs");
+        set("segment.aws.dynamodb.table", "t");
+        set("blob.backend", "azure");
+        set("blob.azure.connection.string", "cs");
+        set("blob.azure.container", "blobs");
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException for mixed-cloud");
@@ -449,12 +429,12 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testValidAzureAzureCombinationAllowed() {
-        System.setProperty("oak.segment.backend", "azure");
-        System.setProperty("oak.segment.azure.connection-string", "cs");
-        System.setProperty("oak.segment.azure.container", "seg");
-        System.setProperty("oak.blob.backend", "azure");
-        System.setProperty("oak.blob.azure.connection-string", "cs");
-        System.setProperty("oak.blob.azure.container", "blobs");
+        set("segment.backend", "azure");
+        set("segment.azure.connection.string", "cs");
+        set("segment.azure.container", "seg");
+        set("blob.backend", "azure");
+        set("blob.azure.connection.string", "cs");
+        set("blob.azure.container", "blobs");
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 
@@ -464,11 +444,11 @@ public class StorageBackendConfigTest {
 
     @Test
     public void testValidAwsAwsCombinationAllowed() {
-        System.setProperty("oak.segment.backend", "aws");
-        System.setProperty("oak.segment.aws.bucket", "segs");
-        System.setProperty("oak.segment.aws.dynamodb-table", "t");
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "blobs");
+        set("segment.backend", "aws");
+        set("segment.aws.bucket", "segs");
+        set("segment.aws.dynamodb.table", "t");
+        set("blob.backend", "aws");
+        set("blob.aws.bucket", "blobs");
 
         StorageBackendConfig cfg = StorageBackendConfig.load();
 

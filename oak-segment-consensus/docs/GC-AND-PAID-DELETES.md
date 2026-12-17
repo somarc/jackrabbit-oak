@@ -150,7 +150,7 @@ full compaction on a long one, each followed by cleanup.
 - **Reported.** `/health` and `GET /v1/federation` publish each member's GC state: full and tail
   generation, last compaction (type, finish time, reclaimed bytes, outcome), `retainedGenerations`,
   the minimum interval between full compactions, and the next scheduled run.
-- **On by default** (owner decision), with `oak.gc.enabled=false` to turn it off.
+- **On by default** (owner decision), with `enabled` set to `false` in `RevisionGcTuningConfig` to turn it off.
 
 Implemented in phase 2 (`consensus/gc`; README "Garbage collection"). Where the code differs from
 the sketch above:
@@ -168,7 +168,7 @@ the sketch above:
 - **No forced compaction.** `forceTimeout` defaults to 0, which Oak treats as "skip the force
   phase" (`AbstractCompactionStrategy`). A compaction that cannot catch up after its 5 retry
   cycles gives up; cleanup still runs and the next slot retries. A positive
-  `oak.gc.force.timeout.seconds` bounds writer blocking to that many seconds.
+  `force.timeout.seconds` bounds writer blocking to that many seconds.
 - **Member index and count.** The index is `aeron.cluster.nodeId`, the id the Aeron cluster was
   launched with; the count is the configured Aeron membership
   (`AeronConsensusEngine.getTotalMemberCount()`). Without Aeron a validator is member 0 of 1.
@@ -176,8 +176,8 @@ the sketch above:
   `/health` and `/health/deep`, and, for remote readers, in the `gc` block of
   `GET /v1/federation`.
 - **Estimation and memory guards** stay on with Oak's defaults (1 GiB growth since the last full
-  GC, 15 % free heap) and are settings: `oak.gc.estimation.size.delta.bytes`,
-  `oak.gc.memory.threshold.percent`.
+  GC, 15 % free heap) and are settings: `estimation.size.delta.bytes`,
+  `memory.threshold.percent`.
 
 ### 4.3 Remote readers
 
@@ -232,12 +232,12 @@ referenced since".
   cluster time) on it. Both come from the log entry, so every member writes the same values. Entries
   without stamps read as position 0 and time 0. Binaries inlined in their blob id are not indexed.
 - **Mark.** `BinaryGcCoordinator` runs on its own thread on every member and acts only when a mark is
-  due (`oak.gc.binary.interval.ms`, default one day; the first at most ten minutes after start) and the
+  due (`interval.ms` of `BinaryGcTuningConfig`, default one day; the first at most ten minutes after start) and the
   member may propose cluster commands (leader, genesis verified, no apply failure). It reads the
   applied watermark and the index from one root, flushes the `FileStore`, collects its blob
   references (every generation not yet reclaimed), and proposes `BINARY_RELEASE` (template 118) in
   batches of at most 1000 ids for entries that are unreferenced, have `refPosition` below the
-  watermark position and `refTime` at least `oak.gc.binary.grace.ms` (default one day) old. The
+  watermark position and `refTime` at least `grace.ms` (default one day) old. The
   payload is `{"markedAtPosition":p,"maxLastModified":t,"blobIds":[...]}` with `t` = mark time minus
   the grace. Proposals go through the internal ingress like CHARTER; no Ethereum, vote or HTTP trigger.
 - **Release.** Every member removes each listed entry that still exists and whose `refPosition` is
@@ -245,7 +245,7 @@ referenced since".
   skips the release. An entry referenced at or after the mark position is skipped. A malformed
   release is rejected identically on every member.
 - **Delete.** After the merge the member schedules, on its own thread and after
-  `oak.gc.binary.delete.delay.ms` (default ten minutes), `deleteRecord` on its DataStore for each
+  `delete.delay.ms` (default ten minutes), `deleteRecord` on its DataStore for each
   released id. It keeps a record whose index entry exists again, whose last-modified time is after
   `maxLastModified` (the same bytes were uploaded again and their write is still on its way to the
   log), or that it does not hold. Members share the cluster's bucket or container, so most find a
@@ -264,9 +264,9 @@ Deviations from the original sketch, and why:
 - The payload carries `maxLastModified`. Ordering by log position cannot see an upload whose write is
   not committed yet; the record's last-modified time can, as in Oak's own mark-sweep
   (`maxLastModifiedInterval`). The grace must exceed the longest wait between upload and commit.
-- Deletes wait `oak.gc.binary.delete.delay.ms` and re-check the index, so a write of the same bytes
+- Deletes wait `delete.delay.ms` and re-check the index, so a write of the same bytes
   that commits within the delay keeps them.
-- `oak.gc.binary.enabled=false` stops this member from proposing and deleting; it still applies
+- `enabled` set to `false` in `BinaryGcTuningConfig` stops this member from proposing and deleting; it still applies
   releases, which must not depend on node-local settings.
 
 Open risks:

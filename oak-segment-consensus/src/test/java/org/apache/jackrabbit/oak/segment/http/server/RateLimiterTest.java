@@ -36,7 +36,7 @@ public class RateLimiterTest {
     public void testDisabledLimiterAllowsWithoutTrackingMetrics() {
         RateLimiter limiter = new RateLimiter(false, 1, 1, 1, 1);
         try {
-            assertTrue(limiter.allowRequest(request("GET", "/v1/config/osgi", "127.0.0.1"), mock(HttpServletResponse.class)));
+            assertTrue(limiter.allowRequest(request("GET", "/v1/config", "127.0.0.1"), mock(HttpServletResponse.class)));
 
             RateLimiter.RateLimitMetrics metrics = limiter.getMetrics();
             assertEquals(0L, metrics.totalRequests);
@@ -52,10 +52,10 @@ public class RateLimiterTest {
     public void testClientBucketThrottlesSecondRequest() {
         RateLimiter limiter = new RateLimiter(true, 1, 1, 100, 10);
         try {
-            assertTrue(limiter.allowRequest(request("GET", "/v1/config/osgi", "127.0.0.1"), mock(HttpServletResponse.class)));
+            assertTrue(limiter.allowRequest(request("GET", "/v1/config", "127.0.0.1"), mock(HttpServletResponse.class)));
 
             HttpServletResponse throttledResponse = mock(HttpServletResponse.class);
-            assertFalse(limiter.allowRequest(request("GET", "/v1/config/osgi", "127.0.0.1"), throttledResponse));
+            assertFalse(limiter.allowRequest(request("GET", "/v1/config", "127.0.0.1"), throttledResponse));
 
             verify(throttledResponse).setHeader("X-RateLimit-Limit", "1");
             verify(throttledResponse).setHeader("X-RateLimit-Remaining", "0");
@@ -75,11 +75,11 @@ public class RateLimiterTest {
     public void testForwardedIpControlsClientBucketIdentity() {
         RateLimiter limiter = new RateLimiter(true, 1, 1, 100, 10);
         try {
-            HttpServletRequest first = request("GET", "/v1/config/osgi", "10.0.0.1");
+            HttpServletRequest first = request("GET", "/v1/config", "10.0.0.1");
             when(first.getHeader("X-Forwarded-For")).thenReturn("203.0.113.8, 10.0.0.1");
             assertTrue(limiter.allowRequest(first, mock(HttpServletResponse.class)));
 
-            HttpServletRequest second = request("GET", "/v1/config/osgi", "10.0.0.2");
+            HttpServletRequest second = request("GET", "/v1/config", "10.0.0.2");
             when(second.getHeader("X-Forwarded-For")).thenReturn("203.0.113.8, 10.0.0.2");
             assertFalse(limiter.allowRequest(second, mock(HttpServletResponse.class)));
 

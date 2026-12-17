@@ -19,10 +19,13 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.federation.FederationFixtures;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalState;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueuedProposal;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueManagerOptimized;
+import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumSignatureVerifier;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
@@ -33,6 +36,7 @@ import org.apache.jackrabbit.oak.spi.blob.BlobOptions;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.junit.After;
+import org.junit.Rule;
 import org.junit.Assume;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
@@ -71,6 +75,9 @@ import static org.mockito.Mockito.when;
 
 public class WriteProposalHandlerTest {
 
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
+
     private static final String VALID_WALLET = "0x1111111111111111111111111111111111111111";
     private static final String VALID_SIGNATURE = "0xabcdef12";
     private static final String VALID_TX_HASH = "0xabcdef1234567890";
@@ -80,10 +87,6 @@ public class WriteProposalHandlerTest {
 
     @After
     public void tearDown() {
-        System.clearProperty("oak.blockchain.mode");
-        System.clearProperty("oak.blockchain.rpcUrl");
-        System.clearProperty("oak.blockchain.contractAddress");
-        System.clearProperty("oak.proposal.validator.binary.upload.enabled");
         BlockchainConfig.reset();
     }
 
@@ -444,7 +447,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsMissingProposalIdInMockMode() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
 
         ServerContext context = readyContext();
@@ -514,7 +517,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsQueueUnavailableInMockMode() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
 
         ServerContext context = readyContext();
@@ -587,7 +590,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsInvalidOrganizationName() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
         ServerContext context = readyContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
@@ -608,7 +611,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsUnregisteredWalletOutsideMockMode() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mainnet");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mainnet");
         BlockchainConfig.reset();
 
         ServerContext context = readyContext();
@@ -647,7 +650,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsIpfsCidEvenWithAValidatorHostedPayload() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
         ServerContext context = readyContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
@@ -669,7 +672,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testConcurrentWritesInSameMillisecondGetDistinctStoragePaths() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
         ServerContext context = readyContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
@@ -690,7 +693,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void aListedWriterWritesIntoItsEnterpriseNamespace() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
         ServerContext context = readyContext();
         java.util.Map<String, Object> entry = FederationFixtures.entryA("ACTIVE");
@@ -722,7 +725,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void anotherWalletsNamespaceNeedsAFederationDirectory() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
         ServerContext context = readyContext();
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
@@ -745,7 +748,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void resendOfAnAppliedProposalIdIsRefusedWithItsStoredPath() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
         ServerContext context = readyContext();
         String storedPath = WalletPathUtil.getContentPath(VALID_WALLET, "acme") + "/page-1793586396590-11111111";
@@ -779,7 +782,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void resendWhileTheProposalIsQueuedIsRefusedUnlessItEndedWithoutEffect() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
         ServerContext context = readyContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
@@ -852,7 +855,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteAcceptsValidatorHostedBinaryWhenUploadEnabled() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
         ServerContext context = readyContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
@@ -888,7 +891,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteAllowsValidatorHostedBinaryWhenCapabilityEnabled() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
         ServerContext context = readyContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
@@ -926,8 +929,8 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void validatorHostedBinaryIsQueuedWithTheBlobIdOfTheStoredBytes() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
-        System.setProperty("oak.proposal.validator.binary.upload.enabled", "true");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "true");
         BlockchainConfig.reset();
 
         ServerContext context = readyContext();
@@ -951,8 +954,8 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void validatorHostedBinaryIsStoredSynchronouslyFromThePartStream() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
-        System.setProperty("oak.proposal.validator.binary.upload.enabled", "true");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "true");
         BlockchainConfig.reset();
 
         ServerContext context = readyContext();
@@ -979,8 +982,8 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void binaryWithoutABlobStoreIsRejectedInsteadOfQueuedWithoutIt() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
-        System.setProperty("oak.proposal.validator.binary.upload.enabled", "true");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "true");
         BlockchainConfig.reset();
 
         ServerContext context = readyContext();
@@ -1002,8 +1005,8 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void binaryStoreFailureRejectsTheWriteInsteadOfQueueingItWithoutTheBinary() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
-        System.setProperty("oak.proposal.validator.binary.upload.enabled", "true");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "true");
         BlockchainConfig.reset();
 
         ServerContext context = readyContext();
@@ -1031,8 +1034,8 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteAcceptsMultipartBinaryUpload() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
-        System.setProperty("oak.proposal.validator.binary.upload.enabled", "true");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "true");
         BlockchainConfig.reset();
 
         ServerContext context = readyContext();
@@ -1068,8 +1071,8 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsValidatorHostedBinaryWhenCapabilityDisabled() throws Exception {
-        System.setProperty("oak.blockchain.mode", "mock");
-        System.setProperty("oak.proposal.validator.binary.upload.enabled", "false");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "false");
         BlockchainConfig.reset();
         ServerContext context = readyContext();
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
@@ -1119,10 +1122,10 @@ public class WriteProposalHandlerTest {
         context.registeredClients.put(clientId, registration);
     }
 
-    private static void withChainBackedMode() {
-        System.setProperty("oak.blockchain.mode", "sepolia");
-        System.setProperty("oak.blockchain.rpcUrl", "https://rpc.example.invalid");
-        System.setProperty("oak.blockchain.contractAddress", "0x1111111111111111111111111111111111111112");
+    private void withChainBackedMode() {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
+        config.set(BlockchainConfigTuningConfig.class, "rpc.url", "https://rpc.example.invalid");
+        config.set(BlockchainConfigTuningConfig.class, "contract.address", "0x1111111111111111111111111111111111111112");
         BlockchainConfig.reset();
     }
 

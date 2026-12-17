@@ -99,8 +99,8 @@ public final class ValidatorPqIdentity {
         byte[] seed;
         if (FORMAT_ENCRYPTED.equals(props.getProperty(FORMAT_PROPERTY))) {
             if (passphrase == null || passphrase.isEmpty()) {
-                throw new IllegalStateException("Validator identity " + file + " is encrypted but no passphrase is set ("
-                    + KeystoreCrypto.PASSPHRASE_ENV + ")");
+                throw new IllegalStateException("Validator identity " + file + " is encrypted but no passphrase is set "
+                    + "(wallet.passphrase)");
             }
             seed = KeystoreCrypto.open(props, ENCRYPTED_SEED_PROPERTY, passphrase.toCharArray());
         } else {
@@ -147,8 +147,8 @@ public final class ValidatorPqIdentity {
             } else {
                 props.setProperty(SEED_PROPERTY, Base64.getEncoder().encodeToString(seed));
                 props.setProperty(FORMAT_PROPERTY, FORMAT_PLAINTEXT);
-                log.warn("Validator PQ identity {} stored WITHOUT passphrase encryption; set {} to encrypt it",
-                    file, KeystoreCrypto.PASSPHRASE_ENV);
+                log.warn("Validator PQ identity {} stored WITHOUT passphrase encryption; set wallet.passphrase to encrypt it",
+                    file);
             }
         } finally {
             Arrays.fill(seed, (byte) 0);
@@ -222,7 +222,8 @@ public final class ValidatorPqIdentity {
         if (args.length == 2) {
             TrustedValidatorKeys.checkLabel(args[1]);
         }
-        ValidatorPqIdentity identity = createOrLoad(Paths.get(args[0]), KeystoreCrypto.resolvePassphrase());
+        // A command-line tool without the validator's configuration: it reads the variable the configuration refers to.
+        ValidatorPqIdentity identity = createOrLoad(Paths.get(args[0]), System.getenv(KeystoreCrypto.PASSPHRASE_ENV));
         String label = args.length == 2 ? args[1] : identity.fingerprintHex().substring(0, 16);
         System.err.println("fingerprint " + identity.fingerprintHex());
         System.out.println(label + " " + identity.publicKeyBase64());

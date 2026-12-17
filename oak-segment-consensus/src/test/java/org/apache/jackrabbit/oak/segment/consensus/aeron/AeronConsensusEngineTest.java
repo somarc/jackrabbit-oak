@@ -30,6 +30,7 @@ import org.agrona.concurrent.IdleStrategy;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalState;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueuedProposal;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.leader.ValidatorRole;
 import org.apache.jackrabbit.oak.segment.consensus.service.AppliedLogPosition;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
@@ -51,7 +52,6 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.sun.net.httpserver.HttpServer;
-import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -84,6 +84,9 @@ import static org.mockito.Mockito.when;
 public class AeronConsensusEngineTest {
 
     @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
+
+    @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
 
     @Mock
@@ -101,14 +104,6 @@ public class AeronConsensusEngineTest {
     public void setUp() throws Exception {
         MockitoAnnotations.openMocks(this);
         storeDirectory = tempFolder.newFolder("segmentstore");
-    }
-
-    @After
-    public void tearDown() {
-        System.clearProperty("oak.health.peerProbeMode");
-        System.clearProperty("oak.cluster.reachability.cacheMs");
-        System.clearProperty("oak.cluster.reachability.connectTimeoutMs");
-        System.clearProperty("oak.cluster.reachability.readTimeoutMs");
     }
 
     @Test
@@ -1526,11 +1521,11 @@ public class AeronConsensusEngineTest {
         );
     }
 
-    private static void configureReachability(String mode, long cacheMs, int connectTimeoutMs, int readTimeoutMs) {
-        System.setProperty("oak.health.peerProbeMode", mode);
-        System.setProperty("oak.cluster.reachability.cacheMs", Long.toString(cacheMs));
-        System.setProperty("oak.cluster.reachability.connectTimeoutMs", Integer.toString(connectTimeoutMs));
-        System.setProperty("oak.cluster.reachability.readTimeoutMs", Integer.toString(readTimeoutMs));
+    private void configureReachability(String mode, long cacheMs, int connectTimeoutMs, int readTimeoutMs) {
+        config.set(AeronClusterConfig.class, "peerProbeMode", mode)
+            .set(AeronClusterConfig.class, "reachabilityCacheMs", cacheMs)
+            .set(AeronClusterConfig.class, "reachabilityConnectTimeoutMs", connectTimeoutMs)
+            .set(AeronClusterConfig.class, "reachabilityReadTimeoutMs", readTimeoutMs);
     }
 
     private static HttpServer startHealthServer() throws Exception {

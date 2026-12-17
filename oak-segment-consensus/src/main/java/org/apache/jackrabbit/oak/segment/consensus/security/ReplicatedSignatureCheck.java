@@ -16,9 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.security;
 
-import java.util.Locale;
-
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
 
 /**
@@ -29,9 +28,6 @@ import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedEx
  */
 public final class ReplicatedSignatureCheck {
 
-    public static final String ENABLED_PROPERTY = "oak.consensus.verifySignaturesOnApply";
-    public static final String ENABLED_ENV = "OAK_CONSENSUS_VERIFY_SIGNATURES_ON_APPLY";
-
     public static final ReplicatedSignatureCheck OFF = new ReplicatedSignatureCheck(false);
     public static final ReplicatedSignatureCheck ON = new ReplicatedSignatureCheck(true);
 
@@ -41,23 +37,9 @@ public final class ReplicatedSignatureCheck {
         this.enabled = enabled;
     }
 
-    /**
-     * On unless set to {@code false}; any value other than {@code true} or {@code false} fails startup, so a
-     * typo cannot turn the check off.
-     */
+    /** On unless {@code verify.signatures.on.apply} is false. */
     public static ReplicatedSignatureCheck fromConfig() {
-        String value = RuntimeConfigValueResolver.readString(ENABLED_PROPERTY, ENABLED_ENV, null);
-        if (!RuntimeConfigValueResolver.hasText(value)) {
-            return ON;
-        }
-        switch (value.trim().toLowerCase(Locale.ROOT)) {
-            case "true":
-                return ON;
-            case "false":
-                return OFF;
-            default:
-                throw new IllegalArgumentException(ENABLED_PROPERTY + " must be true or false");
-        }
+        return ValidatorConfiguration.current().get(NodeRuntimeTuningConfig.class).verify_signatures_on_apply() ? ON : OFF;
     }
 
     public boolean isEnabled() {
