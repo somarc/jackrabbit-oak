@@ -423,6 +423,21 @@ public class DashboardHandlerTest {
         return body.toString();
     }
 
+    @Test
+    public void theHeaderOffersSignOutOnlyWhileBrowserSignInIsOn() throws Exception {
+        String signOut = "<form method=\"post\" action=\"/logout\" class=\"sign-out\">";
+        String open = renderDashboard(new DashboardHandler(newContext()));
+        assertFalse("no token, nothing to sign out of", open.contains(signOut));
+        assertFalse(open.contains("{{SIGN_OUT}}"));
+
+        config.set(TokenAuthTuningConfig.class, "auth.token", "secret-token");
+        assertTrue(renderDashboard(new DashboardHandler(newContext())).contains(signOut));
+        assertTrue(renderExplorer(new DashboardHandler(newContext())).contains(signOut));
+
+        config.set(TokenAuthTuningConfig.class, "auth.browserSession.enabled", false);
+        assertFalse(renderDashboard(new DashboardHandler(newContext())).contains(signOut));
+    }
+
     private static String renderDashboard(DashboardHandler handler) throws Exception {
         StringWriter body = new StringWriter();
         HttpServletResponse response = mock(HttpServletResponse.class);

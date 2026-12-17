@@ -98,6 +98,7 @@ public class RequestRouter implements AutoCloseable {
     private final Map<String, Handler> publicRoutes = new HashMap<>();
     private final Map<String, Handler> routes = new HashMap<>();
     private final List<PrefixRoute> prefixRoutes = new ArrayList<>();
+    private final Map<String, Handler> signInRoutes = new HashMap<>();
     private final List<Route> declaredRoutes = new ArrayList<>();
 
     private final ConsensusApiHandler consensusApiHandler;
@@ -161,6 +162,12 @@ public class RequestRouter implements AutoCloseable {
         // The only public routes: load balancers and the validators' peer probe; no rate limit, auth or quarantine gate
         publicGet("/health", (req, res, path) -> healthHandler.handleHealth(res));
         publicGet("/health/local", (req, res, path) -> healthHandler.handleLocalHealth(res));
+
+        // Browser sign-in: public too, but rate limited
+        BrowserSignIn signIn = new BrowserSignIn(authValidator);
+        signInRoute("GET", BrowserSignIn.LOGIN_PATH, (req, res, path) -> signIn.handlePage(req, res));
+        signInRoute("POST", BrowserSignIn.LOGIN_PATH, (req, res, path) -> signIn.handleSignIn(req, res));
+        signInRoute("POST", BrowserSignIn.LOGOUT_PATH, (req, res, path) -> signIn.handleSignOut(req, res));
 
         // Dashboard and UI
         get("/", (req, res, path) -> dashboardHandler.handleDashboard(res));
@@ -283,6 +290,11 @@ public class RequestRouter implements AutoCloseable {
         declaredRoutes.add(new Route("GET", path, false, true));
     }
 
+    private void signInRoute(String method, String path, Handler handler) {
+        register(signInRoutes, method + " " + path, handler);
+        declaredRoutes.add(new Route(method, path, false, true));
+    }
+
     private void get(String path, Handler handler) {
         route("GET", path, handler);
     }
@@ -356,6 +368,12 @@ public class RequestRouter implements AutoCloseable {
             // not public API traffic, so they must bypass public rate limiting.
             if (!isRateLimitExempt(path, method) && !rateLimiter.allowRequest(request, response)) {
                 rateLimiter.sendRateLimitResponse(response);
+                return;
+            }
+
+            handler = signInRoutes.get(method + " " + path);
+            if (handler != null) {
+                handler.handle(request, response, path);
                 return;
             }
             
