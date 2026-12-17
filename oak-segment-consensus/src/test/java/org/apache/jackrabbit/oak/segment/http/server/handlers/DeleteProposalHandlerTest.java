@@ -65,6 +65,9 @@ public class DeleteProposalHandlerTest {
     private static final String TEST_PRIVATE_KEY =
         "4c0883a6910395bda8e1ab1b5f9f1cc0aa1f4b3f8718abf3483c796f9649b7fd";
     private static final String PRIORITY_TX_HASH = "0xabcdef123456789f";
+    // Every mode verifies the delete signature over contentPath, mock included.
+    private static final Credentials SIGNER = Credentials.create(TEST_PRIVATE_KEY);
+    private static final String SIGNER_WALLET = SIGNER.getAddress();
     private static final String VALID_CHAIN_PROPOSAL_ID =
         "0x1111111111111111111111111111111111111111111111111111111111111111";
 
@@ -181,15 +184,15 @@ public class DeleteProposalHandlerTest {
     @Test
     public void testHandleDeleteProposalAllowsWalletRootDeletion() throws Exception {
         MemoryNodeStore nodeStore = new MemoryNodeStore();
-        seedContent(nodeStore, VALID_WALLET);
-        String contentPath = WalletPathUtil.getShardRoot(VALID_WALLET);
+        seedContent(nodeStore, SIGNER_WALLET);
+        String contentPath = WalletPathUtil.getShardRoot(SIGNER_WALLET);
         ServerContext context = readyContext(nodeStore);
-        registerClient(context, VALID_WALLET, "client-1");
+        registerClient(context, SIGNER_WALLET, "client-1");
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
         DeleteProposalHandler handler = new DeleteProposalHandler(context);
         HttpServletRequest request = request();
-        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
-        when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
+        when(request.getParameter("walletAddress")).thenReturn(SIGNER_WALLET);
+        when(request.getParameter("signature")).thenReturn(signedPath(contentPath));
         when(request.getParameter("contentPath")).thenReturn(contentPath);
         when(request.getParameter("ethereumTxHash")).thenReturn(PRIORITY_TX_HASH);
         StringWriter body = new StringWriter();
@@ -201,9 +204,9 @@ public class DeleteProposalHandlerTest {
         verify(context.proposalQueueManager).queueDeleteProposal(
             anyString(),
             eq(PRIORITY_TX_HASH),
-            eq(VALID_WALLET),
+            eq(SIGNER_WALLET),
             eq(contentPath),
-            eq(VALID_SIGNATURE)
+            eq(signedPath(contentPath))
         );
         assertTrue(body.toString().contains("\"type\":\"DELETE\""));
     }
@@ -211,13 +214,13 @@ public class DeleteProposalHandlerTest {
     @Test
     public void testHandleDeleteProposalRecoversWalletRegistrationFromWalletContent() throws Exception {
         MemoryNodeStore nodeStore = new MemoryNodeStore();
-        String contentPath = seedContent(nodeStore, VALID_WALLET);
+        String contentPath = seedContent(nodeStore, SIGNER_WALLET);
         ServerContext context = readyContext(nodeStore);
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
         DeleteProposalHandler handler = new DeleteProposalHandler(context);
         HttpServletRequest request = request();
-        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
-        when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
+        when(request.getParameter("walletAddress")).thenReturn(SIGNER_WALLET);
+        when(request.getParameter("signature")).thenReturn(signedPath(contentPath));
         when(request.getParameter("contentPath")).thenReturn(contentPath);
         when(request.getParameter("ethereumTxHash")).thenReturn(PRIORITY_TX_HASH);
         StringWriter body = new StringWriter();
@@ -229,11 +232,11 @@ public class DeleteProposalHandlerTest {
         verify(context.proposalQueueManager).queueDeleteProposal(
             anyString(),
             eq(PRIORITY_TX_HASH),
-            eq(VALID_WALLET),
+            eq(SIGNER_WALLET),
             eq(contentPath),
-            eq(VALID_SIGNATURE)
+            eq(signedPath(contentPath))
         );
-        assertTrue(context.registeredClients.containsKey(VALID_WALLET));
+        assertTrue(context.registeredClients.containsKey(SIGNER_WALLET));
     }
 
     @Test
@@ -372,6 +375,33 @@ public class DeleteProposalHandlerTest {
         assertTrue(body.toString().contains("\"proposalIdSource\":\"client\""));
     }
 
+    /** Mock simulates only the payment: a delete must be signed over its contentPath as in the chain-backed modes. */
+    @Test
+    public void mockModeRejectsDeleteSignedOverAnotherPath() throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
+
+        MemoryNodeStore nodeStore = new MemoryNodeStore();
+        String contentPath = seedContent(nodeStore, SIGNER_WALLET);
+        ServerContext context = readyContext(nodeStore);
+        registerClient(context, SIGNER_WALLET, "client-1");
+        context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
+        DeleteProposalHandler handler = new DeleteProposalHandler(context);
+        HttpServletRequest request = request();
+        when(request.getParameter("walletAddress")).thenReturn(SIGNER_WALLET);
+        when(request.getParameter("signature")).thenReturn(signedPath(contentPath + "-other"));
+        when(request.getParameter("contentPath")).thenReturn(contentPath);
+        when(request.getParameter("ethereumTxHash")).thenReturn(PRIORITY_TX_HASH);
+        StringWriter body = new StringWriter();
+        HttpServletResponse response = responseWithBody(body);
+
+        handler.handleDeleteProposal(request, response);
+
+        verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        assertTrue(body.toString().contains("Signature verification failed"));
+        verifyNoInteractions(context.proposalQueueManager);
+    }
+
     @Test
     public void testHandleDeleteProposalRejectsChainBackedDeleteNotSignedOverContentPath() throws Exception {
         config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
@@ -404,14 +434,14 @@ public class DeleteProposalHandlerTest {
     @Test
     public void testHandleDeleteProposalQueuesDeleteWithoutGcDebt() throws Exception {
         MemoryNodeStore nodeStore = new MemoryNodeStore();
-        String contentPath = seedContent(nodeStore, VALID_WALLET);
+        String contentPath = seedContent(nodeStore, SIGNER_WALLET);
         ServerContext context = readyContext(nodeStore);
-        registerClient(context, VALID_WALLET, "client-1");
+        registerClient(context, SIGNER_WALLET, "client-1");
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
         DeleteProposalHandler handler = new DeleteProposalHandler(context);
         HttpServletRequest request = request();
-        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
-        when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
+        when(request.getParameter("walletAddress")).thenReturn(SIGNER_WALLET);
+        when(request.getParameter("signature")).thenReturn(signedPath(contentPath));
         when(request.getParameter("contentPath")).thenReturn(contentPath);
         when(request.getParameter("ethereumTxHash")).thenReturn(PRIORITY_TX_HASH);
         StringWriter body = new StringWriter();
@@ -423,9 +453,9 @@ public class DeleteProposalHandlerTest {
         verify(context.proposalQueueManager).queueDeleteProposal(
             anyString(),
             eq(PRIORITY_TX_HASH),
-            eq(VALID_WALLET),
+            eq(SIGNER_WALLET),
             eq(contentPath),
-            eq(VALID_SIGNATURE)
+            eq(signedPath(contentPath))
         );
         String json = body.toString();
         assertTrue(json.contains("\"status\":\"accepted\""));
@@ -439,14 +469,14 @@ public class DeleteProposalHandlerTest {
     @Test
     public void testHandleDeleteProposalIgnoresLegacyPaymentTierWhenProvided() throws Exception {
         MemoryNodeStore nodeStore = new MemoryNodeStore();
-        String contentPath = seedContent(nodeStore, VALID_WALLET);
+        String contentPath = seedContent(nodeStore, SIGNER_WALLET);
         ServerContext context = readyContext(nodeStore);
-        registerClient(context, VALID_WALLET, "client-1");
+        registerClient(context, SIGNER_WALLET, "client-1");
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
         DeleteProposalHandler handler = new DeleteProposalHandler(context);
         HttpServletRequest request = request();
-        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
-        when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
+        when(request.getParameter("walletAddress")).thenReturn(SIGNER_WALLET);
+        when(request.getParameter("signature")).thenReturn(signedPath(contentPath));
         when(request.getParameter("contentPath")).thenReturn(contentPath);
         when(request.getParameter("ethereumTxHash")).thenReturn(PRIORITY_TX_HASH);
         when(request.getParameter("paymentTier")).thenReturn("priority");
@@ -459,9 +489,9 @@ public class DeleteProposalHandlerTest {
         verify(context.proposalQueueManager).queueDeleteProposal(
             anyString(),
             eq(PRIORITY_TX_HASH),
-            eq(VALID_WALLET),
+            eq(SIGNER_WALLET),
             eq(contentPath),
-            eq(VALID_SIGNATURE)
+            eq(signedPath(contentPath))
         );
         assertFalse(body.toString().contains("\"tier\""));
     }
@@ -469,14 +499,14 @@ public class DeleteProposalHandlerTest {
     @Test
     public void testHandleDeleteProposalIgnoresInvalidLegacyPaymentTier() throws Exception {
         MemoryNodeStore nodeStore = new MemoryNodeStore();
-        String contentPath = seedContent(nodeStore, VALID_WALLET);
+        String contentPath = seedContent(nodeStore, SIGNER_WALLET);
         ServerContext context = readyContext(nodeStore);
-        registerClient(context, VALID_WALLET, "client-1");
+        registerClient(context, SIGNER_WALLET, "client-1");
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
         DeleteProposalHandler handler = new DeleteProposalHandler(context);
         HttpServletRequest request = request();
-        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
-        when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
+        when(request.getParameter("walletAddress")).thenReturn(SIGNER_WALLET);
+        when(request.getParameter("signature")).thenReturn(signedPath(contentPath));
         when(request.getParameter("contentPath")).thenReturn(contentPath);
         when(request.getParameter("ethereumTxHash")).thenReturn(PRIORITY_TX_HASH);
         when(request.getParameter("paymentTier")).thenReturn("banana");
@@ -489,9 +519,9 @@ public class DeleteProposalHandlerTest {
         verify(context.proposalQueueManager).queueDeleteProposal(
             anyString(),
             eq(PRIORITY_TX_HASH),
-            eq(VALID_WALLET),
+            eq(SIGNER_WALLET),
             eq(contentPath),
-            eq(VALID_SIGNATURE)
+            eq(signedPath(contentPath))
         );
         assertFalse(body.toString().contains("\"tier\""));
     }
@@ -501,14 +531,14 @@ public class DeleteProposalHandlerTest {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
         MemoryNodeStore nodeStore = new MemoryNodeStore();
-        String contentPath = seedContent(nodeStore, VALID_WALLET);
-        AppliedProposals.applyWrite(nodeStore, VALID_WALLET, contentPath + "-other", VALID_CHAIN_PROPOSAL_ID);
+        String contentPath = seedContent(nodeStore, SIGNER_WALLET);
+        AppliedProposals.applyWrite(nodeStore, SIGNER_WALLET, contentPath + "-other", VALID_CHAIN_PROPOSAL_ID);
         ServerContext context = readyContext(nodeStore);
-        registerClient(context, VALID_WALLET, "client-1");
+        registerClient(context, SIGNER_WALLET, "client-1");
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
         HttpServletRequest request = request();
-        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
-        when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
+        when(request.getParameter("walletAddress")).thenReturn(SIGNER_WALLET);
+        when(request.getParameter("signature")).thenReturn(signedPath(contentPath));
         when(request.getParameter("contentPath")).thenReturn(contentPath);
         when(request.getParameter("ethereumTxHash")).thenReturn(PRIORITY_TX_HASH);
         StringWriter body = new StringWriter();
@@ -556,6 +586,10 @@ public class DeleteProposalHandlerTest {
         current.setProperty("message", "hello");
         nodeStore.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
         return path;
+    }
+
+    private static String signedPath(String contentPath) {
+        return personalSign(contentPath, SIGNER);
     }
 
     private static String personalSign(String message, Credentials credentials) {

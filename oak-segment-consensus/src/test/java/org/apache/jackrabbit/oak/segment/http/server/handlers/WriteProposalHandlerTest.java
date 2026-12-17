@@ -78,10 +78,14 @@ public class WriteProposalHandlerTest {
     @Rule
     public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
-    private static final String VALID_WALLET = "0x1111111111111111111111111111111111111111";
-    private static final String VALID_SIGNATURE = "0xabcdef12";
     private static final String VALID_TX_HASH = "0xabcdef1234567890";
     private static final String TEST_PRIVATE_KEY = "4c0883a6910395bda8e1ab1b5f9f1cc0aa1f4b3f8718abf3483c796f9649b7fd";
+    // Every mode verifies signatures, mock included: the default request is the test key's signed "hello".
+    private static final String VALID_MESSAGE = "hello";
+    private static final SignedRequest VALID = signedRequest(VALID_MESSAGE);
+    private static final String VALID_WALLET = VALID.walletAddress;
+    private static final String VALID_SIGNATURE = VALID.signature;
+    private static final String SHARD_11_WALLET = "0x1111111111111111111111111111111111111111";
     private static final String VALID_CHAIN_PROPOSAL_ID =
         "0x1111111111111111111111111111111111111111111111111111111111111111";
 
@@ -145,7 +149,7 @@ public class WriteProposalHandlerTest {
         ));
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
-        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
+        when(request.getParameter("walletAddress")).thenReturn(SHARD_11_WALLET);
         when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
         when(request.getParameter("ethereumTxHash")).thenReturn(VALID_TX_HASH);
         StringWriter body = new StringWriter();
@@ -204,7 +208,7 @@ public class WriteProposalHandlerTest {
     @Test
     public void testHandleProposeWriteRejectsRemovedBinaryReferenceParameters() throws Exception {
         for (String field : new String[] {"ipfsCid", "intentToken"}) {
-            ServerContext context = readyContext();
+            ServerContext context = registeredContext();
             WriteProposalHandler handler = new WriteProposalHandler(context);
             HttpServletRequest request = request();
             when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -238,7 +242,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsMissingSignature() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -254,7 +258,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsInvalidSignaturePrefix() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -271,7 +275,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsSignatureWithoutHexPayload() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -289,7 +293,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsSignatureWithNonHexCharacters() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -357,7 +361,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsMissingEthereumTxHash() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -374,7 +378,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsTransactionHashWithNonHexCharacters() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -392,7 +396,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsTransactionHashWithoutHexPrefix() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -410,7 +414,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsTooShortTransactionHash() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -428,7 +432,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteRejectsInvalidProposalIdFormat() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -450,7 +454,7 @@ public class WriteProposalHandlerTest {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
 
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("proposalId")).thenReturn(null);
@@ -520,7 +524,7 @@ public class WriteProposalHandlerTest {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
 
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("proposalId")).thenReturn(VALID_CHAIN_PROPOSAL_ID);
@@ -541,7 +545,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteImmediateIngressFailureReturnsServerError() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -559,7 +563,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteIgnoresLegacyPaymentTierWhenQueueConfigured() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
         context.proposalQueueManager = queueManager;
         when(queueManager.queueProposal(
@@ -630,6 +634,53 @@ public class WriteProposalHandlerTest {
     }
 
     @Test
+    public void mockModeRejectsAnUnregisteredWalletLikeTheChainBackedModes() throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        BlockchainConfig.reset();
+        ServerContext context = readyContext();
+        context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
+        WriteProposalHandler handler = new WriteProposalHandler(context);
+        HttpServletRequest request = request();
+        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
+        when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
+        when(request.getParameter("ethereumTxHash")).thenReturn(VALID_TX_HASH);
+        StringWriter body = new StringWriter();
+        HttpServletResponse response = responseWithBody(body);
+
+        handler.handleProposeWrite(request, response);
+
+        verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+        assertTrue(body.toString().contains("not registered. Please register via /v1/register-client"));
+        assertTrue(context.registeredClients.isEmpty());
+        verify(context.proposalQueueManager, never()).queueProposal(
+            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString());
+    }
+
+    @Test
+    public void mockModeRejectsASignatureOverAnotherMessage() throws Exception {
+        Assume.assumeTrue("Requires full Ethereum signature verification", EthereumSignatureVerifier.isFullVerificationAvailable());
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        BlockchainConfig.reset();
+        ServerContext context = registeredContext();
+        context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
+        WriteProposalHandler handler = new WriteProposalHandler(context);
+        HttpServletRequest request = request();
+        when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
+        when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
+        when(request.getParameter("message")).thenReturn("tampered message");
+        when(request.getParameter("ethereumTxHash")).thenReturn(VALID_TX_HASH);
+        StringWriter body = new StringWriter();
+        HttpServletResponse response = responseWithBody(body);
+
+        handler.handleProposeWrite(request, response);
+
+        verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        assertTrue(body.toString().contains("Signature verification failed"));
+        verify(context.proposalQueueManager, never()).queueProposal(
+            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString());
+    }
+
+    @Test
     public void testHandleProposeWriteRejectsWalletMismatchForExplicitClientId() throws Exception {
         ServerContext context = readyContext();
         context.registeredClients.put("client-1", new ClientRegistration("client-1", "http://author", "0x2222222222222222222222222222222222222222"));
@@ -652,7 +703,7 @@ public class WriteProposalHandlerTest {
     public void testHandleProposeWriteRejectsIpfsCidEvenWithAValidatorHostedPayload() throws Exception {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
         when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
@@ -674,7 +725,7 @@ public class WriteProposalHandlerTest {
     public void testConcurrentWritesInSameMillisecondGetDistinctStoragePaths() throws Exception {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
         context.proposalQueueManager = queueManager;
         WriteProposalHandler handler = new WriteProposalHandler(context, () -> 1791134070821L);
@@ -695,7 +746,7 @@ public class WriteProposalHandlerTest {
     public void aListedWriterWritesIntoItsEnterpriseNamespace() throws Exception {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         java.util.Map<String, Object> entry = FederationFixtures.entryA("ACTIVE");
         entry.put("writers", java.util.List.of(VALID_WALLET));
         context.setAuthoritativeNodeStore(FederationFixtures.store(FederationFixtures.charterA(),
@@ -750,7 +801,7 @@ public class WriteProposalHandlerTest {
     public void resendOfAnAppliedProposalIdIsRefusedWithItsStoredPath() throws Exception {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         String storedPath = WalletPathUtil.getContentPath(VALID_WALLET, "acme") + "/page-1793586396590-11111111";
         MemoryNodeStore authoritative = new MemoryNodeStore();
         AppliedProposals.applyWrite(authoritative, VALID_WALLET, storedPath, VALID_CHAIN_PROPOSAL_ID);
@@ -784,7 +835,7 @@ public class WriteProposalHandlerTest {
     public void resendWhileTheProposalIsQueuedIsRefusedUnlessItEndedWithoutEffect() throws Exception {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
         context.proposalQueueManager = queueManager;
         QueuedProposal queued = new QueuedProposal(VALID_CHAIN_PROPOSAL_ID, VALID_TX_HASH, 1L, 2L,
@@ -829,7 +880,7 @@ public class WriteProposalHandlerTest {
 
     @Test
     public void testHandleProposeWriteReturnsQueueOverloadedWhenAdmissionRejected() throws Exception {
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
         context.proposalQueueManager = queueManager;
         when(queueManager.queueProposal(
@@ -857,7 +908,7 @@ public class WriteProposalHandlerTest {
     public void testHandleProposeWriteAcceptsValidatorHostedBinaryWhenUploadEnabled() throws Exception {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
         context.proposalQueueManager = queueManager;
         BlobStore blobStore = mock(BlobStore.class);
@@ -893,7 +944,7 @@ public class WriteProposalHandlerTest {
     public void testHandleProposeWriteAllowsValidatorHostedBinaryWhenCapabilityEnabled() throws Exception {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
         context.proposalQueueManager = queueManager;
         BlobStore blobStore = mock(BlobStore.class);
@@ -933,7 +984,7 @@ public class WriteProposalHandlerTest {
         config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "true");
         BlockchainConfig.reset();
 
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
         BlobStore blobStore = mock(BlobStore.class);
         when(blobStore.writeBlob(any(java.io.InputStream.class), any(BlobOptions.class))).thenReturn("blob-1#3");
@@ -958,7 +1009,7 @@ public class WriteProposalHandlerTest {
         config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "true");
         BlockchainConfig.reset();
 
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
         BlobStore blobStore = mock(BlobStore.class);
         context.blobStore = blobStore;
@@ -986,7 +1037,7 @@ public class WriteProposalHandlerTest {
         config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "true");
         BlockchainConfig.reset();
 
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
         context.proposalQueueManager = queueManager;
         context.registeredClients.put("client-1", new ClientRegistration("client-1", "http://author", VALID_WALLET.toLowerCase()));
@@ -1009,7 +1060,7 @@ public class WriteProposalHandlerTest {
         config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "true");
         BlockchainConfig.reset();
 
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
         BlobStore blobStore = mock(BlobStore.class);
         context.proposalQueueManager = queueManager;
@@ -1038,7 +1089,7 @@ public class WriteProposalHandlerTest {
         config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "true");
         BlockchainConfig.reset();
 
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
         BlobStore blobStore = mock(BlobStore.class);
         context.proposalQueueManager = queueManager;
@@ -1074,7 +1125,7 @@ public class WriteProposalHandlerTest {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         config.set(ProposalQueueTuningConfig.class, "validator.hosted.binary.upload.enabled", "false");
         BlockchainConfig.reset();
-        ServerContext context = readyContext();
+        ServerContext context = registeredContext();
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
         WriteProposalHandler handler = new WriteProposalHandler(context);
         HttpServletRequest request = request();
@@ -1096,6 +1147,12 @@ public class WriteProposalHandlerTest {
     private static ServerContext readyContext() {
         ServerContext context = newContext();
         context.aeronConsensusEngine = baseEngine();
+        return context;
+    }
+
+    private static ServerContext registeredContext() {
+        ServerContext context = readyContext();
+        registerClient(context, VALID_WALLET, "client-valid");
         return context;
     }
 
@@ -1154,6 +1211,7 @@ public class WriteProposalHandlerTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getContentType()).thenReturn(null);
         when(request.getParameter("proposalId")).thenReturn(VALID_CHAIN_PROPOSAL_ID);
+        when(request.getParameter("message")).thenReturn(VALID_MESSAGE);
         return request;
     }
 

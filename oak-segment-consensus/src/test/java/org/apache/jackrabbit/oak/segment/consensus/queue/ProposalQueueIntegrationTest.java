@@ -18,7 +18,9 @@ package org.apache.jackrabbit.oak.segment.consensus.queue;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.apache.jackrabbit.oak.segment.consensus.security.TestSigner;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
+import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 
 import org.apache.jackrabbit.oak.segment.consensus.eth.BeaconChainClient;
 import org.apache.jackrabbit.oak.segment.consensus.evm.impl.MockEventDrivenEvmBridge;
@@ -55,6 +57,11 @@ import static org.junit.Assert.*;
  * of adaptive release, compatibility tier overlays, and retry logic.
  */
 public class ProposalQueueIntegrationTest {
+
+    // Every mode verifies the proposal signature, mock included: proposals are signed by the shared test key.
+    private static final String WALLET = TestSigner.ADDRESS;
+    private static final String ROOT = WalletPathUtil.getShardRoot(WALLET);
+
 
     @Rule
     public final ValidatorConfigurationRule config = new ValidatorConfigurationRule()
@@ -180,11 +187,11 @@ public class ProposalQueueIntegrationTest {
     
     @Test
     public void testFullFlowWithMockEvent() throws InterruptedException {
-        String proposalId = "test-proposal-123";
+        String proposalId = TestSigner.proposalId("test-proposal-123");
         String ethereumTxHash = "0xtx123456789";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
+        String walletAddress = WALLET;
         // Path must match wallet's shard root for authorization check
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/page-123";
+        String path = ROOT + "/content/page-123";
         
         // Step 1: Queue proposal (simulating POST /v1/propose-write)
         // Compatibility tier metadata should not affect adaptive release behavior.
@@ -195,7 +202,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "Hello Oak Chain!",
-            "0xsig...",
+            TestSigner.sign("Hello Oak Chain!"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY);
         
         // Verify queued
@@ -229,10 +236,10 @@ public class ProposalQueueIntegrationTest {
         assertEquals("Queue should load the configured confirmation depth",
             2L, longStat(queueManager.getQueueStats(), "requiredConfirmations"));
 
-        String proposalId = "test-confirmations-001";
+        String proposalId = TestSigner.proposalId("test-confirmations-001");
         String ethereumTxHash = "0xtxconfirm001";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/page-confirmations";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/page-confirmations";
 
         queueManager.queueProposal(
             proposalId,
@@ -241,7 +248,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "Needs two confirmations",
-            "0xsig...",
+            TestSigner.sign("Needs two confirmations"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY);
 
         long paymentBlockNumber = bridge.getCurrentBlockNumber();
@@ -268,10 +275,10 @@ public class ProposalQueueIntegrationTest {
         config.set(ProposalQueueTuningConfig.class, "release.mode", "adaptive-active");
         recreateQueueManager();
 
-        String proposalId = "test-priority-scheduled-001";
+        String proposalId = TestSigner.proposalId("test-priority-scheduled-001");
         String ethereumTxHash = "0xtxpriorityscheduled001";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/page-priority-scheduled";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/page-priority-scheduled";
 
         queueManager.queueProposal(
             proposalId,
@@ -280,7 +287,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "Priority routed through scheduler",
-            "0xsig...",
+            TestSigner.sign("Priority routed through scheduler"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY);
 
         bridge.simulateWriteAuthorizedEvent(
@@ -308,10 +315,10 @@ public class ProposalQueueIntegrationTest {
         config.set(ProposalQueueTuningConfig.class, "release.mode", "adaptive-active");
         recreateQueueManager();
 
-        String proposalId = "test-proof-tier-reconcile-001";
+        String proposalId = TestSigner.proposalId("test-proof-tier-reconcile-001");
         String ethereumTxHash = "0xtxprooftier001";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/page-proof-tier";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/page-proof-tier";
 
         queueManager.queueProposal(
             proposalId,
@@ -320,7 +327,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "Priority requested, standard proved",
-            "0xsig...",
+            TestSigner.sign("Priority requested, standard proved"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY);
 
         bridge.simulateWriteAuthorizedEvent(
@@ -368,8 +375,8 @@ public class ProposalQueueIntegrationTest {
 
         String proposalId = "0x4444444444444444444444444444444444444444444444444444444444444444";
         String ethereumTxHash = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/verified-until-accepted";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/verified-until-accepted";
 
         queueManager.queueProposal(
             proposalId,
@@ -378,7 +385,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "hold until ingress accepts",
-            "0xsig...",
+            TestSigner.sign("hold until ingress accepts"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
 
         bridge.simulateWriteAuthorizedEvent(
@@ -437,8 +444,8 @@ public class ProposalQueueIntegrationTest {
 
         String proposalId = "0x5555555555555555555555555555555555555555555555555555555555555555";
         String ethereumTxHash = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/priority-fallback";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/priority-fallback";
 
         queueManager.queueProposal(
             proposalId,
@@ -447,7 +454,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "priority fallback",
-            "0xsig...",
+            TestSigner.sign("priority fallback"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY);
 
         bridge.simulateWriteAuthorizedEvent(
@@ -487,10 +494,10 @@ public class ProposalQueueIntegrationTest {
     
     @Test
     public void testStandardTierDrainsWithoutLegacyEpochScheduling() throws InterruptedException {
-        String proposalId = "test-standard-456";
+        String proposalId = TestSigner.proposalId("test-standard-456");
         String ethereumTxHash = "0xtx456789";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/page-456";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/page-456";
         
         // Queue with STANDARD tier (2-epoch finality delay)
         queueManager.queueProposal(
@@ -500,7 +507,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "Standard tier content",
-            "0xsig...",
+            TestSigner.sign("Standard tier content"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
         
         // Simulate payment event
@@ -520,9 +527,9 @@ public class ProposalQueueIntegrationTest {
     
     @Test
     public void testTimeoutRejection() throws InterruptedException {
-        String proposalId = "test-timeout-789";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/page-789";
+        String proposalId = TestSigner.proposalId("test-timeout-789");
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/page-789";
         
         // Queue proposal but DON'T simulate payment event
         queueManager.queueProposal(
@@ -532,7 +539,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "Test",
-            "0xsig...",
+            TestSigner.sign("Test"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY);
         
         // Verify it's pending
@@ -595,10 +602,10 @@ public class ProposalQueueIntegrationTest {
         );
         queueManager.start();
 
-        String proposalId = "test-adaptive-standard-123";
+        String proposalId = TestSigner.proposalId("test-adaptive-standard-123");
         String ethereumTxHash = "0xtx-adaptive-123";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/page-adaptive";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/page-adaptive";
 
         queueManager.queueProposal(
             proposalId,
@@ -607,7 +614,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "Adaptive tier content",
-            "0xsig...",
+            TestSigner.sign("Adaptive tier content"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
 
         bridge.simulateWriteAuthorizedEvent(
@@ -687,10 +694,10 @@ public class ProposalQueueIntegrationTest {
         );
         queueManager.start();
 
-        String proposalId = "adaptive-overflow-standard-001";
+        String proposalId = TestSigner.proposalId("adaptive-overflow-standard-001");
         String ethereumTxHash = "0xtx-adaptive-overflow-001";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/page-adaptive-overflow";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/page-adaptive-overflow";
 
         queueManager.queueProposal(
             proposalId,
@@ -699,7 +706,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "Adaptive overflow content",
-            "0xsig...",
+            TestSigner.sign("Adaptive overflow content"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
 
         bridge.simulateWriteAuthorizedEvent(
@@ -796,17 +803,17 @@ public class ProposalQueueIntegrationTest {
         );
         queueManager.start();
 
-        String proposalId = "test-adaptive-delete-123";
+        String proposalId = TestSigner.proposalId("test-adaptive-delete-123");
         String ethereumTxHash = "0xtx-adaptive-delete-123";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/delete-adaptive";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/delete-adaptive";
 
         queueManager.queueDeleteProposal(
             proposalId,
             ethereumTxHash,
             walletAddress,
             path,
-            "0xsig...",
+            TestSigner.sign(path),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD
         );
 
@@ -859,10 +866,10 @@ public class ProposalQueueIntegrationTest {
         );
         queueManager.start();
 
-        String proposalId = "restore-adaptive-standard-001";
+        String proposalId = TestSigner.proposalId("restore-adaptive-standard-001");
         String ethereumTxHash = "0xtx-restore-adaptive-001";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/page-restored";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/page-restored";
 
         queueManager.queueProposal(
             proposalId,
@@ -871,7 +878,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "Restore adaptive tier content",
-            "0xsig...",
+            TestSigner.sign("Restore adaptive tier content"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
 
         firstBridge.simulateWriteAuthorizedEvent(
@@ -985,10 +992,10 @@ public class ProposalQueueIntegrationTest {
         );
         queueManager.start();
 
-        String proposalId = "restore-adaptive-overflow-001";
+        String proposalId = TestSigner.proposalId("restore-adaptive-overflow-001");
         String ethereumTxHash = "0xtx-restore-adaptive-overflow-001";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/page-restored-overflow";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/page-restored-overflow";
 
         queueManager.queueProposal(
             proposalId,
@@ -997,7 +1004,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "Restore adaptive overflow content",
-            "0xsig...",
+            TestSigner.sign("Restore adaptive overflow content"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
 
         firstBridge.simulateWriteAuthorizedEvent(
@@ -1135,10 +1142,10 @@ public class ProposalQueueIntegrationTest {
         );
         queueManager.start();
 
-        String proposalId = "restore-processed-pending-001";
+        String proposalId = TestSigner.proposalId("restore-processed-pending-001");
         String ethereumTxHash = "0xrestoreprocessedpending001";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/processed-pending";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/processed-pending";
         String message = "restore processed proposal payload";
 
         QueuedProposal proposal = queueManager.queueProposal(
@@ -1148,7 +1155,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             message,
-            "0xsig...",
+            TestSigner.sign(message),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
 
         bridge.simulateWriteAuthorizedEvent(
@@ -1225,9 +1232,9 @@ public class ProposalQueueIntegrationTest {
         ProposalQueueTuning tuning = ProposalQueueTuning.current();
         raftAppendLatch = new CountDownLatch(2);
         final AtomicInteger appendCount = new AtomicInteger();
-        final String proposalId = "processed-stall-retry-001";
-        final String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        final String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/stall-retry";
+        final String proposalId = TestSigner.proposalId("processed-stall-retry-001");
+        final String walletAddress = WALLET;
+        final String path = ROOT + "/content/stall-retry";
         final String ethereumTxHash = "0xprocessedstallretry001";
 
         RaftAppendCallback callback = new RaftAppendCallback() {
@@ -1273,7 +1280,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             "retry me after durability stall",
-            "0xsig...",
+            TestSigner.sign("retry me after durability stall"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
 
         bridge.simulateWriteAuthorizedEvent(
@@ -1329,10 +1336,10 @@ public class ProposalQueueIntegrationTest {
         );
         queueManager.start();
 
-        String proposalId = "spill-large-payload-001";
+        String proposalId = TestSigner.proposalId("spill-large-payload-001");
         String ethereumTxHash = "0xtxspillpayload001";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/spill-large";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/spill-large";
 
         QueuedProposal proposal = queueManager.queueProposal(
             proposalId,
@@ -1341,7 +1348,7 @@ public class ProposalQueueIntegrationTest {
             path,
             "page",
             message,
-            "0xsig...",
+            TestSigner.sign(message),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY);
 
         assertNull("Large payload should not remain inline in steady queue state", proposal.getMessage());
@@ -1383,31 +1390,32 @@ public class ProposalQueueIntegrationTest {
             null,
             tuning
         );
-        testQueue.start();
+        // Not started: admission alone is under test. A running verifier takes an unpaid proposal out of the
+        // unverified queue while it retries it, and getPendingCount() does not count it meanwhile.
 
         try {
-            String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-            String basePath = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/";
+            String walletAddress = WALLET;
+            String basePath = ROOT + "/content/";
 
             testQueue.queueProposal(
-                "hard-limit-first",
+                TestSigner.proposalId("hard-limit-first"),
                 "0xhardlimit1",
                 walletAddress,
                 basePath + "first",
                 "page",
                 "first",
-                "0xsig...",
+                TestSigner.sign("first"),
                 org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
 
             try {
                 testQueue.queueProposal(
-                    "hard-limit-second",
+                    TestSigner.proposalId("hard-limit-second"),
                     "0xhardlimit2",
                     walletAddress,
                     basePath + "second",
                     "page",
                     "second",
-                    "0xsig...",
+                    TestSigner.sign("second"),
                     org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
                 fail("Second proposal should be rejected once hard pending limit is reached");
             } catch (java.util.concurrent.RejectedExecutionException expected) {
@@ -1448,15 +1456,15 @@ public class ProposalQueueIntegrationTest {
         );
         queueManager.start();
 
-        String proposalId = "restore-missing-payload-001";
+        String proposalId = TestSigner.proposalId("restore-missing-payload-001");
         QueuedProposal queuedProposal = queueManager.queueProposal(
             proposalId,
             "0xmissingpayload001",
-            "0x742d35cc6634c0532925a3b844bc9e7595f0beb0",
-            "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/missing-payload",
+            WALLET,
+            ROOT + "/content/missing-payload",
             "page",
             "restore me from disk",
-            "0xsig...",
+            TestSigner.sign("restore me from disk"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
         assertNotNull("Proposal should spill to disk before restart", queuedProposal.getPayloadRef());
 
@@ -1526,12 +1534,12 @@ public class ProposalQueueIntegrationTest {
         multiQueue.start();
         
         try {
-            String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
+            String walletAddress = WALLET;
             
             // Queue 3 proposals with PRIORITY tier for fast processing
             for (int i = 0; i < proposalCount; i++) {
-                String proposalId = "test-multi-" + i;
-                String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/page-" + i;
+                String proposalId = TestSigner.proposalId("test-multi-" + i);
+                String path = ROOT + "/content/page-" + i;
                 
                 multiQueue.queueProposal(
                     proposalId,
@@ -1540,7 +1548,7 @@ public class ProposalQueueIntegrationTest {
                     path,
                     "page",
                     "Message " + i,
-                    "0xsig...",
+                    TestSigner.sign("Message " + i),
                     org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY);
                 
                 // Simulate payment event
@@ -1564,10 +1572,10 @@ public class ProposalQueueIntegrationTest {
     
     @Test
     public void testDeleteProposal() throws InterruptedException {
-        String proposalId = "test-delete-001";
+        String proposalId = TestSigner.proposalId("test-delete-001");
         String ethereumTxHash = "0xtxdelete001";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/to-delete";
+        String walletAddress = WALLET;
+        String path = ROOT + "/content/to-delete";
         
         // Queue DELETE proposal with PRIORITY tier
         queueManager.queueDeleteProposal(
@@ -1575,7 +1583,7 @@ public class ProposalQueueIntegrationTest {
             ethereumTxHash,
             walletAddress,
             path,
-            "0xsig...",
+            TestSigner.sign(path),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY
         );
         
@@ -1600,17 +1608,17 @@ public class ProposalQueueIntegrationTest {
 
     @Test
     public void testDeleteProposalAllowsWalletRootPath() throws InterruptedException {
-        String proposalId = "test-delete-wallet-root-001";
+        String proposalId = TestSigner.proposalId("test-delete-wallet-root-001");
         String ethereumTxHash = "0xtxdeletewalletroot001";
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
+        String walletAddress = WALLET;
+        String path = ROOT;
 
         queueManager.queueDeleteProposal(
             proposalId,
             ethereumTxHash,
             walletAddress,
             path,
-            "0xsig...",
+            TestSigner.sign(path),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY
         );
 
@@ -1633,15 +1641,15 @@ public class ProposalQueueIntegrationTest {
     @Test
     public void testQueueStats() {
         // Queue a proposal
-        String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
+        String walletAddress = WALLET;
         queueManager.queueProposal(
-            "stats-test-001",
+            TestSigner.proposalId("stats-test-001"),
             "0xtxstats",
             walletAddress,
-            "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/stats",
+            ROOT + "/content/stats",
             "page",
             "Stats test",
-            "0xsig...",
+            TestSigner.sign("Stats test"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
         
         // Get queue stats
@@ -1668,42 +1676,42 @@ public class ProposalQueueIntegrationTest {
 
     @Test
     public void testSubmissionEpochNoLongerDerivedFromTier() {
-        final String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-        final String basePath = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/";
+        final String walletAddress = WALLET;
+        final String basePath = ROOT + "/content/";
 
         QueuedProposal standard = queueManager.queueProposal(
-            "submission-epoch-standard",
+            TestSigner.proposalId("submission-epoch-standard"),
             "0xsubepoch1",
             walletAddress,
             basePath + "standard",
             "page",
             "standard",
-            "0xsig...",
+            TestSigner.sign("standard"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
         QueuedProposal express = queueManager.queueProposal(
-            "submission-epoch-express",
+            TestSigner.proposalId("submission-epoch-express"),
             "0xsubepoch2",
             walletAddress,
             basePath + "express",
             "page",
             "express",
-            "0xsig...",
+            TestSigner.sign("express"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.EXPRESS);
         QueuedProposal priority = queueManager.queueProposal(
-            "submission-epoch-priority",
+            TestSigner.proposalId("submission-epoch-priority"),
             "0xsubepoch3",
             walletAddress,
             basePath + "priority",
             "page",
             "priority",
-            "0xsig...",
+            TestSigner.sign("priority"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY);
         QueuedProposal delete = queueManager.queueDeleteProposal(
-            "submission-epoch-delete",
+            TestSigner.proposalId("submission-epoch-delete"),
             "0xsubepoch4",
             walletAddress,
             basePath + "delete",
-            "0xsig...",
+            TestSigner.sign(basePath + "delete"),
             org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.PRIORITY
         );
 
@@ -1719,7 +1727,7 @@ public class ProposalQueueIntegrationTest {
     public void testStandardBurstBuildsDebtThenDrainsUnderAdaptiveRelease() throws InterruptedException {
         final int proposalCount = 40;
         final CountDownLatch finalizedLatch = new CountDownLatch(proposalCount);
-        final String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
+        final String walletAddress = WALLET;
 
         RaftAppendCallback callback = new RaftAppendCallback() {
             @Override
@@ -1754,9 +1762,9 @@ public class ProposalQueueIntegrationTest {
 
         try {
             for (int i = 0; i < proposalCount; i++) {
-                String proposalId = "standard-burst-" + i;
+                String proposalId = TestSigner.proposalId("standard-burst-" + i);
                 String txHash = "0xstd" + i;
-                String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/burst-" + i;
+                String path = ROOT + "/content/burst-" + i;
                 testQueue.queueProposal(
                     proposalId,
                     txHash,
@@ -1764,7 +1772,7 @@ public class ProposalQueueIntegrationTest {
                     path,
                     "page",
                     "standard-" + i,
-                    "0xsig...",
+                    TestSigner.sign("standard-" + i),
                     org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
                 bridge.simulateWriteAuthorizedEvent(
                     proposalId,
@@ -1810,7 +1818,7 @@ public class ProposalQueueIntegrationTest {
     @Test
     public void testStandardBurstDebtTrendsDownUnderAdaptiveRelease() throws InterruptedException {
         final int proposalCount = 80;
-        final String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
+        final String walletAddress = WALLET;
 
         BackpressureManager bp = new BackpressureManager();
         ProposalQueueManagerOptimized testQueue = new ProposalQueueManagerOptimized(
@@ -1819,9 +1827,9 @@ public class ProposalQueueIntegrationTest {
 
         try {
             for (int i = 0; i < proposalCount; i++) {
-                String proposalId = "standard-slope-" + i;
+                String proposalId = TestSigner.proposalId("standard-slope-" + i);
                 String txHash = "0xslope" + i;
-                String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/slope-" + i;
+                String path = ROOT + "/content/slope-" + i;
                 testQueue.queueProposal(
                     proposalId,
                     txHash,
@@ -1829,7 +1837,7 @@ public class ProposalQueueIntegrationTest {
                     path,
                     "page",
                     "slope-" + i,
-                    "0xsig...",
+                    TestSigner.sign("slope-" + i),
                     org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
                 bridge.simulateWriteAuthorizedEvent(
                     proposalId,
@@ -1910,10 +1918,10 @@ public class ProposalQueueIntegrationTest {
         testQueue.start();
 
         try {
-            String proposalId = "counter-contract-1";
+            String proposalId = TestSigner.proposalId("counter-contract-1");
             String txHash = "0xcounter1";
-            String walletAddress = "0x742d35cc6634c0532925a3b844bc9e7595f0beb0";
-            String path = "/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/content/counter-1";
+            String walletAddress = WALLET;
+            String path = ROOT + "/content/counter-1";
 
             testQueue.queueProposal(
                 proposalId,
@@ -1922,7 +1930,7 @@ public class ProposalQueueIntegrationTest {
                 path,
                 "page",
                 "counter-1",
-                "0xsig...",
+                TestSigner.sign("counter-1"),
                 org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
             bridge.simulateWriteAuthorizedEvent(
                 proposalId,

@@ -25,12 +25,14 @@ import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuning
 import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.eth.BeaconChainClient;
 import org.apache.jackrabbit.oak.segment.consensus.evm.impl.MockEventDrivenEvmBridge;
+import org.apache.jackrabbit.oak.segment.consensus.security.TestSigner;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.junit.Rule;
 import org.junit.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.web3j.crypto.Credentials;
 
 import static org.apache.jackrabbit.oak.segment.consensus.queue.QueueTestSupport.longStat;
 import static org.apache.jackrabbit.oak.segment.consensus.queue.QueueTestSupport.waitForCondition;
@@ -148,8 +150,9 @@ public class ProposalQueueAdaptiveCapacityTest {
         try {
             long startMs = System.currentTimeMillis();
             for (int i = 0; i < scenario.proposalCount; i++) {
-                String walletAddress = walletAddressForIndex(i % scenario.walletCount);
-                String proposalId = scenario.name + "-proposal-" + i;
+                Credentials signer = TestSigner.wallet(i % scenario.walletCount);
+                String walletAddress = signer.getAddress();
+                String proposalId = TestSigner.proposalId(scenario.name + "-proposal-" + i);
                 String txHash = "0x" + scenario.name.replace("-", "") + String.format("%08x", i);
                 String path = WalletPathUtil.getContentPath(walletAddress) + "/" + scenario.name + "/item-" + i;
 
@@ -160,7 +163,7 @@ public class ProposalQueueAdaptiveCapacityTest {
                     path,
                     "page",
                     "payload-" + i,
-                    "0xsig...",
+                    TestSigner.sign("payload-" + i, signer),
                     org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD);
 
                 bridge.simulateWriteAuthorizedEvent(
@@ -246,13 +249,6 @@ public class ProposalQueueAdaptiveCapacityTest {
             result.totalPromotedProposalCount,
             longStat(stats, "backpressureOverflowPromotedProposalCountTotal")
         );
-    }
-
-    private static String walletAddressForIndex(int index) {
-        int b1 = index & 0xff;
-        int b2 = (index + 17) & 0xff;
-        int b3 = (index + 34) & 0xff;
-        return String.format("0x%02x%02x%02x%034x", b1, b2, b3, index + 1L);
     }
 
     private static final class CountingRaftAppendCallback implements RaftAppendCallback {
