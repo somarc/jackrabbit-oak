@@ -21,7 +21,6 @@ import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.CrashHandler;
 import org.apache.jackrabbit.oak.segment.consensus.mount.RemoteMountStatus;
-import org.apache.jackrabbit.oak.segment.consensus.federation.FederationCoordinator;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.util.FormatUtils;
@@ -41,7 +40,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -80,7 +78,7 @@ public class HealthHandler {
     
     /**
      * Handle the public health check: cluster verdict, role, quorum counts, blob store and head.
-     * Unauthenticated, so it carries no filesystem paths, session internals, federation or GC detail.
+     * Unauthenticated, so it carries no filesystem paths, session internals, sharding, federation or GC detail.
      *
      * <p>ADR 028: Returns 503 if cluster is unhealthy (no leader, session timeout, etc.)</p>
      */
@@ -124,8 +122,6 @@ public class HealthHandler {
             putHeadState(payload, context.aeronConsensusEngine);
         }
 
-        payload.put("sharding", buildShardingPayload());
-
         response.getWriter().write(JsonOutputUtil.toJson(payload));
     }
 
@@ -160,166 +156,6 @@ public class HealthHandler {
         response.getWriter().write(JsonOutputUtil.toJson(payload));
     }
     
-    /**
-     * Handle comprehensive health check - validates all system components.
-     */
-    public void handleDeepHealth(HttpServletResponse response) throws IOException {
-        response.setContentType("application/json");
-        boolean allHealthy = true;
-        Map<String, Object> payload = new HashMap<>();
-
-        Map<String, Object> fileStoreHealth = buildFileStorePayload();
-        allHealthy &= "UP".equals(fileStoreHealth.get("status"));
-        payload.put("fileStore", fileStoreHealth);
-
-        Map<String, Object> cluster = new HashMap<>();
-        try {
-            AeronConsensusEngine aeronEngine = (context != null) ? context.aeronConsensusEngine : null;
-            if (aeronEngine != null) {
-                boolean clusterHealthy = aeronEngine.isClusterHealthy();
-                cluster.put("status", clusterHealthy ? "UP" : "UNHEALTHY");
-                cluster.put("reachableCount", aeronEngine.getReachableValidatorCount());
-                cluster.put("totalMembers", aeronEngine.getTotalMemberCount());
-                cluster.put("quorumSize", aeronEngine.getQuorumSize());
-                cluster.put("currentRole", aeronEngine.getCurrentRole().name());
-                cluster.put("internalIngressClient", aeronEngine.getInternalIngressClientDiagnostics());
-                if (!clusterHealthy && aeronEngine.getUnhealthyReason() != null) {
-                    cluster.put("unhealthyReason", aeronEngine.getUnhealthyReason());
-                }
-                if (!clusterHealthy) {
-                    allHealthy = false;
-                }
-            } else {
-                cluster.put("status", "UNKNOWN");
-                cluster.put("error", "Aeron consensus engine not initialized");
-                allHealthy = false;
-            }
-        } catch (Exception e) {
-            cluster.put("status", "DOWN");
-            cluster.put("error", e.getMessage());
-            allHealthy = false;
-        }
-        payload.put("cluster", cluster);
-
-        Map<String, Object> nodeStoreHealth = buildNodeStorePayload(new HashMap<>());
-        allHealthy &= "UP".equals(nodeStoreHealth.get("status"));
-        payload.put("nodeStore", nodeStoreHealth);
-
-        Map<String, Object> diskSpace = buildDiskSpacePayload();
-        allHealthy &= "UP".equals(diskSpace.get("status"));
-        payload.put("diskSpace", diskSpace);
-
-        if (context != null && context.aeronClusterLauncher != null) {
-            Map<String, Object> mediaDriver;
-            try {
-                mediaDriver = buildMediaDriverPayload();
-            } catch (Exception e) {
-                mediaDriver = new LinkedHashMap<>();
-                mediaDriver.put("status", "DOWN");
-                mediaDriver.put("error", e.getMessage());
-            }
-            allHealthy &= "UP".equals(mediaDriver.get("status")) && !Boolean.TRUE.equals(mediaDriver.get("hasCrashed"));
-            payload.put("mediaDriver", mediaDriver);
-        }
-
-        AeronConsensusEngine aeronEngine = (context != null) ? context.aeronConsensusEngine : null;
-        if (aeronEngine != null) {
-            Map<String, Object> consensus = new HashMap<>();
-            try {
-                consensus.put("status", "UP");
-                consensus.put("mode", "aeron-cluster");
-                consensus.put("role", aeronEngine.getCurrentRole().toString());
-                consensus.put("isLeader", aeronEngine.isLeader());
-                consensus.put("epoch", aeronEngine.getCurrentEpoch());
-                consensus.put("term", aeronEngine.getCurrentTerm());
-                consensus.put("reachableValidators", aeronEngine.getReachableValidatorCount());
-                String currentLeader = aeronEngine.getCurrentLeaderHint();
-                consensus.put("currentLeader", currentLeader != null ? currentLeader : "none");
-            } catch (Exception e) {
-                consensus.put("status", "DOWN");
-                consensus.put("error", e.getMessage());
-                allHealthy = false;
-            }
-            payload.put("consensus", consensus);
-        }
-
-        Map<String, Object> clients = new HashMap<>();
-        clients.put("status", "UP");
-        clients.put("registeredClients", registeredClients.size());
-        clients.put("registeredValidators", registeredValidators.size());
-        payload.put("clients", clients);
-
-        payload.put("blobStore", buildBlobStorePayload(new HashMap<>()));
-        payload.put("sharding", buildShardingPayload());
-        payload.put("federation", buildFederationPayload());
-        payload.put("gc", context != null ? context.gcStatusPayload() : null);
-
-        Map<String, Object> overall = new HashMap<>();
-        overall.put("status", allHealthy ? "UP" : "DEGRADED");
-        payload.put("overall", overall);
-        payload.put("timestamp", System.currentTimeMillis());
-        payload.put("success", allHealthy);
-
-        JsonOutputUtil.write(response, allHealthy ? HttpServletResponse.SC_OK : HttpServletResponse.SC_SERVICE_UNAVAILABLE, payload);
-    }
-    
-    /**
-     * Handle GET /v1/head: the latest head (FileStore head when the engine has none) and an explicit
-     * {@code committedHead}, which is JSON null until a committed head exists.
-     */
-    public void handleHead(HttpServletResponse response) throws IOException {
-        response.setContentType("application/json");
-        AeronConsensusEngine engine = context != null ? context.aeronConsensusEngine : null;
-        String latestHead = engine != null ? engine.getLatestHead() : null;
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("latestHead", latestHead == null || latestHead.isEmpty()
-            ? fileStore.getHead().getRecordId().toString10() : latestHead);
-        payload.put("committedHead", null);
-        if (engine != null) {
-            putHeadState(payload, engine);
-        }
-        JsonOutputUtil.write(response, HttpServletResponse.SC_OK, payload);
-    }
-
-    /**
-     * Handle cluster-only health check endpoint.
-     * 
-     * <p>ADR 028: Exposes quorum and leader status for pre-flight checks.</p>
-     */
-    public void handleClusterHealth(HttpServletResponse response) throws IOException {
-        response.setContentType("application/json");
-        
-        if (context == null || context.aeronConsensusEngine == null) {
-            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-            Map<String, Object> payload = new HashMap<>();
-            payload.put("success", false);
-            payload.put("status", "UNAVAILABLE");
-            payload.put("reason", "cluster_not_initialized");
-            payload.put("timestamp", System.currentTimeMillis());
-            response.getWriter().write(JsonOutputUtil.toJson(payload));
-            return;
-        }
-        
-        boolean healthy = context.aeronConsensusEngine.isClusterHealthy();
-        String reason = healthy ? null : context.aeronConsensusEngine.getUnhealthyReason();
-        
-        response.setStatus(healthy ? HttpServletResponse.SC_OK : HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-        
-        Map<String, Object> payload = new HashMap<>();
-        payload.put("success", healthy);
-        payload.put("status", healthy ? "UP" : "UNHEALTHY");
-        payload.put("timestamp", System.currentTimeMillis());
-        if (!healthy && reason != null) {
-            payload.put("unhealthyReason", reason);
-        }
-        payload.put("reachableCount", context.aeronConsensusEngine.getReachableValidatorCount());
-        payload.put("totalMembers", context.aeronConsensusEngine.getTotalMemberCount());
-        payload.put("quorumSize", context.aeronConsensusEngine.getQuorumSize());
-        payload.put("hasQuorum", context.aeronConsensusEngine.hasQuorum());
-        payload.put("leaderUrl", context.aeronConsensusEngine.getCurrentLeaderHint());
-        response.getWriter().write(JsonOutputUtil.toJson(payload));
-    }
-
     /**
      * Handle lightweight ops.v1 health snapshot endpoint.
      * GET /v1/ops/snapshots/health
@@ -389,6 +225,9 @@ public class HealthHandler {
         payload.put("reachableCount", reachableCount);
         payload.put("totalMembers", totalMembers);
         payload.put("quorumSize", quorumSize);
+        if (context != null && context.aeronConsensusEngine != null) {
+            payload.put("hasQuorum", context.aeronConsensusEngine.hasQuorum());
+        }
         payload.put("currentRole", currentRole);
         payload.put("leaderUrl", leaderUrl);
         payload.put("registeredClients", registeredClients != null ? registeredClients.size() : 0);
@@ -682,19 +521,6 @@ public class HealthHandler {
             }
         }
         return total;
-    }
-
-    private Map<String, Object> buildFederationPayload() {
-        FederationCoordinator coordinator = context.federationCoordinator;
-        if (coordinator == null) {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("available", false);
-            return payload;
-        }
-        Map<String, Object> payload = new LinkedHashMap<>(coordinator.getStatus().toMap());
-        payload.values().removeIf(Objects::isNull);
-        payload.put("available", true);
-        return payload;
     }
 
     private Map<String, Object> buildShardingPayload() {

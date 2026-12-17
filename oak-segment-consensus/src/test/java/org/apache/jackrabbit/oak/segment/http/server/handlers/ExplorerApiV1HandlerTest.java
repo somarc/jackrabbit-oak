@@ -114,6 +114,7 @@ public class ExplorerApiV1HandlerTest {
         assertTrue(json.contains("\"role\":\"FOLLOWER\""));
         assertTrue(json.contains("\"clusterState\":\"HEALTHY\""));
         assertTrue(json.contains("\"routingDebt\":6"));
+        assertFalse(json, json.contains("\"raw\""));
         assertTrue(json.contains("\"validatorWalletAddress\":\"" + WALLET + "\""));
         assertTrue(json.contains("\"registeredClients\":1"));
         assertTrue(json.contains("\"registeredValidators\":1"));
@@ -133,83 +134,6 @@ public class ExplorerApiV1HandlerTest {
         assertTrue(json.contains("\"role\":\"STANDALONE\""));
         assertTrue(json.contains("\"clusterState\":\"HEALTHY\""));
         assertTrue(json.contains("\"queue\":{}"));
-    }
-
-    @Test
-    public void testHandleProposalByIdRejectsMissingProposalId() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-
-        ExplorerApiV1Handler handler = new ExplorerApiV1Handler(newContext(new MemoryNodeStore()));
-        handler.handleProposalById(response, "");
-
-        verify(response).setStatus(HttpServletResponse.SC_BAD_REQUEST);
-        assertTrue(body.toString().contains("proposalId is required"));
-    }
-
-    @Test
-    public void testHandleProposalByIdReturnsStatusPayload() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        ServerContext context = newContext(new MemoryNodeStore());
-        ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
-        ProposalStatus status = new ProposalStatus(
-            "proposal-1",
-            ProposalState.VERIFIED,
-            "0xtx",
-            111L,
-            22L,
-            null,
-            DurabilityState.ACKED,
-            222L,
-            null,
-            "head-1"
-        );
-        when(queueManager.getProposalStatus("proposal-1")).thenReturn(status);
-        context.proposalQueueManager = queueManager;
-
-        ExplorerApiV1Handler handler = new ExplorerApiV1Handler(context);
-        handler.handleProposalById(response, "proposal-1");
-
-        verify(response).setStatus(HttpServletResponse.SC_OK);
-        String json = body.toString();
-        assertTrue(json.contains("\"proposalId\":\"proposal-1\""));
-        assertTrue(json.contains("\"state\":\"VERIFIED\""));
-        assertTrue(json.contains("\"durabilityState\":\"ACKED\""));
-        assertTrue(json.contains("\"durableHead\":\"head-1\""));
-    }
-
-    @Test
-    public void testHandleProposalByIdAnswersFromReplicatedStateWhenNotQueuedHere() throws Exception {
-        MemoryNodeStore nodeStore = new MemoryNodeStore();
-        String id = "0x13be91ab" + "cd".repeat(28);
-        String path = "/oak-chain/12/34/56/" + WALLET + "/acme/content/page-1-13be91ab";
-        AppliedProposals.applyWrite(nodeStore, WALLET, path, id);
-        ServerContext context = newContext(nodeStore);
-        context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-
-        new ExplorerApiV1Handler(context).handleProposalById(response, id);
-
-        verify(response).setStatus(HttpServletResponse.SC_OK);
-        String json = body.toString();
-        assertTrue(json, json.contains("\"contractVersion\":\"explorer.v1\""));
-        assertTrue(json, json.contains("\"state\":\"PROCESSED\""));
-        assertTrue(json, json.contains("\"answeredFrom\":\"replicated-state\""));
-        assertTrue(json, json.contains("\"path\":\"" + path + "\""));
-    }
-
-    @Test
-    public void testHandleProposalByIdReturnsNotFoundWhenNeitherQueuedNorApplied() throws Exception {
-        ServerContext context = newContext(new MemoryNodeStore());
-        context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-
-        new ExplorerApiV1Handler(context).handleProposalById(response, "0xmissing");
-
-        verify(response).setStatus(HttpServletResponse.SC_NOT_FOUND);
     }
 
     @Test

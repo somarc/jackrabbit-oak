@@ -315,18 +315,6 @@ public class ConsensusApiHandlerTest {
     // PENDING COUNT ENDPOINT TESTS
     // ═══════════════════════════════════════════════════════════════
 
-    @Test
-    public void testGetPendingCountReturns503WhenQueueNotAvailable() throws Exception {
-        // Given: Handler with no proposal queue manager
-        context.proposalQueueManager = null;
-        
-        // When: Pending count requested
-        new ProposalQueryHandler(context).handleGetPendingCount(mockResponse);
-        
-        // Then: Should return 503 Service Unavailable
-        assertJsonErrorContains(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "queue");
-    }
-
     // ═══════════════════════════════════════════════════════════════
     // PROPOSAL STATUS ENDPOINT TESTS
     // ═══════════════════════════════════════════════════════════════
@@ -386,30 +374,6 @@ public class ConsensusApiHandlerTest {
     // ═══════════════════════════════════════════════════════════════
     // WALLET STATS ENDPOINT TESTS
     // ═══════════════════════════════════════════════════════════════
-
-    @Test
-    public void testWalletStatsReturnsJson() throws Exception {
-        // Given: Request for all wallet stats
-        when(mockRequest.getParameter("wallet")).thenReturn(null);
-        
-        // When: Wallet stats requested
-        new WalletQueryHandler(context).handleWalletStats(mockRequest, mockResponse);
-        
-        // Then: Should return JSON content type
-        verify(mockResponse, atLeastOnce()).setContentType("application/json");
-    }
-
-    @Test
-    public void testWalletStatsWithSpecificWallet() throws Exception {
-        // Given: Request for specific wallet stats
-        when(mockRequest.getParameter("wallet")).thenReturn("0x1234567890abcdef1234567890abcdef12345678");
-        
-        // When: Wallet stats requested
-        new WalletQueryHandler(context).handleWalletStats(mockRequest, mockResponse);
-        
-        // Then: Should return JSON content type
-        verify(mockResponse, atLeastOnce()).setContentType("application/json");
-    }
 
     // ═══════════════════════════════════════════════════════════════
     // WALLET CONTENT ENDPOINT TESTS

@@ -227,281 +227,6 @@ public class AeronApiHandlerTest {
     }
 
     @Test
-    public void testHandleRaftMetricsReturnsElectionReplicationAndCommitMetrics() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        ServerContext context = newContext();
-        AeronConsensusEngine engine = baseEngine();
-        when(engine.getCurrentTerm()).thenReturn(8);
-        when(engine.isLeader()).thenReturn(true);
-        when(engine.getCurrentLeader()).thenReturn("http://validator-1:8090");
-        when(engine.getAllFollowers()).thenReturn(Arrays.asList("http://validator-1:8090", "http://validator-3:8090"));
-        when(engine.getCurrentEpoch()).thenReturn(21);
-        when(engine.getCurrentEthereumEpoch()).thenReturn(34);
-        context.aeronConsensusEngine = engine;
-
-        AeronApiHandler handler = new AeronApiHandler(context);
-        handler.handleRaftMetrics(response);
-
-        verify(response).setStatus(HttpServletResponse.SC_OK);
-        String json = body.toString();
-        assertTrue(json.contains("\"currentTerm\":8"));
-        assertTrue(json.contains("\"isLeader\":true"));
-        assertTrue(json.contains("\"totalFollowers\":2"));
-        assertTrue(json.contains("\"currentEpoch\":21"));
-        assertTrue(json.contains("\"ethereumEpoch\":34"));
-    }
-
-    @Test
-    public void testHandleRaftMetricsReturnsServiceUnavailableWithoutEngine() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-
-        AeronApiHandler handler = new AeronApiHandler(newContext());
-        handler.handleRaftMetrics(response);
-
-        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-        assertTrue(body.toString().contains("\"error\":\"Aeron Cluster consensus not configured\""));
-    }
-
-    @Test
-    public void testHandleNodeStatusUsesNodeIdToSelectLeader() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getParameter("nodeId")).thenReturn("1");
-
-        ServerContext context = newContext();
-        AeronConsensusEngine engine = baseEngine();
-        when(engine.getCurrentLeader()).thenReturn("http://validator-1:8090");
-        when(engine.getAllFollowers()).thenReturn(Arrays.asList("http://validator-1:8090", "http://validator-3:8090"));
-        context.aeronConsensusEngine = engine;
-
-        AeronApiHandler handler = new AeronApiHandler(context);
-        handler.handleNodeStatus(request, response);
-
-        verify(response).setStatus(HttpServletResponse.SC_OK);
-        String json = body.toString();
-        assertTrue(json.contains("\"nodeId\":1"));
-        assertTrue(json.contains("\"url\":\"http://validator-1:8090\""));
-        assertTrue(json.contains("\"role\":\"LEADER\""));
-        assertTrue(json.contains("\"isSelf\":false"));
-    }
-
-    @Test
-    public void testHandleNodeStatusUsesNodeIdToSelectFollower() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getParameter("nodeId")).thenReturn("3");
-
-        ServerContext context = newContext();
-        AeronConsensusEngine engine = baseEngine();
-        when(engine.getCurrentLeader()).thenReturn("http://validator-1:8090");
-        when(engine.getAllFollowers()).thenReturn(Arrays.asList("http://validator-2:8090", "http://validator-3:8090"));
-        context.aeronConsensusEngine = engine;
-
-        AeronApiHandler handler = new AeronApiHandler(context);
-        handler.handleNodeStatus(request, response);
-
-        verify(response).setStatus(HttpServletResponse.SC_OK);
-        String json = body.toString();
-        assertTrue(json.contains("\"nodeId\":3"));
-        assertTrue(json.contains("\"url\":\"http://validator-3:8090\""));
-        assertTrue(json.contains("\"role\":\"FOLLOWER\""));
-        assertTrue(json.contains("\"isSelf\":false"));
-    }
-
-    @Test
-    public void testHandleNodeStatusUsesExplicitUrlParameterAndMarksSelf() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getParameter("url")).thenReturn("http://validator-2:8090");
-
-        ServerContext context = newContext();
-        AeronConsensusEngine engine = baseEngine();
-        context.aeronConsensusEngine = engine;
-
-        AeronApiHandler handler = new AeronApiHandler(context);
-        handler.handleNodeStatus(request, response);
-
-        verify(response).setStatus(HttpServletResponse.SC_OK);
-        String json = body.toString();
-        assertTrue(json.contains("\"nodeId\":2"));
-        assertTrue(json.contains("\"role\":\"LEADER\""));
-        assertTrue(json.contains("\"isSelf\":true"));
-    }
-
-    @Test
-    public void testHandleNodeStatusReturnsServiceUnavailableWithoutEngine() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-
-        AeronApiHandler handler = new AeronApiHandler(newContext());
-        handler.handleNodeStatus(mock(HttpServletRequest.class), response);
-
-        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-        assertTrue(body.toString().contains("\"error\":\"Aeron Cluster consensus not configured\""));
-    }
-
-    @Test
-    public void testHandleLeadershipHistoryCapsLimitAndMarksLeaderRotation() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getParameter("limit")).thenReturn("500");
-
-        ServerContext context = newContext();
-        AeronConsensusEngine engine = baseEngine();
-        when(engine.getLeadershipHistory(100)).thenReturn(Arrays.asList(
-            new LeadershipChange(
-                1234L,
-                5678L,
-                Cluster.Role.LEADER,
-                Cluster.Role.FOLLOWER,
-                7,
-                2,
-                "http://validator-2:8090"
-            )
-        ));
-        context.aeronConsensusEngine = engine;
-
-        AeronApiHandler handler = new AeronApiHandler(context);
-        handler.handleLeadershipHistory(request, response);
-
-        verify(engine).getLeadershipHistory(100);
-        verify(response).setStatus(HttpServletResponse.SC_OK);
-        String json = body.toString();
-        assertTrue(json.contains("\"contractVersion\":\"aeron.leadership-history.v2\""));
-        assertTrue(json.contains("\"limit\":100"));
-        assertTrue(json.contains("\"totalEntries\":1"));
-        assertTrue(json.contains("\"memberUrl\":\"http://validator-2:8090\""));
-        assertTrue(json.contains("\"timestamp\":1234"));
-        assertTrue(json.contains("\"observedAtMs\":1234"));
-        assertTrue(json.contains("\"clusterTime\":5678"));
-        assertTrue(json.contains("\"isLeaderRotation\":true"));
-    }
-
-    @Test
-    public void testHandleLeadershipHistoryDefaultsInvalidLimitAndUnknownPreviousRole() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getParameter("limit")).thenReturn("0");
-
-        ServerContext context = newContext();
-        AeronConsensusEngine engine = baseEngine();
-        when(engine.getLeadershipHistory(10)).thenReturn(Arrays.asList(
-            new LeadershipChange(
-                2234L,
-                -1L,
-                Cluster.Role.FOLLOWER,
-                null,
-                9,
-                3,
-                "http://validator-3:8090"
-            )
-        ));
-        context.aeronConsensusEngine = engine;
-
-        AeronApiHandler handler = new AeronApiHandler(context);
-        handler.handleLeadershipHistory(request, response);
-
-        verify(engine).getLeadershipHistory(10);
-        verify(response).setStatus(HttpServletResponse.SC_OK);
-        String json = body.toString();
-        assertTrue(json.contains("\"limit\":10"));
-        assertTrue(json.contains("\"previousRole\":\"UNKNOWN\""));
-        assertTrue(json.contains("\"newRole\":\"FOLLOWER\""));
-        assertTrue(json.contains("\"isLeaderRotation\":false"));
-    }
-
-    @Test
-    public void testHandleLeadershipHistoryDefaultsOnNonNumericLimit() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getParameter("limit")).thenReturn("abc");
-
-        ServerContext context = newContext();
-        AeronConsensusEngine engine = baseEngine();
-        when(engine.getLeadershipHistory(10)).thenReturn(new ArrayList<>());
-        context.aeronConsensusEngine = engine;
-
-        AeronApiHandler handler = new AeronApiHandler(context);
-        handler.handleLeadershipHistory(request, response);
-
-        verify(engine).getLeadershipHistory(10);
-        assertTrue(body.toString().contains("\"limit\":10"));
-    }
-
-    @Test
-    public void testHandleLeadershipHistoryReturnsServiceUnavailableWithoutEngine() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-
-        AeronApiHandler handler = new AeronApiHandler(newContext());
-        handler.handleLeadershipHistory(mock(HttpServletRequest.class), response);
-
-        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-        assertTrue(body.toString().contains("\"error\":\"Aeron Cluster consensus not configured\""));
-    }
-
-    @Test
-    public void testHandleReplicationLagReturnsNotFoundWhenUnavailable() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        ServerContext context = newContext();
-        AeronConsensusEngine engine = baseEngine();
-        when(engine.getReplicationLagStatus()).thenReturn(null);
-        context.aeronConsensusEngine = engine;
-
-        AeronApiHandler handler = new AeronApiHandler(context);
-        handler.handleReplicationLag(response);
-
-        verify(response).setStatus(HttpServletResponse.SC_NOT_FOUND);
-        String json = body.toString();
-        assertTrue(json.contains("\"code\":\"not_found\""));
-        assertTrue(json.contains("\"error\":\"Replication lag not applicable (cluster not initialized)\""));
-    }
-
-    @Test
-    public void testHandleReplicationLagReturnsPayloadWhenAvailable() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-        ServerContext context = newContext();
-        AeronConsensusEngine engine = baseEngine();
-        Map<String, Object> lagStatus = new HashMap<>();
-        lagStatus.put("role", "FOLLOWER");
-        lagStatus.put("replicationLag", 12);
-        lagStatus.put("healthy", false);
-        when(engine.getReplicationLagStatus()).thenReturn(lagStatus);
-        context.aeronConsensusEngine = engine;
-
-        AeronApiHandler handler = new AeronApiHandler(context);
-        handler.handleReplicationLag(response);
-
-        verify(response).setStatus(HttpServletResponse.SC_OK);
-        String json = body.toString();
-        assertTrue(json.contains("\"role\":\"FOLLOWER\""));
-        assertTrue(json.contains("\"replicationLag\":12"));
-        assertTrue(json.contains("\"healthy\":false"));
-    }
-
-    @Test
-    public void testHandleReplicationLagReturnsServiceUnavailableWithoutEngine() throws Exception {
-        StringWriter body = new StringWriter();
-        HttpServletResponse response = responseWithBody(body);
-
-        AeronApiHandler handler = new AeronApiHandler(newContext());
-        handler.handleReplicationLag(response);
-
-        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-        assertTrue(body.toString().contains("\"error\":\"Aeron Cluster consensus not configured\""));
-    }
-
-    @Test
     public void testHandleGetOpsClusterSnapshotReturnsServiceUnavailableWithoutCache() throws Exception {
         StringWriter body = new StringWriter();
         HttpServletResponse response = responseWithBody(body);
@@ -582,6 +307,59 @@ public class AeronApiHandlerTest {
         assertTrue(staleBody.toString().contains("\"degraded\":true"));
         assertTrue(staleBody.toString().contains("\"degradedReason\":\"STALE_CACHE_FALLBACK\""));
         assertTrue(staleBody.toString().contains("\"hit\":true"));
+    }
+
+    @Test
+    public void testClusterStateCarriesTheLastTenLeadershipChanges() {
+        ServerContext context = newContext();
+        AeronConsensusEngine engine = baseEngine();
+        when(engine.getLeadershipHistory(10)).thenReturn(Arrays.asList(
+            new LeadershipChange(1234L, 5678L, Cluster.Role.LEADER, Cluster.Role.FOLLOWER, 7, 2, "http://validator-2:8090"),
+            new LeadershipChange(1000L, -1L, Cluster.Role.FOLLOWER, null, 6, 2, "http://validator-2:8090")));
+        context.aeronConsensusEngine = engine;
+
+        Map<String, Object> state = new AeronApiHandler(context).getClusterStateData();
+
+        verify(engine).getLeadershipHistory(10);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> history = (List<Map<String, Object>>) state.get("leadershipHistory");
+        assertEquals(2, history.size());
+        assertEquals(1234L, history.get(0).get("observedAtMs"));
+        assertEquals(5678L, history.get(0).get("clusterTime"));
+        assertEquals(7, history.get(0).get("term"));
+        assertEquals("http://validator-2:8090", history.get(0).get("memberUrl"));
+        assertEquals("FOLLOWER", history.get(0).get("previousRole"));
+        assertEquals("LEADER", history.get(0).get("newRole"));
+        assertEquals("UNKNOWN", history.get(1).get("previousRole"));
+    }
+
+    @Test
+    public void testOpsReplicationSnapshotServesLagStatus() throws Exception {
+        StringWriter body = new StringWriter();
+        HttpServletResponse response = responseWithBody(body);
+        ServerContext context = newContext();
+        AeronConsensusEngine engine = baseEngine();
+        Map<String, Object> lagStatus = new HashMap<>();
+        lagStatus.put("role", "FOLLOWER");
+        lagStatus.put("replicationLag", 12);
+        when(engine.getReplicationLagStatus()).thenReturn(lagStatus);
+        context.aeronConsensusEngine = engine;
+
+        new AeronApiHandler(context).handleGetOpsReplicationSnapshot(response);
+
+        String json = body.toString();
+        assertTrue(json, json.contains("\"contractVersion\":\"ops.v1\""));
+        assertTrue(json, json.contains("\"replicationLag\":12"));
+        assertTrue(json, json.contains("\"role\":\"FOLLOWER\""));
+    }
+
+    @Test
+    public void testOpsReplicationSnapshotIsUnavailableWithoutEngine() throws Exception {
+        HttpServletResponse response = responseWithBody(new StringWriter());
+
+        new AeronApiHandler(newContext()).handleGetOpsReplicationSnapshot(response);
+
+        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
     }
 
     private static ServerContext newContext() {

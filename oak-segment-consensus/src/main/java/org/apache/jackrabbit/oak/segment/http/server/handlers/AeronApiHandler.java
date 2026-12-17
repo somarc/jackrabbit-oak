@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.segment.consensus.aeron.IngressAuth;
+import org.apache.jackrabbit.oak.segment.consensus.aeron.LeadershipChange;
 import org.apache.jackrabbit.oak.segment.consensus.server.ServerNetworkUtil;
 import org.apache.jackrabbit.oak.segment.http.server.AuthTokenValidator;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
@@ -26,11 +27,11 @@ import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +51,7 @@ public class AeronApiHandler {
     private static final String NOT_CONFIGURED = "Aeron Cluster consensus not configured";
 
     private final ServerContext context;
+    private static final int LEADERSHIP_HISTORY_LIMIT = 10;
     private final OpsSnapshotCache clusterSnapshot = new OpsSnapshotCache(1000L, log);
     private final OpsSnapshotCache replicationSnapshot = new OpsSnapshotCache(1000L, log);
 
@@ -183,6 +185,7 @@ public class AeronApiHandler {
         health.put("mediaDriverHealthy", mediaDriver.get("status").equals("HEALTHY"));
         state.put("health", health);
         state.put("internalIngressClient", context.aeronConsensusEngine.getInternalIngressClientDiagnostics());
+        state.put("leadershipHistory", leadershipHistory());
         
         return state;
     }
@@ -210,160 +213,8 @@ public class AeronApiHandler {
     }
 
     /**
-     * Handle GET /v1/aeron/raft-metrics - Returns Raft-specific metrics
-     * 
-     * Response includes:
-     * - electionMetrics: Leader election statistics
-     * - replicationMetrics: Log replication statistics
-     * - commitMetrics: Commit statistics
-     */
-    public void handleRaftMetrics(HttpServletResponse response) throws IOException {
-        if (context.aeronConsensusEngine == null) {
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, NOT_CONFIGURED);
-            return;
-        }
-
-        response.setContentType("application/json");
-        response.setStatus(HttpServletResponse.SC_OK);
-
-        Map<String, Object> metrics = new HashMap<>();
-        
-        // Election metrics
-        Map<String, Object> electionMetrics = new HashMap<>();
-        electionMetrics.put("currentTerm", context.aeronConsensusEngine.getCurrentTerm());
-        electionMetrics.put("isLeader", context.aeronConsensusEngine.isLeader());
-        electionMetrics.put("currentLeader", context.aeronConsensusEngine.getCurrentLeader());
-        metrics.put("electionMetrics", electionMetrics);
-        
-        // Replication metrics
-        Map<String, Object> replicationMetrics = new HashMap<>();
-        replicationMetrics.put("reachableValidators", context.aeronConsensusEngine.getReachableValidatorCount());
-        replicationMetrics.put("totalFollowers", context.aeronConsensusEngine.getAllFollowers().size());
-        metrics.put("replicationMetrics", replicationMetrics);
-        
-        // Commit metrics
-        Map<String, Object> commitMetrics = new HashMap<>();
-        commitMetrics.put("currentEpoch", context.aeronConsensusEngine.getCurrentEpoch());
-        commitMetrics.put("ethereumEpoch", context.aeronConsensusEngine.getCurrentEthereumEpoch());
-        metrics.put("commitMetrics", commitMetrics);
-        response.getWriter().write(JsonOutputUtil.toJson(metrics));
-    }
-
-    /**
-     * Handle GET /v1/aeron/node-status - Returns status of specific cluster node
-     * 
-     * Query params:
-     * - nodeId: Node ID (optional, defaults to self)
-     * - url: Node URL (optional, alternative to nodeId)
-     */
-    public void handleNodeStatus(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        if (context.aeronConsensusEngine == null) {
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, NOT_CONFIGURED);
-            return;
-        }
-
-        response.setContentType("application/json");
-        response.setStatus(HttpServletResponse.SC_OK);
-
-        String nodeIdParam = request.getParameter("nodeId");
-        String urlParam = request.getParameter("url");
-        
-        String targetUrl = context.selfUrl; // Default to self
-        if (urlParam != null && !urlParam.isEmpty()) {
-            targetUrl = urlParam;
-        } else if (nodeIdParam != null && !nodeIdParam.isEmpty()) {
-            // Find URL by node ID
-            int targetNodeId = Integer.parseInt(nodeIdParam);
-            String currentLeader = context.aeronConsensusEngine.getCurrentLeader();
-            if (currentLeader != null && getNodeIdFromUrl(currentLeader) == targetNodeId) {
-                targetUrl = currentLeader;
-            } else {
-                for (String followerUrl : context.aeronConsensusEngine.getAllFollowers()) {
-                    if (getNodeIdFromUrl(followerUrl) == targetNodeId) {
-                        targetUrl = followerUrl;
-                        break;
-                    }
-                }
-            }
-        }
-        
-        Map<String, Object> nodeStatus = new HashMap<>();
-        nodeStatus.put("nodeId", getNodeIdFromUrl(targetUrl));
-        nodeStatus.put("url", targetUrl);
-        nodeStatus.put("role", targetUrl.equals(context.aeronConsensusEngine.getCurrentLeader()) ? "LEADER" : "FOLLOWER");
-        nodeStatus.put("status", "ACTIVE");
-        nodeStatus.put("isSelf", targetUrl.equals(context.selfUrl));
-        
-        // Basic metrics
-        Map<String, Object> metrics = new HashMap<>();
-        metrics.put("reachableValidators", context.aeronConsensusEngine.getReachableValidatorCount());
-        nodeStatus.put("metrics", metrics);
-        response.getWriter().write(JsonOutputUtil.toJson(nodeStatus));
-    }
-
-    /**
-     * ✈️ AERON NATIVE: Handle GET /v1/aeron/leadership-history - Returns recent leadership rotations
-     * 
-     * This uses Aeron's onRoleChange() callback history to show when leaders rotated.
-     * 
-     * Query params:
-     * - limit: Number of entries to return (default: 10)
-     */
-    public void handleLeadershipHistory(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        if (context.aeronConsensusEngine == null) {
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, NOT_CONFIGURED);
-            return;
-        }
-
-        response.setContentType("application/json");
-        response.setStatus(HttpServletResponse.SC_OK);
-
-        // Parse limit parameter
-        int limit = 10; // Default
-        String limitParam = request.getParameter("limit");
-        if (limitParam != null && !limitParam.isEmpty()) {
-            try {
-                limit = Integer.parseInt(limitParam);
-                if (limit < 1) limit = 10;
-                if (limit > 100) limit = 100; // Cap at 100
-            } catch (NumberFormatException e) {
-                // Use default
-            }
-        }
-        
-        // ✈️ AERON NATIVE: Get leadership history from onRoleChange() callbacks
-        java.util.List<org.apache.jackrabbit.oak.segment.consensus.aeron.LeadershipChange> changes =
-            context.aeronConsensusEngine.getLeadershipHistory(limit);
-        
-        Map<String, Object> history = new HashMap<>();
-        history.put("contractVersion", "aeron.leadership-history.v2");
-        List<Map<String, Object>> entries = new ArrayList<>();
-        
-        for (org.apache.jackrabbit.oak.segment.consensus.aeron.LeadershipChange change : changes) {
-            Map<String, Object> entry = new HashMap<>();
-            entry.put("timestamp", change.timestamp);
-            entry.put("observedAtMs", change.timestamp);
-            entry.put("clusterTime", change.clusterTime);
-            entry.put("term", change.term);
-            entry.put("memberId", change.memberId);
-            entry.put("memberUrl", change.memberUrl);
-            entry.put("previousRole", change.previousRole != null ? change.previousRole.name() : "UNKNOWN");
-            entry.put("newRole", change.newRole.name());
-            entry.put("isLeaderRotation", change.newRole == io.aeron.cluster.service.Cluster.Role.LEADER && 
-                change.previousRole != io.aeron.cluster.service.Cluster.Role.LEADER);
-            entries.add(entry);
-        }
-        
-        history.put("history", entries);
-        history.put("totalEntries", entries.size());
-        history.put("limit", limit);
-        response.getWriter().write(JsonOutputUtil.toJson(history));
-    }
-
-    /**
      * Enrich self member with wallet address (fast, no network calls).
      * Peer wallet addresses are not included to keep API response fast (<100ms).
-     * Use /v1/aeron/node-status?url=<peer-url> to get peer wallet addresses if needed.
      */
     private void enrichSelfWalletAddress(List<Map<String, Object>> members) {
         // Only enrich self wallet address (fast, no network calls)
@@ -566,39 +417,21 @@ public class AeronApiHandler {
         }
     }
 
-    /**
-     * ✅ ADR 025: Handle GET /v1/aeron/replication-lag - Returns replication lag status
-     * 
-     * <p>Shows how far behind this follower is from the leader's log position.
-     * Useful for monitoring cluster health and detecting slow followers.
-     * 
-     * <p>Response includes:
-     * - role: Current role (LEADER/FOLLOWER)
-     * - myLogPosition: This node's log position
-     * - leaderLogPosition: Leader's log position
-     * - replicationLag: Number of messages behind leader
-     * - lagThreshold: Alert threshold (1000 messages)
-     * - measurementAvailable: Whether the leader position is known locally
-     * - measurementAgeMs: Age of the observed leader position
-     * - healthStatus: HEALTHY, LAGGING, or UNKNOWN
-     * - healthy: Whether measured lag is acceptable, or null when unavailable
-     */
-    public void handleReplicationLag(HttpServletResponse response) throws IOException {
-        if (context.aeronConsensusEngine == null) {
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, NOT_CONFIGURED);
-            return;
+    /** This member's last {@value #LEADERSHIP_HISTORY_LIMIT} role changes, newest first. */
+    private List<Map<String, Object>> leadershipHistory() {
+        List<Map<String, Object>> entries = new ArrayList<>();
+        for (LeadershipChange change : context.aeronConsensusEngine.getLeadershipHistory(LEADERSHIP_HISTORY_LIMIT)) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("observedAtMs", change.timestamp);
+            entry.put("clusterTime", change.clusterTime);
+            entry.put("term", change.term);
+            entry.put("memberId", change.memberId);
+            entry.put("memberUrl", change.memberUrl);
+            entry.put("previousRole", change.previousRole != null ? change.previousRole.name() : "UNKNOWN");
+            entry.put("newRole", change.newRole.name());
+            entries.add(entry);
         }
-        
-        Map<String, Object> lagStatus = context.aeronConsensusEngine.getReplicationLagStatus();
-        
-        if (lagStatus == null) {
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_NOT_FOUND,
-                "Replication lag not applicable (cluster not initialized)");
-            return;
-        }
-        
-        response.setContentType("application/json");
-        JsonOutputUtil.write(response, HttpServletResponse.SC_OK, lagStatus);
+        return entries;
     }
 
     /**

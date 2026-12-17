@@ -18,7 +18,6 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.api.PropertyState;
 import org.apache.jackrabbit.oak.api.Type;
-import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalStatus;
 import org.apache.jackrabbit.oak.segment.consensus.mount.RemoteMountStatus;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
@@ -142,7 +141,6 @@ public class ExplorerApiV1Handler {
 
                 Map<String, Object> queuePayload = new LinkedHashMap<>();
                 queuePayload.put("compact", compact);
-                queuePayload.put("raw", queue);
                 payload.put("queue", queuePayload);
             } else {
                 payload.put("queue", new LinkedHashMap<>());
@@ -163,39 +161,6 @@ public class ExplorerApiV1Handler {
         } catch (Exception e) {
             log.error("Failed explorer summary", e);
             ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Failed explorer summary: " + e.getMessage());
-        }
-    }
-
-    public void handleProposalById(HttpServletResponse response, String proposalId) throws IOException {
-        response.setContentType("application/json");
-        if (proposalId == null || proposalId.isEmpty()) {
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "proposalId is required");
-            return;
-        }
-        try {
-            ProposalStatus status = context.proposalQueueManager != null
-                ? context.proposalQueueManager.getProposalStatus(proposalId) : null;
-            Map<String, Object> applied = status == null ? ProposalQueryHandler.appliedStatus(context, proposalId) : null;
-            if (status == null && applied == null) {
-                if (context.proposalQueueManager == null) {
-                    ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Proposal queue not available");
-                } else {
-                    ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_NOT_FOUND, "Proposal not found");
-                }
-                return;
-            }
-
-            Map<String, Object> payload = explorerEnvelope();
-            if (status != null) {
-                ProposalQueryHandler.putStatusFields(payload, status, status.getConfirmedBlock());
-            } else {
-                payload.putAll(applied);
-            }
-
-            JsonOutputUtil.write(response, HttpServletResponse.SC_OK, payload);
-        } catch (Exception e) {
-            log.error("Failed explorer proposal lookup {}", proposalId, e);
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Failed explorer proposal lookup: " + e.getMessage());
         }
     }
 

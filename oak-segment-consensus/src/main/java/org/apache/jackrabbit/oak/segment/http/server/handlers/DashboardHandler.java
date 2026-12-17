@@ -176,47 +176,37 @@ public class DashboardHandler {
         List<Map<String, Object>> endpoints = new ArrayList<>();
         entry(endpoints, "local-diagnostic", "GET", "/v1/index", "Live validator surface manifest", "Discovery", null, null);
         entry(endpoints, "source", "GET", "/v1/config", "Configuration per PID: type, default, value, source and changed, plus JVM settings", "Configuration", OsgiConfigApiHandler.CONTRACT_VERSION, "/ops/v1/config");
-        entry(endpoints, "local-diagnostic", "GET", "/health", "Shallow health", "Health", null, "/ops/v1/health");
-        entry(endpoints, "local-diagnostic", "GET", "/health/local", "Local-only liveness", "Health", null, null);
-        entry(endpoints, "local-diagnostic", "GET", "/health/deep", "Deep dependency health", "Health", null, "/v1/ops/snapshots/runtime");
-        entry(endpoints, "local-diagnostic", "GET", "/health/cluster", "Cluster-only health", "Health", null, "/v1/ops/snapshots/health");
+        entry(endpoints, "local-diagnostic", "GET", "/health", "Public health: cluster verdict, role, quorum counts, blob store and head", "Health", null, "/ops/v1/health");
+        entry(endpoints, "local-diagnostic", "GET", "/health/local", "Public local liveness; the validators' peer reachability probe", "Health", null, null);
         entry(endpoints, "local-diagnostic", "GET", "/metrics", "Prometheus metrics", "Health", null, null);
 
         entry(endpoints, "source", "GET", "/v1/consensus/leader", "Canonical leader resolution", "Consensus", "consensus.leader.v1", "/ops/v1/cluster");
         entry(endpoints, "source", "GET", "/v1/consensus/status", "Consensus status", "Consensus", "consensus.status.v1", "/ops/v1/cluster");
         entry(endpoints, "internal", "POST", "/v1/propose-write", "Propose signed write", "Consensus", null, null);
         entry(endpoints, "internal", "POST", "/v1/propose-delete", "Propose signed delete", "Consensus", null, null);
-        entry(endpoints, "internal", "GET", "/v1/proposals/pending/count", "Pending proposal count", "Consensus", null, "/ops/v1/proposals");
         entry(endpoints, "source", "GET", "/v1/proposals/queue/stats", "Queue and finality counters", "Consensus", "ops.v1", "/ops/v1/proposals/queue/stats");
         entry(endpoints, "source", "GET", "/v1/proposals/release-flow", "Adaptive proposal release flow", "Consensus", "release-flow.v1", "/ops/v1/proposals/release-flow");
-        entry(endpoints, "internal", "GET", "/v1/proposals/{id}/status", "Proposal status by id (short-term: proposals this validator queued, until retention eviction)", "Consensus", null, null);
+        entry(endpoints, "source", "GET", "/v1/proposals/{id}/status", "Proposal status by id; after a leader change or queue eviction it answers from replicated state", "Consensus", null, "/ops/v1/explorer/proposals/{proposalId}");
         entry(endpoints, "source", "GET", "/v1/settlement/proposals/{proposalId}", "Basic settlement details by proposal id", "Settlement", "settlement.v1", "/ops/v1/settlement/proposals/{proposalId}");
         entry(endpoints, "source", "GET", "/v1/settlement/transactions/{transactionHash}", "Basic settlement details by transaction hash", "Settlement", "settlement.v1", "/ops/v1/settlement/transactions/{transactionHash}");
-        entry(endpoints, "internal", "GET", "/v1/head", "Head status", "Consensus", null, null);
 
         entry(endpoints, "source", "GET", "/v1/explorer/summary", "Explorer summary contract", "CRX/OC", "explorer.v1", "/ops/v1/explorer/summary");
-        entry(endpoints, "source", "GET", "/v1/explorer/proposals/{proposalId}", "Explorer proposal detail (short-term: proposals this validator queued, until retention eviction)", "CRX/OC", "explorer.v1", "/ops/v1/explorer/proposals/{proposalId}");
         entry(endpoints, "source", "GET", "/v1/explorer/wallets/{walletAddress}", "Explorer wallet detail", "CRX/OC", "explorer.v1", "/ops/v1/explorer/wallets/{walletAddress}");
         entry(endpoints, "source", "GET", "/v1/explorer/content/nav", "CRX/OC cluster-aware content navigation", "CRX/OC", "explorer.content.v1", "/ops/v1/explorer/content/nav");
         entry(endpoints, "source", "GET", "/v1/explorer/content/clusters/{clusterId}/tree", "CRX/OC cluster-scoped content tree browse", "CRX/OC", "explorer.content.v1", "/ops/v1/explorer/content/clusters/{clusterId}/tree");
         entry(endpoints, "source", "GET", "/v1/explorer/content/clusters/{clusterId}/node", "CRX/OC cluster-scoped node detail", "CRX/OC", "explorer.content.v1", "/ops/v1/explorer/content/clusters/{clusterId}/node");
         entry(endpoints, "source", "GET", "/v1/explorer/content/clusters/{clusterId}/provenance", "CRX/OC cluster-scoped provenance and authority facts", "CRX/OC", "explorer.content.v1", "/ops/v1/explorer/content/clusters/{clusterId}/provenance");
         entry(endpoints, "local-ui", "GET", "/explorer", "Validator-local CRX/OC read-only content explorer", "CRX/OC", null, LOCAL_UI_REPLACEMENT);
-        entry(endpoints, "local-diagnostic", "GET", "/api/explore?path=/", "Legacy CRX/OC local node tree browse API", "CRX/OC", null, "/ops/v1/explorer/content/*");
+        entry(endpoints, "local-diagnostic", "GET", "/api/explore?path=/", "Local node read API (SDK getNode, test tooling)", "CRX/OC", null, null);
         entry(endpoints, "source", "GET", "/v1/gc/status", "Segment and binary GC state", "Storage", "gc.status.v2", "/ops/v1/gc/status");
         entry(endpoints, "local-diagnostic", "GET", "/api/blob/{blobId}", "Blob stream by blob id", "Storage", null, null);
 
-        entry(endpoints, "internal", "GET", "/v1/wallets/stats", "Wallet usage and counts", "Wallets", null, null);
         entry(endpoints, "internal", "GET", "/v1/wallets/content?wallet=0x...", "Wallet content query", "Wallets", null, null);
         entry(endpoints, "internal", "POST|PUT", "/v1/register-client", "Register client", "Registration", null, null);
         entry(endpoints, "internal", "GET", "/v1/peers", "Peer list", "Registration", null, null);
         entry(endpoints, "source", "GET", "/v1/blockchain/config", "Blockchain mode config", "Configuration", "blockchain.config.v1", "/ops/v1/blockchain/config");
 
-        entry(endpoints, "local-diagnostic", "GET", "/v1/aeron/cluster-state", "Aeron cluster state", "Aeron", null, "/v1/ops/snapshots/cluster");
-        entry(endpoints, "local-diagnostic", "GET", "/v1/aeron/raft-metrics", "Raft metrics", "Aeron", null, "/v1/ops/snapshots/runtime");
-        entry(endpoints, "local-diagnostic", "GET", "/v1/aeron/node-status?nodeId=0", "Per-node status", "Aeron", null, "/v1/ops/snapshots/runtime");
-        entry(endpoints, "local-diagnostic", "GET", "/v1/aeron/leadership-history?limit=10", "Leadership history", "Aeron", null, "/ops/v1/events/recent");
-        entry(endpoints, "local-diagnostic", "GET", "/v1/aeron/replication-lag", "Replication lag", "Aeron", null, "/v1/ops/snapshots/replication");
+        entry(endpoints, "internal", "GET", "/v1/aeron/cluster-state", "Aeron cluster state, quorum and leadership history; read by peer validators", "Aeron", null, "/v1/ops/snapshots/cluster");
 
         entry(endpoints, "source", "GET", "/v1/ops/snapshots/health", "Ops health snapshot", "Ops Snapshots", "ops.v1", "/ops/v1/health");
         entry(endpoints, "source", "GET", "/v1/ops/snapshots/runtime", "Ops runtime snapshot", "Ops Snapshots", "ops.runtime.v1", "/ops/v1/runtime/*");
@@ -228,14 +218,12 @@ public class DashboardHandler {
 
         entry(endpoints, "source", "GET", "/v1/events/recent?limit=50", "Recent events", "Events", "events.recent.v1", "/ops/v1/events/recent");
         entry(endpoints, "source", "GET", "/v1/events/stats", "Event stats", "Events", "events.stats.v1", "/ops/v1/events/stats");
-        entry(endpoints, "local-diagnostic", "GET", "/v1/events/stream", "Event stream (SSE)", "Events", null, "/ops/v1/events/*");
-        entry(endpoints, "local-diagnostic", "GET", "/v1/ops/events/stream", "Ops event stream (SSE)", "Events", null, "/ops/v1/events/*");
+        entry(endpoints, "local-diagnostic", "GET", "/v1/events/stream", "Event stream (SSE); ?format=ops for the ops.v1 event format", "Events", null, "/ops/v1/events/*");
 
         entry(endpoints, "internal", "GET", "/v1/binary/download-url/{blobId}?ttl=300", "Issue a signed, expiring download URL", "Binary", null, null);
 
         entry(endpoints, "local-ui", "GET", "/api-browser", "Validator-local diagnostic API browser", "UI", null, LOCAL_UI_REPLACEMENT);
         entry(endpoints, "local-ui", "GET", "/console/configMgr", "Read-only configuration manager (every PID, its values and their sources)", "Configuration", null, LOCAL_UI_REPLACEMENT);
-        entry(endpoints, "local-ui", "GET", "/dashboard", "Control-plane landing page", "UI", null, LOCAL_UI_REPLACEMENT);
         entry(endpoints, "local-ui", "GET", "/", "Control-plane landing page", "UI", null, LOCAL_UI_REPLACEMENT);
 
         entry(endpoints, "internal", "GET", "/v1/federation", "Committed charter and directory with this member's federation status", "Federation", null, null);

@@ -158,18 +158,12 @@ public class RequestRouter implements AutoCloseable {
         OsgiConfigApiHandler osgiConfigApiHandler = new OsgiConfigApiHandler();
         context.setEventBroadcaster(eventBroadcaster); // Make available to other components
 
-        // Health checks: public (monitoring/load balancers), no rate limit, auth or quarantine gate
+        // The only public routes: load balancers and the validators' peer probe; no rate limit, auth or quarantine gate
         publicGet("/health", (req, res, path) -> healthHandler.handleHealth(res));
         publicGet("/health/local", (req, res, path) -> healthHandler.handleLocalHealth(res));
-        publicGet("/health/deep", (req, res, path) -> healthHandler.handleDeepHealth(res));
-        publicGet("/health/cluster", (req, res, path) -> healthHandler.handleClusterHealth(res));
-        publicGet("/v1/ops/snapshots/health", (req, res, path) -> healthHandler.handleGetOpsHealthSnapshot(res));
-        publicGet("/v1/ops/snapshots/runtime", (req, res, path) -> healthHandler.handleGetOpsRuntimeSnapshot(res));
-        publicGet("/v1/ops/snapshots/storage", (req, res, path) -> healthHandler.handleGetOpsStorageSnapshot(res));
 
         // Dashboard and UI
         get("/", (req, res, path) -> dashboardHandler.handleDashboard(res));
-        get("/dashboard", (req, res, path) -> dashboardHandler.handleDashboard(res));
         get("/explorer", (req, res, path) -> dashboardHandler.handleExplorerUI(res));
         get("/api-browser", (req, res, path) -> dashboardHandler.handleApiBrowserUI(res));
         get(CONFIG_CONSOLE_PATH, (req, res, path) -> dashboardHandler.handleConfigConsole(res));
@@ -211,8 +205,13 @@ public class RequestRouter implements AutoCloseable {
             explorerApiHandler.handleBlobStream(req, res, path.substring("/api/blob/".length())));
 
         // SSE Event Streaming API (ADR 036)
-        get("/v1/ops/events/stream", (req, res, path) -> eventStreamHandler.handleOpsEventStream(req, res));
-        get("/v1/events/stream", (req, res, path) -> eventStreamHandler.handleEventStream(req, res));
+        get("/v1/events/stream", (req, res, path) -> {
+            if ("ops".equals(req.getParameter("format"))) {
+                eventStreamHandler.handleOpsEventStream(req, res);
+            } else {
+                eventStreamHandler.handleEventStream(req, res);
+            }
+        });
         get("/v1/events/recent", (req, res, path) -> eventStreamHandler.handleRecentEvents(req, res));
         get("/v1/events/stats", (req, res, path) -> eventStreamHandler.handleStats(req, res));
 
@@ -220,8 +219,6 @@ public class RequestRouter implements AutoCloseable {
 
         // Explorer v1
         get("/v1/explorer/summary", (req, res, path) -> explorerApiV1Handler.handleSummary(res));
-        prefix("GET", "/v1/explorer/proposals/", (req, res, path) ->
-            explorerApiV1Handler.handleProposalById(res, path.substring("/v1/explorer/proposals/".length())));
         prefix("GET", "/v1/explorer/wallets/", (req, res, path) ->
             explorerApiV1Handler.handleWalletByAddress(res, path.substring("/v1/explorer/wallets/".length())));
         get("/v1/explorer/content/nav", (req, res, path) -> explorerApiV1Handler.handleContentNav(res));
@@ -237,7 +234,6 @@ public class RequestRouter implements AutoCloseable {
         prefix("GET", "/v1/binary/download-url/", (req, res, path) ->
             handleDownloadUrl(req, res, path.substring("/v1/binary/download-url/".length())));
 
-        get("/v1/head", (req, res, path) -> healthHandler.handleHead(res));
         get("/v1/federation", (req, res, path) -> handleFederation(res));
         get("/v1/gc/status", (req, res, path) -> {
             res.setContentType("application/json");
@@ -250,7 +246,6 @@ public class RequestRouter implements AutoCloseable {
         get("/v1/consensus/leader", (req, res, path) -> consensusStatusHandler.handleGetConsensusLeader(
             "true".equals(req.getParameter(LeaderDiscoveryService.LOCAL_ONLY_PARAM)), res));
 
-        get("/v1/wallets/stats", (req, res, path) -> walletQueryHandler.handleWalletStats(req, res));
         get("/v1/wallets/content", (req, res, path) -> walletQueryHandler.handleWalletContent(req, res));
 
         prefix("GET", "/v1/ops/operations/", (req, res, path) -> proposalQueryHandler.handleGetOperationStatus(req, res));
@@ -259,6 +254,9 @@ public class RequestRouter implements AutoCloseable {
             proposalQueryHandler.handleGetSettlementByProposalId(req, res));
         prefix("GET", "/v1/settlement/transactions/", (req, res, path) ->
             proposalQueryHandler.handleGetSettlementByTransactionHash(req, res));
+        get("/v1/ops/snapshots/health", (req, res, path) -> healthHandler.handleGetOpsHealthSnapshot(res));
+        get("/v1/ops/snapshots/runtime", (req, res, path) -> healthHandler.handleGetOpsRuntimeSnapshot(res));
+        get("/v1/ops/snapshots/storage", (req, res, path) -> healthHandler.handleGetOpsStorageSnapshot(res));
         get("/v1/ops/snapshots/cluster", (req, res, path) -> aeronApiHandler.handleGetOpsClusterSnapshot(res));
         get("/v1/ops/snapshots/replication", (req, res, path) -> aeronApiHandler.handleGetOpsReplicationSnapshot(res));
         prefix("GET", "/v1/proposals/", (req, res, path) -> {
@@ -268,7 +266,6 @@ public class RequestRouter implements AutoCloseable {
                 sendNotFound(req, res, path);
             }
         });
-        get("/v1/proposals/pending/count", (req, res, path) -> proposalQueryHandler.handleGetPendingCount(res));
         get("/v1/proposals/queue/stats", (req, res, path) -> proposalQueryHandler.handleGetQueueStats(res));
         get("/v1/proposals/release-flow", (req, res, path) -> proposalQueryHandler.handleGetProposalReleaseFlow(res));
 
@@ -277,12 +274,8 @@ public class RequestRouter implements AutoCloseable {
         get("/v1/peers", (req, res, path) -> peerDiscoveryHandler.handlePeerList(res));
         get("/v1/blockchain/config", (req, res, path) -> new BlockchainConfigApiHandler(context).handle(res));
 
-        // Aeron Cluster-specific endpoints (ADR 025: replication lag)
+        // Validator to validator: leader log position (ADR 025), leader discovery fallback, member identities
         get("/v1/aeron/cluster-state", (req, res, path) -> aeronApiHandler.handleClusterState(res));
-        get("/v1/aeron/raft-metrics", (req, res, path) -> aeronApiHandler.handleRaftMetrics(res));
-        get("/v1/aeron/node-status", (req, res, path) -> aeronApiHandler.handleNodeStatus(req, res));
-        get("/v1/aeron/leadership-history", (req, res, path) -> aeronApiHandler.handleLeadershipHistory(req, res));
-        get("/v1/aeron/replication-lag", (req, res, path) -> aeronApiHandler.handleReplicationLag(res));
     }
 
     private void publicGet(String path, Handler handler) {

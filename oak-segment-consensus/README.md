@@ -122,7 +122,7 @@ With no member list, the validator forms a one-member cluster, elects itself
 leader, and writes genesis within a few seconds. Logs go to `run/logs/validator.log`.
 
 ```sh
-curl -s localhost:8090/health/cluster    # "status":"UP", "hasQuorum":true
+curl -s localhost:8090/health            # "status":"UP", "clusterHealthy":true
 curl -s -H "Authorization: $OAK_VALIDATOR_AUTH_TOKEN" localhost:8090/v1/consensus/status
 curl -s -H "Authorization: $OAK_VALIDATOR_AUTH_TOKEN" localhost:8090/v1/config   # every setting and its source
 ```
@@ -369,8 +369,9 @@ See the repository [security policy](../SECURITY.md).
 | Route | |
 |---|---|
 | `GET /v1/index` | Live list of every route this validator serves. |
-| `GET /health`, `/health/local`, `/health/cluster`, `/health/deep` | Liveness and cluster health observations. |
-| `GET /v1/consensus/status`, `/v1/consensus/leader`, `/v1/aeron/cluster-state` | Role, leader and Aeron cluster state. |
+| `GET /health`, `/health/local` | The only routes served without a token: cluster verdict for load balancers, and local liveness for the validators' peer probe. |
+| `GET /v1/ops/snapshots/{health,runtime,storage,cluster,replication,queue}` | Cached operator snapshots (health with quorum and sharding, runtime, storage, cluster, replication lag, queue). |
+| `GET /v1/consensus/status`, `/v1/consensus/leader`, `/v1/aeron/cluster-state` | Role, leader and Aeron cluster state with quorum and recent leadership changes. |
 | `POST /v1/propose-write`, `/v1/propose-delete` | Submit signed operations; returns `202`, a `307` redirect to the leader, or `409` `duplicate_proposal` for a `proposalId` already applied or in flight. |
 | `GET /v1/ops/operations/{id}` | Operation state through to `COMMITTED`, `FAILED` or `TIMED_OUT`; an applied proposal is reported `COMMITTED` from replicated state by any validator. |
 | `GET /v1/wallets/content?wallet=…`, `/v1/explorer/*` | Read and browse repository content. |
@@ -491,8 +492,7 @@ there is nothing to agree on.
   (`retainedGenerations`, `tailIntervalMs`, `fullIntervalMs`, `readerWindowMs`).
   A mount refreshes far more often (federation `poll.ms`), and a read that
   still hits a removed segment answers `503 mount_stale` and refreshes.
-- **Status.** `GET /v1/gc/status` returns `{"segment": …, "binary": …}`; the
-  same object is the `gc` block of `/health` and `/health/deep`. `segment` holds
+- **Status.** `GET /v1/gc/status` returns `{"segment": …, "binary": …}`. `segment` holds
   the settings, the member index, count and offset, the head's GC generation
   (`full`, `generation`, `compacted`), Oak's current phase (`oakStatus`), the run
   in progress, the last tail and full run (start and finish times, `completed`,

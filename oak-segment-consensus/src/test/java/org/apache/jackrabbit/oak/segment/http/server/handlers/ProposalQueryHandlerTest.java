@@ -391,26 +391,6 @@ public class ProposalQueryHandlerTest {
     }
 
     @Test
-    public void testGetPendingCountReturnsCurrentCount() throws Exception {
-        when(queueManager.getPendingCount()).thenReturn(7);
-
-        handler.handleGetPendingCount(response);
-
-        verify(response).setStatus(HttpServletResponse.SC_OK);
-        assertTrue(body.toString().contains("\"pendingCount\":7"));
-    }
-
-    @Test
-    public void testGetPendingCountReturnsServerErrorWhenQueueFails() throws Exception {
-        when(queueManager.getPendingCount()).thenThrow(new IllegalStateException("broken counter"));
-
-        handler.handleGetPendingCount(response);
-
-        verify(response).setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-        assertTrue(body.toString().contains("\"error\":\"Error: broken counter\""));
-    }
-
-    @Test
     public void testGetQueueStatsReturnsQueuePayload() throws Exception {
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("pendingCount", 3);

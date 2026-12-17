@@ -230,7 +230,7 @@ public class RequestRouterTest {
     public void testDashboardRouteRendersLandingPage() throws Exception {
         withRoutingProperties(true, () -> {
             RequestRouter router = new RequestRouter(newContext());
-            HttpServletRequest request = request("GET", "/dashboard");
+            HttpServletRequest request = request("GET", "/");
             HttpServletResponse response = responseWithBody();
 
             router.route(request, response);
@@ -309,12 +309,54 @@ public class RequestRouterTest {
             verify(response).setStatus(HttpServletResponse.SC_OK);
             String json = body.toString();
             assertTrue(json.contains("\"contractVersion\":\"index.v1\""));
-            assertTrue(json, json.contains("\"path\":\"/health\",\"description\":\"Shallow health\",\"category\":\"Health\","
+            assertTrue(json, json.contains("\"path\":\"/health\",\"description\":\"Public health: cluster verdict, role, quorum counts, blob store and head\",\"category\":\"Health\","
                 + "\"surfaceClass\":\"local-diagnostic\",\"upstreamAllowed\":false,\"replacement\":\"/ops/v1/health\",\"auth\":\"none\""));
             assertTrue(json, json.contains("\"path\":\"/v1/index\",\"description\":\"Live validator surface manifest\",\"category\":\"Discovery\","
                 + "\"surfaceClass\":\"local-diagnostic\",\"upstreamAllowed\":false,\"replacement\":null,\"auth\":\"token\""));
             assertTrue(json, json.contains("\"path\":\"/segments/{segmentId}\""));
             assertFalse(json, json.contains("\"surfaceClass\":\"undocumented\""));
+        });
+    }
+
+    @Test
+    public void testRemovedRoutesAnswerNotFound() throws Exception {
+        withRoutingProperties(true, () -> {
+            RequestRouter router = new RequestRouter(newContext());
+            for (String path : List.of("/v1/aeron/raft-metrics", "/v1/aeron/node-status", "/v1/aeron/leadership-history",
+                    "/v1/aeron/replication-lag", "/health/deep", "/health/cluster", "/v1/head",
+                    "/v1/proposals/pending/count", "/v1/wallets/stats", "/v1/ops/events/stream")) {
+                HttpServletResponse response = responseWithBody();
+                router.route(request("GET", path), response);
+                verify(response).setStatus(HttpServletResponse.SC_NOT_FOUND);
+            }
+            HttpServletResponse dashboard = responseWithBody();
+            router.route(request("GET", "/dashboard"), dashboard);
+            verify(dashboard).sendError(HttpServletResponse.SC_NOT_FOUND);
+            HttpServletResponse explorerProposal = responseWithBody();
+            router.route(request("GET", "/v1/explorer/proposals/0xabc"), explorerProposal);
+            verify(explorerProposal).setStatus(HttpServletResponse.SC_NOT_FOUND);
+        });
+    }
+
+    @Test
+    public void testOnlyHealthAndLocalHealthAreServedWithoutAToken() throws Exception {
+        withRoutingProperties(true, () -> {
+            config.set(TokenAuthTuningConfig.class, "auth.token", "secret-token");
+            RequestRouter router = new RequestRouter(newContext());
+            for (String path : List.of("/health", "/health/local")) {
+                HttpServletResponse response = responseWithBody();
+                router.route(request("GET", path), response);
+                verify(response, never()).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            }
+            for (String path : List.of("/v1/ops/snapshots/health", "/v1/ops/snapshots/runtime",
+                    "/v1/ops/snapshots/storage")) {
+                HttpServletResponse response = responseWithBody();
+                router.route(request("GET", path), response);
+                verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            }
+            assertEquals(List.of(new RequestRouter.Route("GET", "/health", false, true),
+                    new RequestRouter.Route("GET", "/health/local", false, true)),
+                router.declaredRoutes().stream().filter(RequestRouter.Route::isPublic).toList());
         });
     }
 
@@ -408,31 +450,6 @@ public class RequestRouterTest {
 
                 verify(response).setStatus(HttpServletResponse.SC_NOT_FOUND);
             }
-        });
-    }
-
-    @Test
-    public void testClusterHealthRouteReturnsClusterMetrics() throws Exception {
-        withRoutingProperties(true, () -> {
-            ServerContext context = newContext();
-            AeronConsensusEngine engine = baseEngine();
-            when(engine.isClusterHealthy()).thenReturn(true);
-            when(engine.getReachableValidatorCount()).thenReturn(2);
-            when(engine.getTotalMemberCount()).thenReturn(3);
-            when(engine.getQuorumSize()).thenReturn(2);
-            when(engine.hasQuorum()).thenReturn(true);
-            when(engine.getCurrentLeader()).thenReturn("http://validator-2:8090");
-            context.aeronConsensusEngine = engine;
-            RequestRouter router = new RequestRouter(context);
-            HttpServletRequest request = request("GET", "/health/cluster");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"status\":\"UP\""));
-            assertTrue(body.toString().contains("\"reachableCount\":2"));
-            assertTrue(body.toString().contains("\"hasQuorum\":true"));
         });
     }
 
@@ -620,38 +637,6 @@ public class RequestRouterTest {
     }
 
     @Test
-    public void testExplorerProposalRouteReturnsProposalPayload() throws Exception {
-        withRoutingProperties(true, () -> {
-            ServerContext context = newContext();
-            ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
-            ProposalStatus status = new ProposalStatus(
-                "proposal-1",
-                ProposalState.VERIFIED,
-                "0xtx",
-                123L,
-                88L,
-                null,
-                DurabilityState.PENDING,
-                456L,
-                null,
-                "head-2"
-            );
-            when(queueManager.getProposalStatus("proposal-1")).thenReturn(status);
-            context.proposalQueueManager = queueManager;
-
-            RequestRouter router = new RequestRouter(context);
-            HttpServletRequest request = request("GET", "/v1/explorer/proposals/proposal-1");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"proposalId\":\"proposal-1\""));
-            assertTrue(body.toString().contains("\"state\":\"VERIFIED\""));
-        });
-    }
-
-    @Test
     public void testExplorerWalletRouteReturnsWalletMetadata() throws Exception {
         withRoutingProperties(true, () -> {
             Path storeDirectory = Files.createTempDirectory("router-explorer-wallet");
@@ -749,30 +734,6 @@ public class RequestRouterTest {
                 verify(response).setStatus(HttpServletResponse.SC_OK);
                 assertTrue(body.toString().contains("\"path\":\"/content/doc\""));
                 assertTrue(body.toString().contains("\"children\":[\"child-a\"]"));
-            } finally {
-                deleteRecursively(storeDirectory);
-            }
-        });
-    }
-
-    @Test
-    public void testWalletStatsRouteReturnsWalletPayload() throws Exception {
-        withRoutingProperties(true, () -> {
-            Path storeDirectory = Files.createTempDirectory("router-wallet-stats");
-            try {
-                String wallet = "0x1234567890abcdef1234567890abcdef12345678";
-                MemoryNodeStore nodeStore = new MemoryNodeStore();
-                seedWallet(nodeStore, wallet);
-                ServerContext context = newContext(nodeStore, storeDirectory);
-                RequestRouter router = new RequestRouter(context);
-                HttpServletRequest request = request("GET", "/v1/wallets/stats");
-                when(request.getParameter("wallet")).thenReturn(wallet);
-                HttpServletResponse response = responseWithBody();
-
-                router.route(request, response);
-
-                assertTrue(body.toString().contains("\"wallet\":\"" + wallet + "\""));
-                assertTrue(body.toString().contains("\"contentCount\":2"));
             } finally {
                 deleteRecursively(storeDirectory);
             }
@@ -923,7 +884,8 @@ public class RequestRouterTest {
                 .timestamp(100L)
                 .message("leader switched")
                 .build());
-            HttpServletRequest request = request("GET", "/v1/ops/events/stream");
+            HttpServletRequest request = request("GET", "/v1/events/stream");
+            when(request.getParameter("format")).thenReturn("ops");
             AsyncContext asyncContext = mock(AsyncContext.class);
             when(request.startAsync()).thenReturn(asyncContext);
             when(request.getHeader("Last-Event-ID")).thenReturn("9");
@@ -1014,28 +976,6 @@ public class RequestRouterTest {
     }
 
     @Test
-    public void testAeronReplicationLagRouteReturnsLagPayload() throws Exception {
-        withRoutingProperties(true, () -> {
-            ServerContext context = newContext();
-            AeronConsensusEngine engine = baseEngine();
-            Map<String, Object> lagStatus = new HashMap<>();
-            lagStatus.put("healthy", true);
-            lagStatus.put("replicationLag", 4);
-            when(engine.getReplicationLagStatus()).thenReturn(lagStatus);
-            context.aeronConsensusEngine = engine;
-            RequestRouter router = new RequestRouter(context);
-            HttpServletRequest request = request("GET", "/v1/aeron/replication-lag");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"replicationLag\":4"));
-            assertTrue(body.toString().contains("\"healthy\":true"));
-        });
-    }
-
-    @Test
     public void testOpsClusterSnapshotRouteReturnsOpsEnvelope() throws Exception {
         withRoutingProperties(true, () -> {
             ServerContext context = newContext();
@@ -1083,7 +1023,7 @@ public class RequestRouterTest {
         withRoutingProperties(true, () -> {
             config.set(TokenAuthTuningConfig.class, "auth.token", "secret-token");
             RequestRouter router = new RequestRouter(newContext());
-            HttpServletRequest request = request("GET", "/dashboard");
+            HttpServletRequest request = request("GET", "/");
             HttpServletResponse response = responseWithBody();
 
             router.route(request, response);
@@ -1143,30 +1083,6 @@ public class RequestRouterTest {
         config.set(RateLimiterTuningConfig.class, "requests.per.second", 1);
         config.set(RateLimiterTuningConfig.class, "burst.size", 1);
         config.set(RateLimiterTuningConfig.class, "global.rps", 100);
-    }
-
-    @Test
-    public void testHeadRouteUsesAeronHeadValuesWhenAvailable() throws Exception {
-        withRoutingProperties(true, () -> {
-            ServerContext context = newContextWithHead("file-head");
-            AeronConsensusEngine engine = mock(AeronConsensusEngine.class);
-            when(engine.getLatestHead()).thenReturn("latest-aeron-head");
-            when(engine.getCommittedHead()).thenReturn("committed-aeron-head");
-            when(engine.getLatestEpochSeen()).thenReturn(12);
-            when(engine.getLastCommittedEpoch()).thenReturn(11);
-            context.aeronConsensusEngine = engine;
-            RequestRouter router = new RequestRouter(context);
-            HttpServletRequest request = request("GET", "/v1/head");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"latestHead\":\"latest-aeron-head\""));
-            assertTrue(body.toString().contains("\"committedHead\":\"committed-aeron-head\""));
-            assertTrue(body.toString().contains("\"latestEpochSeen\":12"));
-            assertTrue(body.toString().contains("\"committedEpoch\":11"));
-        });
     }
 
     @Test
@@ -1271,52 +1187,6 @@ public class RequestRouterTest {
             verify(response).setStatus(HttpServletResponse.SC_OK);
             assertTrue(body.toString(), body.toString().contains("\"gc\":{\"enabled\":true,\"retainedGenerations\":3,"
                 + "\"tailIntervalMs\":3600000,\"fullIntervalMs\":86400000,\"readerWindowMs\":7200000}"));
-        });
-    }
-
-    @Test
-    public void testHeadRouteFallsBackToFileStoreHeadWhenAeronStateMissing() throws Exception {
-        withRoutingProperties(true, () -> {
-            ServerContext context = newContextWithHead("fallback-file-head");
-            AeronConsensusEngine engine = mock(AeronConsensusEngine.class);
-            when(engine.getLatestHead()).thenReturn(null);
-            when(engine.getCommittedHead()).thenReturn("");
-            when(engine.getLatestEpochSeen()).thenReturn(-1);
-            when(engine.getLastCommittedEpoch()).thenReturn(-1);
-            context.aeronConsensusEngine = engine;
-            RequestRouter router = new RequestRouter(context);
-            HttpServletRequest request = request("GET", "/v1/head");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"latestHead\":\"fallback-file-head\""));
-            assertTrue(body.toString().contains("\"committedHead\":null"));
-        });
-    }
-
-    @Test
-    public void testHeadRouteDoesNotPromoteLatestAeronHeadToCommitted() throws Exception {
-        withRoutingProperties(true, () -> {
-            ServerContext context = newContextWithHead("file-head");
-            AeronConsensusEngine engine = mock(AeronConsensusEngine.class);
-            when(engine.getLatestHead()).thenReturn("latest-aeron-head");
-            when(engine.getCommittedHead()).thenReturn(null);
-            when(engine.getLatestEpochSeen()).thenReturn(12);
-            when(engine.getLastCommittedEpoch()).thenReturn(-1);
-            context.aeronConsensusEngine = engine;
-            RequestRouter router = new RequestRouter(context);
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request("GET", "/v1/head"), response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"latestHead\":\"latest-aeron-head\""));
-            assertTrue(body.toString().contains("\"committedHead\":null"));
-            assertFalse(body.toString().contains("\"committedHead\":\"latest-aeron-head\""));
-            assertTrue(body.toString().contains("\"latestEpochSeen\":12"));
-            assertFalse(body.toString().contains("\"committedEpoch\""));
         });
     }
 
@@ -1644,25 +1514,6 @@ public class RequestRouterTest {
     }
 
     @Test
-    public void testPendingCountRouteReturnsQueueCount() throws Exception {
-        withRoutingProperties(true, () -> {
-            ServerContext context = newContext();
-            ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
-            when(queueManager.getPendingCount()).thenReturn(7);
-            context.proposalQueueManager = queueManager;
-
-            RequestRouter router = new RequestRouter(context);
-            HttpServletRequest request = request("GET", "/v1/proposals/pending/count");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"pendingCount\":7"));
-        });
-    }
-
-    @Test
     public void testQueueStatsRouteReturnsStatsPayload() throws Exception {
         withRoutingProperties(true, () -> {
             ServerContext context = newContext();
@@ -1741,84 +1592,6 @@ public class RequestRouterTest {
             verify(response).setStatus(HttpServletResponse.SC_OK);
             assertTrue(body.toString().contains("\"contractVersion\":\"ops.v1\""));
             assertTrue(body.toString().contains("\"replicationLag\":4"));
-        });
-    }
-
-    @Test
-    public void testAeronRaftMetricsRouteReturnsPayload() throws Exception {
-        withRoutingProperties(true, () -> {
-            ServerContext context = newContext();
-            AeronConsensusEngine engine = baseEngine();
-            when(engine.getCurrentTerm()).thenReturn(8);
-            when(engine.isLeader()).thenReturn(true);
-            when(engine.getCurrentLeader()).thenReturn("http://validator-1:8090");
-            when(engine.getAllFollowers()).thenReturn(Arrays.asList("http://validator-1:8090", "http://validator-3:8090"));
-            when(engine.getCurrentEpoch()).thenReturn(21);
-            when(engine.getCurrentEthereumEpoch()).thenReturn(34);
-            context.aeronConsensusEngine = engine;
-
-            RequestRouter router = new RequestRouter(context);
-            HttpServletRequest request = request("GET", "/v1/aeron/raft-metrics");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"currentTerm\":8"));
-            assertTrue(body.toString().contains("\"ethereumEpoch\":34"));
-        });
-    }
-
-    @Test
-    public void testAeronNodeStatusRouteReturnsLeaderPayload() throws Exception {
-        withRoutingProperties(true, () -> {
-            ServerContext context = newContext();
-            AeronConsensusEngine engine = baseEngine();
-            when(engine.getCurrentLeader()).thenReturn("http://validator-1:8090");
-            when(engine.getAllFollowers()).thenReturn(Arrays.asList("http://validator-1:8090", "http://validator-3:8090"));
-            context.aeronConsensusEngine = engine;
-
-            RequestRouter router = new RequestRouter(context);
-            HttpServletRequest request = request("GET", "/v1/aeron/node-status");
-            when(request.getParameter("nodeId")).thenReturn("1");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"nodeId\":1"));
-            assertTrue(body.toString().contains("\"role\":\"LEADER\""));
-        });
-    }
-
-    @Test
-    public void testAeronLeadershipHistoryRouteReturnsHistoryPayload() throws Exception {
-        withRoutingProperties(true, () -> {
-            ServerContext context = newContext();
-            AeronConsensusEngine engine = baseEngine();
-            when(engine.getLeadershipHistory(100)).thenReturn(Arrays.asList(
-                new LeadershipChange(
-                    1234L,
-                    -1L,
-                    Cluster.Role.LEADER,
-                    Cluster.Role.FOLLOWER,
-                    7,
-                    2,
-                    "http://validator-2:8090"
-                )
-            ));
-            context.aeronConsensusEngine = engine;
-
-            RequestRouter router = new RequestRouter(context);
-            HttpServletRequest request = request("GET", "/v1/aeron/leadership-history");
-            when(request.getParameter("limit")).thenReturn("500");
-            HttpServletResponse response = responseWithBody();
-
-            router.route(request, response);
-
-            verify(response).setStatus(HttpServletResponse.SC_OK);
-            assertTrue(body.toString().contains("\"limit\":100"));
-            assertTrue(body.toString().contains("\"memberUrl\":\"http://validator-2:8090\""));
         });
     }
 
