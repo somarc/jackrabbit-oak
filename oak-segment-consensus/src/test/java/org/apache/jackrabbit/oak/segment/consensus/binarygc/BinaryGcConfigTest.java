@@ -16,10 +16,12 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.binarygc;
 
-import org.junit.After;
+import org.apache.jackrabbit.oak.segment.consensus.config.ConfigProxy;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.junit.Rule;
 import org.junit.Test;
 
-import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -28,13 +30,8 @@ import static org.junit.Assert.assertTrue;
 
 public class BinaryGcConfigTest {
 
-    private static final List<String> PROPERTIES = List.of(BinaryGcConfig.ENABLED, BinaryGcConfig.INTERVAL_MS,
-        BinaryGcConfig.GRACE_MS, BinaryGcConfig.DELETE_DELAY_MS);
-
-    @After
-    public void clear() {
-        PROPERTIES.forEach(System::clearProperty);
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void binaryGcIsOnByDefaultWithDailyMarksAndADayOfGrace() {
@@ -47,25 +44,24 @@ public class BinaryGcConfigTest {
 
     @Test
     public void settingsAreReadAndMalformedValuesFailStartup() {
-        System.setProperty(BinaryGcConfig.ENABLED, " FALSE ");
-        System.setProperty(BinaryGcConfig.INTERVAL_MS, "1000");
-        System.setProperty(BinaryGcConfig.GRACE_MS, "0");
-        System.setProperty(BinaryGcConfig.DELETE_DELAY_MS, "5");
-        BinaryGcConfig config = BinaryGcConfig.fromRuntime();
-        assertFalse(config.enabled());
-        assertEquals(1000L, config.intervalMs());
-        assertEquals(0L, config.graceMs());
-        assertEquals(5L, config.deleteDelayMs());
+        config.set(BinaryGcTuningConfig.class, "enabled", " FALSE ");
+        config.set(BinaryGcTuningConfig.class, "interval.ms", "1000");
+        config.set(BinaryGcTuningConfig.class, "grace.ms", "0");
+        config.set(BinaryGcTuningConfig.class, "delete.delay.ms", "5");
+        BinaryGcConfig binaryGc = BinaryGcConfig.fromRuntime();
+        assertFalse(binaryGc.enabled());
+        assertEquals(1000L, binaryGc.intervalMs());
+        assertEquals(0L, binaryGc.graceMs());
+        assertEquals(5L, binaryGc.deleteDelayMs());
 
-        System.setProperty(BinaryGcConfig.ENABLED, "yes");
-        assertThrows(IllegalArgumentException.class, BinaryGcConfig::fromRuntime);
-        System.setProperty(BinaryGcConfig.ENABLED, "true");
-        System.setProperty(BinaryGcConfig.INTERVAL_MS, "daily");
-        assertThrows(IllegalArgumentException.class, BinaryGcConfig::fromRuntime);
-        System.setProperty(BinaryGcConfig.INTERVAL_MS, "0");
-        assertThrows(IllegalArgumentException.class, BinaryGcConfig::fromRuntime);
-        System.setProperty(BinaryGcConfig.INTERVAL_MS, "10");
-        System.setProperty(BinaryGcConfig.GRACE_MS, "-1");
-        assertThrows(IllegalArgumentException.class, BinaryGcConfig::fromRuntime);
+        assertThrows(IllegalArgumentException.class, () -> tuning(Map.of("enabled", "yes")));
+        assertThrows(IllegalArgumentException.class, () -> tuning(Map.of("interval.ms", "daily")));
+        assertThrows(IllegalArgumentException.class, () -> BinaryGcConfig.from(tuning(Map.of("interval.ms", 0))));
+        assertThrows(IllegalArgumentException.class,
+            () -> BinaryGcConfig.from(tuning(Map.of("interval.ms", 10, "grace.ms", -1))));
+    }
+
+    private static BinaryGcTuningConfig tuning(Map<String, ?> properties) {
+        return ConfigProxy.of(BinaryGcTuningConfig.class, properties);
     }
 }

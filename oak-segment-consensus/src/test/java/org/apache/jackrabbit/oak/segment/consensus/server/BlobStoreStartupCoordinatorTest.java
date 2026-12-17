@@ -26,9 +26,10 @@ import java.util.Random;
 import org.apache.jackrabbit.oak.blob.cloud.s3.S3Constants;
 import org.apache.jackrabbit.oak.blob.cloud.s3.S3DataStore;
 import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.apache.jackrabbit.oak.spi.blob.data.DataStoreException;
-import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -42,37 +43,23 @@ import static org.junit.Assert.fail;
 
 public class BlobStoreStartupCoordinatorTest {
 
-    private static final String[] PROPS = {
-        "oak.blob.backend",
-        "oak.blob.file.path",
-        "oak.blob.aws.bucket",
-        "oak.blob.aws.region",
-        "oak.blob.aws.endpoint",
-        "oak.blob.aws.access-key-id",
-        "oak.blob.aws.secret-access-key",
-    };
-
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
 
     private final BlobStoreStartupCoordinator coordinator = new BlobStoreStartupCoordinator();
 
-    @After
-    public void tearDown() {
-        for (String prop : PROPS) {
-            System.clearProperty(prop);
-        }
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void testInvalidBlobBackendRejectedAtConfigLoad() {
-        System.setProperty("oak.blob.backend", "gcs");
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "gcs");
 
         try {
             StorageBackendConfig.load();
             fail("Expected IllegalStateException for unknown blob backend");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("Unknown oak.blob.backend value: \"gcs\""));
+            assertTrue(e.getMessage().contains("Unknown blob.backend value: \"gcs\""));
         }
     }
 
@@ -93,11 +80,11 @@ public class BlobStoreStartupCoordinatorTest {
     @Test
     public void testValidatorsSharingAFileDirectoryReadEachOthersBinaries() throws Exception {
         fileBlob(tempFolder.newFolder("cluster-blobs"));
-        StorageBackendConfig config = StorageBackendConfig.load();
+        StorageBackendConfig backends = StorageBackendConfig.load();
         BlobStore leader = new BlobStoreStartupCoordinator()
-            .initialize(tempFolder.newFolder("validator-1"), config).blobStore();
+            .initialize(tempFolder.newFolder("validator-1"), backends).blobStore();
         BlobStore follower = new BlobStoreStartupCoordinator()
-            .initialize(tempFolder.newFolder("validator-2"), config).blobStore();
+            .initialize(tempFolder.newFolder("validator-2"), backends).blobStore();
         byte[] bytes = randomBytes(8192, 2);
 
         String blobId = leader.writeBlob(new ByteArrayInputStream(bytes));
@@ -109,9 +96,9 @@ public class BlobStoreStartupCoordinatorTest {
             blobId, follower.writeBlob(new ByteArrayInputStream(bytes)));
     }
 
-    private static void fileBlob(File directory) {
-        System.setProperty("oak.blob.backend", "file");
-        System.setProperty("oak.blob.file.path", directory.getAbsolutePath());
+    private void fileBlob(File directory) {
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "file");
+        config.set(StorageBackendTuningConfig.class, "blob.file.path", directory.getAbsolutePath());
     }
 
     private static byte[] randomBytes(int length, long seed) {
@@ -122,9 +109,9 @@ public class BlobStoreStartupCoordinatorTest {
 
     @Test
     public void testAwsPropertiesUseTheSdkCredentialsChainByDefault() {
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "oak-blobs");
-        System.setProperty("oak.blob.aws.region", "eu-west-1");
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "aws");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.bucket", "oak-blobs");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.region", "eu-west-1");
 
         Properties props = BlobStoreStartupCoordinator.s3DataStoreProperties(StorageBackendConfig.load());
 
@@ -138,12 +125,12 @@ public class BlobStoreStartupCoordinatorTest {
 
     @Test
     public void testCloudflareR2PropertiesCarryEndpointPathStyleAndConfiguredKeys() {
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "oak-dev");
-        System.setProperty("oak.blob.aws.region", "auto");
-        System.setProperty("oak.blob.aws.endpoint", "https://acct.r2.cloudflarestorage.com");
-        System.setProperty("oak.blob.aws.access-key-id", "key-id");
-        System.setProperty("oak.blob.aws.secret-access-key", "secret");
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "aws");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.bucket", "oak-dev");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.region", "auto");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.endpoint", "https://acct.r2.cloudflarestorage.com");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.access.key.id", "key-id");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.secret.access.key", "secret");
 
         Properties props = BlobStoreStartupCoordinator.s3DataStoreProperties(StorageBackendConfig.load());
 
@@ -156,9 +143,9 @@ public class BlobStoreStartupCoordinatorTest {
 
     @Test
     public void testEndpointWithoutKeysNoLongerInjectsTestCredentials() {
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "oak-dev");
-        System.setProperty("oak.blob.aws.endpoint", "http://127.0.0.1:4566");
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "aws");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.bucket", "oak-dev");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.endpoint", "http://127.0.0.1:4566");
 
         Properties props = BlobStoreStartupCoordinator.s3DataStoreProperties(StorageBackendConfig.load());
 
@@ -168,11 +155,11 @@ public class BlobStoreStartupCoordinatorTest {
 
     @Test
     public void testS3PropertiesConfigureAClientThatReachesTheEndpoint() throws Exception {
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "oak-dev");
-        System.setProperty("oak.blob.aws.endpoint", "http://127.0.0.1:1");
-        System.setProperty("oak.blob.aws.access-key-id", "key-id");
-        System.setProperty("oak.blob.aws.secret-access-key", "secret");
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "aws");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.bucket", "oak-dev");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.endpoint", "http://127.0.0.1:1");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.access.key.id", "key-id");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.secret.access.key", "secret");
         Properties props = BlobStoreStartupCoordinator.s3DataStoreProperties(StorageBackendConfig.load());
         props.setProperty(S3Constants.S3_MAX_ERR_RETRY, "1");
         File storeDir = tempFolder.newFolder("validator-0");
@@ -197,11 +184,11 @@ public class BlobStoreStartupCoordinatorTest {
 
     @Test
     public void testInitializeWrapsS3FailureWithoutLeakingTheSecret() throws Exception {
-        System.setProperty("oak.blob.backend", "aws");
-        System.setProperty("oak.blob.aws.bucket", "oak-dev");
-        System.setProperty("oak.blob.aws.endpoint", "http://[malformed");
-        System.setProperty("oak.blob.aws.access-key-id", "key-id");
-        System.setProperty("oak.blob.aws.secret-access-key", "do-not-log-this-secret");
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "aws");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.bucket", "oak-dev");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.endpoint", "http://[malformed");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.access.key.id", "key-id");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.secret.access.key", "do-not-log-this-secret");
         File storeDir = tempFolder.newFolder("validator-1");
 
         try {

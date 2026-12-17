@@ -19,6 +19,7 @@ package org.apache.jackrabbit.oak.segment.consensus.genesis;
 import java.util.TimeZone;
 import java.util.Arrays;
 import java.io.File;
+import java.util.Map;
 
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.memory.ArrayBasedBlob;
@@ -27,7 +28,10 @@ import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.spi.blob.data.FileDataStore;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
 import org.apache.jackrabbit.oak.segment.SegmentNodeStoreBuilders;
+import org.apache.jackrabbit.oak.segment.consensus.config.ConfigProxy;
 import org.apache.jackrabbit.oak.segment.consensus.config.ConsensusSafety;
+import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.file.FileStoreBuilder;
@@ -49,6 +53,9 @@ import static org.junit.Assert.assertThrows;
 public class GenesisIntegrityTest {
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder();
+
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void validGenesisHasTypedMetadataAndVerifiableSeal() throws Exception {
@@ -239,20 +246,12 @@ public class GenesisIntegrityTest {
 
     @Test
     public void disablingStartupRequiresExplicitFalseAndDoesNotDisableReservation() {
-        String original = System.getProperty(ConsensusSafety.ENABLED_PROPERTY);
-        try {
-            System.setProperty(ConsensusSafety.ENABLED_PROPERTY, "false");
-            assertFalse(ConsensusSafety.isEnabled());
-            assertTrue(CanonicalGenesisContent.isReservedMutation(CanonicalGenesisContent.GENESIS_ADDRESS, null));
-            System.setProperty(ConsensusSafety.ENABLED_PROPERTY, "misspelled");
-            assertTrue(ConsensusSafety.isEnabled());
-        } finally {
-            if (original == null) {
-                System.clearProperty(ConsensusSafety.ENABLED_PROPERTY);
-            } else {
-                System.setProperty(ConsensusSafety.ENABLED_PROPERTY, original);
-            }
-        }
+        assertTrue(ConsensusSafety.isEnabled());
+        assertThrows(IllegalArgumentException.class, () -> ConfigProxy.of(NodeRuntimeTuningConfig.class,
+            Map.of("consensus.safety.enabled", "misspelled")));
+        config.set(NodeRuntimeTuningConfig.class, "consensus.safety.enabled", "false");
+        assertFalse(ConsensusSafety.isEnabled());
+        assertTrue(CanonicalGenesisContent.isReservedMutation(CanonicalGenesisContent.GENESIS_ADDRESS, null));
     }
 
     private static MemoryNodeStore populatedStore() throws Exception {

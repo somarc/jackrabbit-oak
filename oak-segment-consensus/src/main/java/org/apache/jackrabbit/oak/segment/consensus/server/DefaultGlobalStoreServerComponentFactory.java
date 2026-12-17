@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.server;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.SegmentHttpServer;
@@ -39,7 +40,11 @@ public final class DefaultGlobalStoreServerComponentFactory implements GlobalSto
 
     @Override
     public org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterService createAeronClusterService() {
-        return new org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterService();
+        org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterService service =
+            new org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterService();
+        service.activate(ValidatorConfiguration.current()
+            .get(org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig.class));
+        return service;
     }
 
     @Override

@@ -43,8 +43,8 @@ public final class BlockchainConfigIntrospection {
         return values;
     }
 
+    /** {@code file} when a configuration file sets the payment PID, {@code defaults} otherwise. */
     public static String source() {
-        return RuntimePropertySourceRegistry.getSource(
-            BlockchainConfigTuningService.COMPONENT, BlockchainConfigTuningService.FALLBACK_SOURCE);
+        return ValidatorConfiguration.current().pidOf(BlockchainConfigTuningConfig.class).file() != null ? "file" : "defaults";
     }
 }

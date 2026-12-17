@@ -16,7 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.sharding;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -43,12 +43,6 @@ public final class ShardingRuntimeConfig {
 
     private static final Logger LOG = LoggerFactory.getLogger(ShardingRuntimeConfig.class);
 
-    private static final String PROP_ENABLED = "oak.sharding.enabled";
-    private static final String PROP_LOCAL_PREFIXES = "oak.sharding.local.prefixes";
-    private static final String PROP_REMOTE_ROUTES = "oak.sharding.remote.routes";
-    private static final String ENV_LOCAL_PREFIXES = "OAK_SHARDING_LOCAL_PREFIXES";
-    private static final String ENV_REMOTE_ROUTES = "OAK_SHARDING_REMOTE_ROUTES";
-
     private final boolean enabled;
     private final List<PrefixRange> localRanges;
     private final List<RemoteRoute> remoteRoutes;
@@ -68,10 +62,8 @@ public final class ShardingRuntimeConfig {
 
     @NotNull
     public static ShardingRuntimeConfig load() {
-        boolean enabled = RuntimeConfigValueResolver.readBoolean(PROP_ENABLED, false);
-        String localPrefixes = RuntimeConfigValueResolver.readString(PROP_LOCAL_PREFIXES, ENV_LOCAL_PREFIXES, "");
-        String remoteRoutes = RuntimeConfigValueResolver.readString(PROP_REMOTE_ROUTES, ENV_REMOTE_ROUTES, "");
-        return fromSpecs(enabled, localPrefixes, remoteRoutes);
+        ShardingTuningConfig config = ValidatorConfiguration.current().get(ShardingTuningConfig.class);
+        return fromSpecs(config.enabled(), config.local_prefixes(), config.remote_routes());
     }
 
     @NotNull
@@ -196,7 +188,7 @@ public final class ShardingRuntimeConfig {
     @NotNull
     private static List<PrefixRange> parseLocalRanges(@Nullable String spec) {
         List<PrefixRange> ranges = new ArrayList<>();
-        if (!RuntimeConfigValueResolver.hasText(spec)) {
+        if (!hasText(spec)) {
             return ranges;
         }
         for (String token : spec.split(",")) {
@@ -211,7 +203,7 @@ public final class ShardingRuntimeConfig {
     @NotNull
     private static List<RemoteRoute> parseRemoteRoutes(@Nullable String spec) {
         List<RemoteRoute> routes = new ArrayList<>();
-        if (!RuntimeConfigValueResolver.hasText(spec)) {
+        if (!hasText(spec)) {
             return routes;
         }
 
@@ -240,7 +232,7 @@ public final class ShardingRuntimeConfig {
 
     @Nullable
     private static PrefixRange parseRange(@Nullable String token) {
-        if (!RuntimeConfigValueResolver.hasText(token)) {
+        if (!hasText(token)) {
             return null;
         }
 
@@ -403,5 +395,9 @@ public final class ShardingRuntimeConfig {
             }
             return String.format("%02x-%02x", start, end);
         }
+    }
+
+    private static boolean hasText(@Nullable String value) {
+        return value != null && !value.trim().isEmpty();
     }
 }

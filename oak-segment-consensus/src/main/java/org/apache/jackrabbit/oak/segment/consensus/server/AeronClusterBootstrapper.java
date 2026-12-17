@@ -20,7 +20,8 @@ import java.io.File;
 import java.io.IOException;
 import java.util.List;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.binarygc.BinaryGcConfig;
@@ -67,11 +68,9 @@ public final class AeronClusterBootstrapper {
                                                   List<String> peerUrls,
                                                   boolean observeElections,
                                                   boolean logClusterStateDetails) throws IOException {
-        // Get node ID from system property (default: 0)
-        int nodeId = Integer.parseInt(System.getProperty("aeron.cluster.nodeId", "0"));
-
-        // 🌐 DYNAMIC CLUSTER SIZE: Start with just self, discover peers organically
-        String hostnamesConfig = RuntimeConfigValueResolver.readString("aeron.cluster.hostnames", "");
+        AeronClusterConfig config = ValidatorConfiguration.current().get(AeronClusterConfig.class);
+        int nodeId = config.nodeId();
+        String hostnamesConfig = String.join(",", config.hostnames());
         AeronClusterBootstrapPlan bootstrapPlan = AeronClusterBootstrapPlan.create(
             nodeId,
             selfUrl,

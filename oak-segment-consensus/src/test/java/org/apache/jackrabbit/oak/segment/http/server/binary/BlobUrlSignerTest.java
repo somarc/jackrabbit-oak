@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.binary;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.ConfigProxy;
 import org.junit.Test;
 
 import java.util.Arrays;
@@ -159,7 +160,13 @@ public class BlobUrlSignerTest {
             new BlobUrlSigner(null, 300, 3600, 60, true);
             fail("Expected required without keys to be rejected");
         } catch (IllegalArgumentException expected) {
-            assertTrue(expected.getMessage().contains(BlobUrlSigner.KEYS_PROPERTY));
+            assertEquals("required=true needs keys", expected.getMessage());
+        }
+        try {
+            BlobUrlSigner.from(ConfigProxy.of(BlobUrlTuningConfig.class, Map.of("required", true)));
+            fail("Expected required without keys to be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertEquals("required=true needs keys", expected.getMessage());
         }
         assertFalse(signer("k1;k1:" + K1).toString().contains(K1));
     }

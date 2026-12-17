@@ -20,7 +20,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
-import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -36,11 +35,6 @@ public class StartupPreflightCoordinatorTest {
 
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
-
-    @After
-    public void tearDown() {
-        System.clearProperty("consensus.mode");
-    }
 
     @Test
     public void testPrepareCreatesMissingDirectory() throws Exception {
@@ -66,18 +60,5 @@ public class StartupPreflightCoordinatorTest {
             assertTrue(e.getMessage().contains("example and zero-address defaults are not valid"));
         }
         assertFalse(Files.exists(storeDir));
-    }
-
-    @Test
-    public void testPrepareRejectsNonAeronConsensusMode() throws Exception {
-        System.setProperty("consensus.mode", "dag");
-        Path storeDir = tempFolder.getRoot().toPath().resolve("segmentstore");
-
-        try {
-            new StartupPreflightCoordinator().prepare(storeDir.toString());
-            fail("Expected IllegalArgumentException");
-        } catch (IllegalArgumentException e) {
-            assertTrue(e.getMessage().contains("only supports Aeron Cluster consensus"));
-        }
     }
 }

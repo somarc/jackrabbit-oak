@@ -16,8 +16,6 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimePropertySourceRegistry;
 import org.apache.jackrabbit.oak.segment.consensus.server.AeronClusterBootstrapper;
 import org.apache.jackrabbit.oak.segment.consensus.server.AeronClusterStartupResult;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
@@ -35,16 +33,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
- * OSGi-managed Aeron cluster service placeholder.
- *
- * <p>Initializes configuration and exposes a lifecycle hook for future
- * AeronClusterBootstrapper integration.</p>
+ * Starts and stops this member's Aeron cluster. It takes its {@link AeronClusterConfig} through
+ * {@link #activate}, from Declarative Services or, in the standalone validator, from
+ * {@link org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration}.
  */
-@Component(service = AeronClusterService.class, configurationPolicy = ConfigurationPolicy.OPTIONAL)
+@Component(service = AeronClusterService.class, configurationPolicy = ConfigurationPolicy.OPTIONAL,
+    configurationPid = "org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig")
 @Designate(ocd = AeronClusterConfig.class)
 public class AeronClusterService {
 
@@ -54,25 +50,20 @@ public class AeronClusterService {
     private volatile AeronClusterStartupResult startupResult;
 
     @Activate
-    protected void activate(AeronClusterConfig config) {
+    public void activate(AeronClusterConfig config) {
         this.config = config;
-        AeronClusterRuntimeRegistry.update(config);
-        RuntimePropertySourceRegistry.markSource(AeronClusterTuningIntrospection.COMPONENT, "osgi-config-admin");
         logConfiguration("Activated");
     }
 
     @Modified
     protected void modified(AeronClusterConfig config) {
         this.config = config;
-        AeronClusterRuntimeRegistry.update(config);
-        RuntimePropertySourceRegistry.markSource(AeronClusterTuningIntrospection.COMPONENT, "osgi-config-admin");
         logConfiguration("Modified");
     }
 
     @Deactivate
     protected void deactivate() {
         shutdown();
-        AeronClusterRuntimeRegistry.clear();
         log.info("AeronClusterService deactivated");
     }
 
@@ -94,7 +85,6 @@ public class AeronClusterService {
                                                   java.util.List<String> peerUrls,
                                                   boolean observeElections,
                                                   boolean logClusterStateDetails) throws java.io.IOException {
-        applyConfigToSystemProperties(selfUrl, peerUrls);
         AeronClusterBootstrapper bootstrapper = new AeronClusterBootstrapper(
             fileStore, nodeStore, httpServer, wallet, storeDirectory, blobStore
         );
@@ -130,93 +120,19 @@ public class AeronClusterService {
         log.info("  observeElections: {}", config.observeElections());
         log.info("  logClusterStateDetails: {}", config.logClusterStateDetails());
         log.info("  clusterEnvironment: {}", config.clusterEnvironment());
-        log.info("  sessionTimeoutMinutes: {}", config.sessionTimeoutMinutes());
+        log.info("  hostnames: {}", Arrays.toString(config.hostnames()));
+        log.info("  sessionTimeoutSeconds: {}", config.sessionTimeoutSeconds());
         log.info("  mediaDriverTimeoutMs: {}", config.mediaDriverTimeoutMs());
         log.info("  socketSendBufferBytes: {}", config.socketSendBufferBytes());
         log.info("  socketReceiveBufferBytes: {}", config.socketReceiveBufferBytes());
         log.info("  publicationTermBufferLengthBytes: {}", config.publicationTermBufferLengthBytes());
         log.info("  clusterTermLengthBytes: {}", config.clusterTermLengthBytes());
-        log.info("  heartbeatMaxAgeMs: {}", config.heartbeatMaxAgeMs());
         log.info("  reachabilityCacheMs: {}", config.reachabilityCacheMs());
         log.info("  reachabilityConnectTimeoutMs: {}", config.reachabilityConnectTimeoutMs());
         log.info("  reachabilityReadTimeoutMs: {}", config.reachabilityReadTimeoutMs());
-        log.info("  reconnectMaxAttempts: {}", config.reconnectMaxAttempts());
         log.info("  maxConcurrentSessions: {}", config.maxConcurrentSessions());
+        log.info("  snapshotIntervalMs: {}", config.snapshotIntervalMs());
+        log.info("  snapshotEntryInterval: {}", config.snapshotEntryInterval());
         log.info("  peerProbeMode: {}", config.peerProbeMode());
-    }
-
-    private void applyConfigToSystemProperties(String selfUrl, List<String> peerUrls) {
-        if (config == null) {
-            return;
-        }
-
-        System.setProperty("aeron.cluster.nodeId", Integer.toString(config.nodeId()));
-        applyOptionalConfigProperties();
-
-        String existingHostnames = RuntimeConfigValueResolver.readString("aeron.cluster.hostnames", "");
-        if ((existingHostnames == null || existingHostnames.isEmpty())
-                && config.peerUrls() != null && config.peerUrls().length > 0) {
-            List<String> hostnames = new ArrayList<>();
-            String selfHost = extractHostname(selfUrl);
-            if (selfHost != null && !selfHost.isEmpty()) {
-                hostnames.add(selfHost);
-            }
-            for (String peerUrl : peerUrls) {
-                String host = extractHostname(peerUrl);
-                if (host != null && !host.isEmpty() && !hostnames.contains(host)) {
-                    hostnames.add(host);
-                }
-            }
-            if (!hostnames.isEmpty()) {
-                System.setProperty("aeron.cluster.hostnames", String.join(",", hostnames));
-            }
-        }
-    }
-
-    private String extractHostname(String url) {
-        if (url == null || url.isEmpty()) {
-            return "";
-        }
-        try {
-            return new java.net.URL(url).getHost();
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private void applyOptionalConfigProperties() {
-        setIfPositive(AeronClusterTopology.PORT_BASE_PROPERTY, config.basePort());
-        setIfNotBlank("oak.cluster.environment", config.clusterEnvironment());
-        setIfPositive("oak.cluster.session.timeout.minutes", config.sessionTimeoutMinutes());
-        setIfPositive("oak.cluster.media.driver.timeout.ms", config.mediaDriverTimeoutMs());
-        setIfPositive("aeron.socket.so_sndbuf", config.socketSendBufferBytes());
-        setIfPositive("aeron.socket.so_rcvbuf", config.socketReceiveBufferBytes());
-        setIfPositive("oak.cluster.publication.term.buffer.length.bytes", config.publicationTermBufferLengthBytes());
-        setIfPositive("oak.cluster.term.length.bytes", config.clusterTermLengthBytes());
-        setIfPositive("oak.cluster.heartbeat.maxAgeMs", config.heartbeatMaxAgeMs());
-        setIfPositive("oak.cluster.reachability.cacheMs", config.reachabilityCacheMs());
-        setIfPositive("oak.cluster.reachability.connectTimeoutMs", config.reachabilityConnectTimeoutMs());
-        setIfPositive("oak.cluster.reachability.readTimeoutMs", config.reachabilityReadTimeoutMs());
-        setIfPositive("oak.cluster.reconnect.maxAttempts", config.reconnectMaxAttempts());
-        setIfPositive("oak.cluster.max.concurrent.sessions", config.maxConcurrentSessions());
-        setIfNotBlank("oak.health.peerProbeMode", config.peerProbeMode());
-    }
-
-    private static void setIfNotBlank(String key, String value) {
-        if (value != null && !value.trim().isEmpty()) {
-            System.setProperty(key, value.trim());
-        }
-    }
-
-    private static void setIfPositive(String key, int value) {
-        if (value > 0) {
-            System.setProperty(key, Integer.toString(value));
-        }
-    }
-
-    private static void setIfPositive(String key, long value) {
-        if (value > 0) {
-            System.setProperty(key, Long.toString(value));
-        }
     }
 }

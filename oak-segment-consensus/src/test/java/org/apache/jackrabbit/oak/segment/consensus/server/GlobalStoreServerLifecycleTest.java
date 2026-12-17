@@ -18,10 +18,12 @@ package org.apache.jackrabbit.oak.segment.consensus.server;
 
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronPrometheusMetrics;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterService;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.eth.BeaconChainClient;
 import org.apache.jackrabbit.oak.segment.consensus.evm.EvmBridge;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcScheduler;
@@ -30,6 +32,7 @@ import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.SegmentHttpServer;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -48,6 +51,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 public class GlobalStoreServerLifecycleTest {
+
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void testStartDelegatesToRuntimeThenWaitPhase() throws Exception {
@@ -111,17 +117,8 @@ public class GlobalStoreServerLifecycleTest {
         setField(server, "revisionGc", revisionGc);
         setField(server, "httpServer", httpServer);
 
-        String previous = System.getProperty("aeron.cluster.nodeId");
-        System.setProperty("aeron.cluster.nodeId", "2");
-        try {
-            server.startRevisionGc();
-        } finally {
-            if (previous == null) {
-                System.clearProperty("aeron.cluster.nodeId");
-            } else {
-                System.setProperty("aeron.cluster.nodeId", previous);
-            }
-        }
+        config.set(AeronClusterConfig.class, "nodeId", 2);
+        server.startRevisionGc();
         verify(revisionGc).start(2, 3);
 
         context.aeronConsensusEngine = null;

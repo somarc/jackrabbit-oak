@@ -16,10 +16,12 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.evm;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.evm.impl.SimpleEvmBridge;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -28,13 +30,14 @@ import static org.junit.Assert.*;
  * Tests for the EVM bridge payment verifier.
  */
 public class EvmBridgeTest {
+
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
     
     private SimpleEvmBridge bridge;
     
     @Before
     public void setUp() {
-        System.clearProperty("oak.blockchain.mode");
-        BlockchainConfig.reset();
         bridge = new SimpleEvmBridge("sepolia", "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0");
         bridge.start();
     }
@@ -42,8 +45,6 @@ public class EvmBridgeTest {
     @After
     public void tearDown() {
         bridge.stop();
-        System.clearProperty("oak.blockchain.mode");
-        BlockchainConfig.reset();
     }
     
     @Test
@@ -201,8 +202,7 @@ public class EvmBridgeTest {
     @Test
     public void testMockModeAutoSimulatesBytes32ProposalIds() {
         bridge.stop();
-        System.setProperty("oak.blockchain.mode", "mock");
-        BlockchainConfig.reset();
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         bridge = new SimpleEvmBridge("mock", "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0");
         bridge.start();
 
@@ -220,8 +220,7 @@ public class EvmBridgeTest {
     @Test
     public void testMockModeSettlementLookupForUnknownProposalIsMissNotSecurityViolation() {
         bridge.stop();
-        System.setProperty("oak.blockchain.mode", "mock");
-        BlockchainConfig.reset();
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         bridge = new SimpleEvmBridge("mock", "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0");
         bridge.start();
 
@@ -243,8 +242,7 @@ public class EvmBridgeTest {
     @Test
     public void testMockModeSettlementLookupForRegisteredProposalStillResolves() {
         bridge.stop();
-        System.setProperty("oak.blockchain.mode", "mock");
-        BlockchainConfig.reset();
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         bridge = new SimpleEvmBridge("mock", "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0");
         bridge.start();
 

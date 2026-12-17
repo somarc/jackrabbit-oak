@@ -24,6 +24,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.genesis.CanonicalGenesisContent;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueManagerOptimized;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
@@ -46,13 +48,13 @@ public class GenesisMutationBoundaryTest {
     private ServerContext context;
     private HttpServletRequest request;
     private HttpServletResponse response;
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule()
+        .set(BlockchainConfigTuningConfig.class, "mode", "mock");
     private StringWriter body;
-    private String mode;
 
     @Before
     public void setUp() throws Exception {
-        mode = System.getProperty("oak.blockchain.mode");
-        System.setProperty("oak.blockchain.mode", "mock");
         BlockchainConfig.reset();
         context = new ServerContext(mock(FileStore.class), new MemoryNodeStore(),
             temporary.getRoot().toPath(), "http://localhost:8090");
@@ -68,11 +70,6 @@ public class GenesisMutationBoundaryTest {
 
     @After
     public void restoreMode() {
-        if (mode == null) {
-            System.clearProperty("oak.blockchain.mode");
-        } else {
-            System.setProperty("oak.blockchain.mode", mode);
-        }
         BlockchainConfig.reset();
     }
 

@@ -20,8 +20,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
-import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -39,10 +40,8 @@ public class WalletStartupCoordinatorTest {
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
 
-    @After
-    public void tearDown() {
-        System.clearProperty("wallet.keystore.path");
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void testInitializeUsesClusterWalletWhenConfigured() throws Exception {
@@ -104,7 +103,7 @@ public class WalletStartupCoordinatorTest {
     @Test
     public void testInitializeUsesConfiguredNodeKeystoreOverride() throws Exception {
         Path storeDir = createStoreDir("validator-3");
-        System.setProperty("wallet.keystore.path", "/secure/node-wallet.properties");
+        config.set(NodeRuntimeTuningConfig.class, "wallet.keystore.path", "/secure/node-wallet.properties");
 
         EthereumWallet wallet = mock(EthereumWallet.class);
         when(wallet.getWalletAddress()).thenReturn("0xnode333333333333333333333333333333333333");

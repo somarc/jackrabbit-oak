@@ -21,13 +21,16 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ConfigProxy;
 import org.apache.jackrabbit.oak.segment.consensus.eth.BeaconChainClient;
 import org.apache.jackrabbit.oak.segment.consensus.evm.EvmBridge;
 import org.apache.jackrabbit.oak.segment.consensus.queue.BackpressureManager;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueManagerOptimized;
+import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueuedProposal;
 import org.apache.jackrabbit.oak.segment.consensus.queue.RaftAppendCallback;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
@@ -83,7 +86,7 @@ public class ConsensusServicesInitializerTest {
             ignored -> evmBridge,
             () -> beaconClient,
             proposalFactory,
-            (property, env, defaultValue) -> defaultValue
+            () -> ConfigProxy.defaults(ProposalQueueTuningConfig.class)
         );
 
         initializer.initialize(
@@ -134,7 +137,8 @@ public class ConsensusServicesInitializerTest {
             ignored -> evmBridge,
             () -> beaconClient,
             proposalFactory,
-            (property, env, defaultValue) -> "/var/tmp/custom-proposals"
+            () -> ConfigProxy.of(ProposalQueueTuningConfig.class,
+                Map.of("persistence.dir", "/var/tmp/custom-proposals"))
         );
 
         initializer.initialize(
@@ -171,7 +175,7 @@ public class ConsensusServicesInitializerTest {
             () -> mock(BeaconChainClient.class),
             (evmBridge, raftAppendCallback, backpressureManager, beaconClient, proposalPersistenceDir) ->
                 mock(ProposalQueueManagerOptimized.class),
-            (property, env, defaultValue) -> defaultValue
+            () -> ConfigProxy.defaults(ProposalQueueTuningConfig.class)
         );
 
         try {
@@ -204,7 +208,7 @@ public class ConsensusServicesInitializerTest {
             () -> mock(BeaconChainClient.class),
             (evmBridge, raftAppendCallback, backpressureManager, beaconClient, proposalPersistenceDir) ->
                 mock(ProposalQueueManagerOptimized.class),
-            (property, env, defaultValue) -> defaultValue
+            () -> ConfigProxy.defaults(ProposalQueueTuningConfig.class)
         );
 
         try {
@@ -217,7 +221,7 @@ public class ConsensusServicesInitializerTest {
             );
             fail("Expected sepolia mode without RPC URL to be rejected");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("Chain-backed modes require OAK_BLOCKCHAIN_RPC_URL"));
+            assertTrue(e.getMessage().contains("Chain-backed modes require rpc.url"));
         }
     }
 
@@ -237,7 +241,7 @@ public class ConsensusServicesInitializerTest {
             () -> mock(BeaconChainClient.class),
             (evmBridge, raftAppendCallback, backpressureManager, beaconClient, proposalPersistenceDir) ->
                 mock(ProposalQueueManagerOptimized.class),
-            (property, env, defaultValue) -> defaultValue
+            () -> ConfigProxy.defaults(ProposalQueueTuningConfig.class)
         );
 
         try {
@@ -280,7 +284,7 @@ public class ConsensusServicesInitializerTest {
             ignored -> mock(EvmBridge.class),
             () -> mock(BeaconChainClient.class),
             proposalFactory,
-            (property, env, defaultValue) -> defaultValue
+            () -> ConfigProxy.defaults(ProposalQueueTuningConfig.class)
         );
 
         initializer.initialize(

@@ -17,8 +17,11 @@
 package org.apache.jackrabbit.oak.segment.consensus.server;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
-import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -26,6 +29,7 @@ import org.junit.rules.TemporaryFolder;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Properties;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -39,26 +43,15 @@ import static org.mockito.Mockito.when;
 
 public class GlobalStoreServerStartupValidationTest {
 
-    private static final String PROP_BLOB_BACKEND = "oak.blob.backend";
-    private static final String PROP_CONSENSUS_MODE = "consensus.mode";
-    private static final String PROP_BLOCKCHAIN_MODE = "oak.blockchain.mode";
-
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
 
-    @After
-    public void tearDown() {
-        for (String prop : new String[] {PROP_BLOB_BACKEND, "oak.blob.aws.bucket", "oak.blob.aws.endpoint"}) {
-            System.clearProperty(prop);
-        }
-        System.clearProperty(PROP_CONSENSUS_MODE);
-        System.clearProperty(PROP_BLOCKCHAIN_MODE);
-        BlockchainConfig.reset();
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = ValidatorConfigurationRule.withoutAuth();
 
     @Test
     public void testStartRejectsInvalidBlockchainRuntimeBeforeStorageHttpOrAeron() throws Exception {
-        System.setProperty(PROP_BLOCKCHAIN_MODE, "local");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "local");
         BlockchainConfig.reset();
         Path storeDir = tempFolder.getRoot().toPath().resolve("segmentstore-chain");
         GlobalStoreServer server = newServer(storeDir);
@@ -66,7 +59,7 @@ public class GlobalStoreServerStartupValidationTest {
 
         IllegalStateException error = assertThrows(IllegalStateException.class, server::start);
 
-        assertTrue(error.getMessage(), error.getMessage().contains("OAK_BLOCKCHAIN_RPC_URL"));
+        assertTrue(error.getMessage(), error.getMessage().contains("rpc.url"));
         assertFalse("store directory must not be created", Files.exists(storeDir));
         verify(factory).createEthereumWallet(anyString());
         verifyNoMoreInteractions(factory);
@@ -74,7 +67,7 @@ public class GlobalStoreServerStartupValidationTest {
 
     @Test
     public void testStartRejectsUnknownBlockchainModeBeforeStorage() throws Exception {
-        System.setProperty(PROP_BLOCKCHAIN_MODE, "sepolai");
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolai");
         BlockchainConfig.reset();
         Path storeDir = tempFolder.getRoot().toPath().resolve("segmentstore-typo");
 
@@ -86,21 +79,21 @@ public class GlobalStoreServerStartupValidationTest {
 
     @Test
     public void testStartRejectsUnsupportedBlobStoreTypeAfterCreatingStoreDirectory() throws Exception {
-        System.setProperty(PROP_BLOB_BACKEND, "gcs");
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "gcs");
         Path storeDir = tempFolder.getRoot().toPath().resolve("segmentstore-missing");
 
         IllegalStateException error = assertThrows(IllegalStateException.class, () -> newServer(storeDir).start());
 
         assertTrue(Files.isDirectory(storeDir));
-        assertTrue(error.getMessage().contains("Unknown oak.blob.backend value: \"gcs\""));
+        assertTrue(error.getMessage().contains("Unknown blob.backend value: \"gcs\""));
         assertTrue(error.getMessage().contains("Use file, aws (S3, Cloudflare R2) or azure."));
     }
 
     @Test
     public void testStartWrapsS3BlobStoreInitializationFailure() throws Exception {
-        System.setProperty(PROP_BLOB_BACKEND, "aws");
-        System.setProperty("oak.blob.aws.bucket", "oak-blobs");
-        System.setProperty("oak.blob.aws.endpoint", "http://[malformed");
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "aws");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.bucket", "oak-blobs");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.endpoint", "http://[malformed");
         GlobalStoreServer server = newServer(tempFolder.getRoot().toPath().resolve("segmentstore-s3"));
 
         IOException error = expectIoFailure(server);
@@ -109,15 +102,14 @@ public class GlobalStoreServerStartupValidationTest {
     }
 
     @Test
-    public void testStartRejectsNonAeronConsensusMode() throws Exception {
-        System.setProperty(PROP_CONSENSUS_MODE, "dag");
+    public void testStartupRejectsTheRemovedConsensusModeOption() {
+        Properties properties = new Properties();
+        properties.setProperty("consensus.mode", "dag");
 
-        try {
-            newServer(tempFolder.getRoot().toPath().resolve("segmentstore-dag")).start();
-            fail("Expected IllegalArgumentException");
-        } catch (IllegalArgumentException e) {
-            assertTrue(e.getMessage().contains("only supports Aeron Cluster consensus"));
-        }
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+            () -> ValidatorConfiguration.rejectRemovedSystemProperties(properties));
+
+        assertTrue(error.getMessage(), error.getMessage().contains("consensus.mode"));
     }
 
     private static IOException expectIoFailure(GlobalStoreServer server) throws Exception {

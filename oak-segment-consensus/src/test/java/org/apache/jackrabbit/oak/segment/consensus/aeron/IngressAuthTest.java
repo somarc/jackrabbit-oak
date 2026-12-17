@@ -19,11 +19,12 @@ package org.apache.jackrabbit.oak.segment.consensus.aeron;
 import io.aeron.cluster.service.ClusteredService;
 import org.agrona.concurrent.BackoffIdleStrategy;
 import org.agrona.concurrent.ShutdownSignalBarrier;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.security.TrustedValidatorKeys;
 import org.apache.jackrabbit.oak.segment.consensus.security.ValidatorPqIdentity;
-import org.junit.After;
 import org.junit.BeforeClass;
 import org.junit.ClassRule;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
@@ -66,12 +67,8 @@ public class IngressAuthTest {
         Files.write(otherTrustedFile, List.of("validator-1 " + other.publicKeyBase64()), StandardCharsets.UTF_8);
     }
 
-    @After
-    public void clearProperties() {
-        System.clearProperty(IngressAuth.MODE_PROPERTY);
-        System.clearProperty(IngressAuth.IDENTITY_PROPERTY);
-        System.clearProperty(IngressAuth.TRUSTED_KEYS_PROPERTY);
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void offByDefault() {
@@ -86,32 +83,32 @@ public class IngressAuthTest {
 
     @Test
     public void modeIsParsedStrictly() {
-        System.setProperty(IngressAuth.MODE_PROPERTY, " OFF ");
+        config.set(AeronClusterConfig.class, "ingressAuth", " OFF ");
         assertEquals(IngressAuth.MODE_OFF, IngressAuth.configuredMode());
-        System.setProperty(IngressAuth.MODE_PROPERTY, "ML-DSA-65");
+        config.set(AeronClusterConfig.class, "ingressAuth", "ML-DSA-65");
         assertEquals(IngressAuth.MODE_ML_DSA_65, IngressAuth.configuredMode());
-        System.setProperty(IngressAuth.MODE_PROPERTY, "on");
+        config.set(AeronClusterConfig.class, "ingressAuth", "on");
         try {
             IngressAuth.configuredMode();
             fail("a typo must not silently pick a mode");
         } catch (IllegalArgumentException expected) {
-            assertTrue(expected.getMessage().contains(IngressAuth.MODE_PROPERTY));
+            assertTrue(expected.getMessage().contains("ingressAuth"));
         }
     }
 
     @Test
     public void enabledModeNeedsBothFiles() {
-        System.setProperty(IngressAuth.MODE_PROPERTY, IngressAuth.MODE_ML_DSA_65);
-        assertFails(IngressAuth.IDENTITY_PROPERTY);
-        System.setProperty(IngressAuth.IDENTITY_PROPERTY, identityFile.toString());
-        assertFails(IngressAuth.TRUSTED_KEYS_PROPERTY);
+        config.set(AeronClusterConfig.class, "ingressAuth", IngressAuth.MODE_ML_DSA_65);
+        assertFails("ingressAuthIdentity");
+        config.set(AeronClusterConfig.class, "ingressAuthIdentity", identityFile.toString());
+        assertFails("ingressAuthTrustedKeys");
     }
 
     @Test
     public void enabledModeLoadsTheKeysAndOffersBothSides() {
-        System.setProperty(IngressAuth.MODE_PROPERTY, IngressAuth.MODE_ML_DSA_65);
-        System.setProperty(IngressAuth.IDENTITY_PROPERTY, identityFile.toString());
-        System.setProperty(IngressAuth.TRUSTED_KEYS_PROPERTY, trustedFile.toString());
+        config.set(AeronClusterConfig.class, "ingressAuth", IngressAuth.MODE_ML_DSA_65);
+        config.set(AeronClusterConfig.class, "ingressAuthIdentity", identityFile.toString());
+        config.set(AeronClusterConfig.class, "ingressAuthTrustedKeys", trustedFile.toString());
         IngressAuth auth = IngressAuth.fromConfig(null);
         assertTrue(auth.isEnabled());
         assertTrue(auth.authenticatorSupplier().get() instanceof PqIngressAuthenticator);
@@ -123,17 +120,17 @@ public class IngressAuthTest {
 
     @Test
     public void aMemberMustTrustItsOwnKey() {
-        System.setProperty(IngressAuth.MODE_PROPERTY, IngressAuth.MODE_ML_DSA_65);
-        System.setProperty(IngressAuth.IDENTITY_PROPERTY, identityFile.toString());
-        System.setProperty(IngressAuth.TRUSTED_KEYS_PROPERTY, otherTrustedFile.toString());
+        config.set(AeronClusterConfig.class, "ingressAuth", IngressAuth.MODE_ML_DSA_65);
+        config.set(AeronClusterConfig.class, "ingressAuthIdentity", identityFile.toString());
+        config.set(AeronClusterConfig.class, "ingressAuthTrustedKeys", otherTrustedFile.toString());
         assertFails(identity.fingerprintHex());
     }
 
     @Test
     public void missingKeyFilesFailAtStartup() {
-        System.setProperty(IngressAuth.MODE_PROPERTY, IngressAuth.MODE_ML_DSA_65);
-        System.setProperty(IngressAuth.IDENTITY_PROPERTY, FOLDER.getRoot().toPath().resolve("absent").toString());
-        System.setProperty(IngressAuth.TRUSTED_KEYS_PROPERTY, trustedFile.toString());
+        config.set(AeronClusterConfig.class, "ingressAuth", IngressAuth.MODE_ML_DSA_65);
+        config.set(AeronClusterConfig.class, "ingressAuthIdentity", FOLDER.getRoot().toPath().resolve("absent").toString());
+        config.set(AeronClusterConfig.class, "ingressAuthTrustedKeys", trustedFile.toString());
         try {
             IngressAuth.fromConfig(null);
             fail();
@@ -149,13 +146,13 @@ public class IngressAuthTest {
         ValidatorPqIdentity own = ValidatorPqIdentity.createOrLoad(store.resolve(IngressAuth.DEFAULT_IDENTITY_FILE), null);
         Files.write(runtime.resolve(IngressAuth.DEFAULT_TRUSTED_KEYS_FILE), List.of("validator-0 " + own.publicKeyBase64()),
             StandardCharsets.UTF_8);
-        System.setProperty(IngressAuth.MODE_PROPERTY, IngressAuth.MODE_ML_DSA_65);
+        config.set(AeronClusterConfig.class, "ingressAuth", IngressAuth.MODE_ML_DSA_65);
         try {
             IngressAuth auth = IngressAuth.initialize(store);
             assertEquals(own.fingerprintHex(), auth.status().get("fingerprint"));
             assertSame(auth, IngressAuth.configured());
         } finally {
-            System.clearProperty(IngressAuth.MODE_PROPERTY);
+            config.remove(AeronClusterConfig.class, "ingressAuth");
             assertFalse(IngressAuth.initialize(store).isEnabled());
         }
     }
@@ -163,7 +160,7 @@ public class IngressAuthTest {
     @Test
     public void aMissingDefaultIdentitySaysHowToCreateIt() throws Exception {
         Path store = Files.createDirectories(FOLDER.newFolder("empty-runtime").toPath().resolve("validator-0"));
-        System.setProperty(IngressAuth.MODE_PROPERTY, IngressAuth.MODE_ML_DSA_65);
+        config.set(AeronClusterConfig.class, "ingressAuth", IngressAuth.MODE_ML_DSA_65);
         try {
             IngressAuth.fromConfig(store);
             fail();

@@ -26,11 +26,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import io.aeron.cluster.service.Cluster;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.leader.ValidatorRole;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumWallet;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
-import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -49,6 +49,9 @@ public class ClusterStateOffThreadReadTest {
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
 
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
+
     @Test
     public void offThreadReadersNeverCallClusterAndSeePublishedState() throws Exception {
         List<String> clusterCalls = new CopyOnWriteArrayList<>();
@@ -59,7 +62,7 @@ public class ClusterStateOffThreadReadTest {
         when(cluster.logPosition()).thenAnswer(invocation -> record(clusterCalls, serviceThread, "logPosition", 4_096L));
         when(cluster.time()).thenAnswer(invocation -> record(clusterCalls, serviceThread, "time", 77L));
 
-        System.setProperty("oak.health.peerProbeMode", "none");
+        config.set(AeronClusterConfig.class, "peerProbeMode", "none");
         EthereumWallet wallet = mock(EthereumWallet.class);
         when(wallet.getWalletAddress()).thenReturn("0xabc");
         AeronConsensusEngine engine = new AeronConsensusEngine(mock(FileStore.class), mock(NodeStore.class),
@@ -103,7 +106,7 @@ public class ClusterStateOffThreadReadTest {
     public void clusterStateSurfacesTheAppVersionOfTheLatestTermEvent() throws Exception {
         Cluster cluster = mock(Cluster.class);
         when(cluster.memberId()).thenReturn(0);
-        System.setProperty("oak.health.peerProbeMode", "none");
+        config.set(AeronClusterConfig.class, "peerProbeMode", "none");
         AeronConsensusEngine engine = new AeronConsensusEngine(mock(FileStore.class), mock(NodeStore.class),
             "http://self:18090", Arrays.asList("http://127.0.0.1:18091"), mock(EthereumWallet.class),
             tempFolder.newFolder("engine").getAbsolutePath(), null, new SnapshotService(),
@@ -115,11 +118,6 @@ public class ClusterStateOffThreadReadTest {
             org.agrona.SemanticVersion.compose(2, 3, 4));
 
         assertEquals("2.3.4", engine.getNativeClusterState().get("appVersion"));
-    }
-
-    @After
-    public void clearProbeMode() {
-        System.clearProperty("oak.health.peerProbeMode");
     }
 
     private static <T> T record(List<String> calls, Thread serviceThread, String method, T value) {

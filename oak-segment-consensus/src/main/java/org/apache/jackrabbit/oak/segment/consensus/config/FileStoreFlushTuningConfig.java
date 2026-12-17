@@ -16,24 +16,22 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.config;
 
+import org.apache.jackrabbit.oak.segment.consensus.service.FileStoreFlushService;
 import org.osgi.service.metatype.annotations.AttributeDefinition;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
-    name = "Oak FileStore Flush Runtime Tuning",
-    description = "Optional OSGi overrides for FileStore flush batching."
+    pid = "org.apache.jackrabbit.oak.segment.consensus.config.FileStoreFlushTuningConfig",
+    name = "Oak Chain - FileStore Flush",
+    description = "How replicated applies are flushed to the segment store."
 )
 public @interface FileStoreFlushTuningConfig {
 
-    @AttributeDefinition(
-        name = "Flush Interval (ms)",
-        description = "Override oak.filestore.flush.ms. Negative preserves existing behavior; 0 disables scheduled flush cadence."
-    )
-    long flush_interval_ms() default -1;
+    @AttributeDefinition(name = "Flush Interval (ms)",
+        description = "Flush every this many ms, or after Flush Batch changes. With 0 and a batch of 1, every apply flushes "
+            + "synchronously.")
+    long flush_interval_ms() default FileStoreFlushService.DEFAULT_FLUSH_INTERVAL_MS;
 
-    @AttributeDefinition(
-        name = "Flush Batch",
-        description = "Override oak.filestore.flush.batch. Negative preserves existing behavior."
-    )
-    int flush_batch() default -1;
+    @AttributeDefinition(name = "Flush Batch", description = "Flush after this many pending changes.")
+    int flush_batch() default FileStoreFlushService.DEFAULT_FLUSH_BATCH;
 }

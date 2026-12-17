@@ -17,60 +17,38 @@
 package org.apache.jackrabbit.oak.segment.consensus.config;
 
 import org.osgi.service.metatype.annotations.AttributeDefinition;
+import org.osgi.service.metatype.annotations.AttributeType;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
-    name = "Oak Node Runtime Tuning",
-    description = "Optional OSGi overrides for node bootstrap, storage, and server runtime knobs."
+    pid = "org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig",
+    name = "Oak Chain - Node Runtime",
+    description = "Node wallet, HTTP binding and consensus safety gates of this validator."
 )
 public @interface NodeRuntimeTuningConfig {
 
-    @AttributeDefinition(
-        name = "Consensus Enabled",
-        description = "Enable consensus startup. Empty preserves system-property behavior."
-    )
-    String consensus_enabled() default "";
-
-    @AttributeDefinition(
-        name = "Consensus Mode",
-        description = "Consensus mode override. Empty preserves system-property behavior."
-    )
-    String consensus_mode() default "";
-
-    @AttributeDefinition(
-        name = "Wallet Keystore Path",
-        description = "Explicit node wallet keystore path. Empty preserves system-property behavior."
-    )
+    @AttributeDefinition(name = "Wallet Keystore Path",
+        description = "Node wallet keystore. Empty: <store>/validator-keystore.properties.")
     String wallet_keystore_path() default "";
 
-    @AttributeDefinition(
-        name = "Blob Backend",
-        description = "Blob store backend override: file (one host), aws (Amazon S3, Cloudflare R2) or azure. "
-            + "Empty preserves system-property or environment behavior."
-    )
-    String blob_backend() default "";
+    @AttributeDefinition(name = "Wallet Passphrase", type = AttributeType.PASSWORD,
+        description = "Passphrase of the node wallet key; set it as $[env:VALIDATOR_WALLET_PASSPHRASE]. Empty: the key is not encrypted.")
+    String wallet_passphrase() default "";
 
-    @AttributeDefinition(
-        name = "Secondary HTTP Port",
-        description = "Optional plain HTTP port when TLS is enabled. <= 0 preserves system-property behavior."
-    )
-    int http_port() default -1;
+    @AttributeDefinition(name = "HTTP Bind Host",
+        description = "Bind address of every HTTP connector. Empty: all interfaces.")
+    String http_bind_host() default "";
 
-    @AttributeDefinition(
-        name = "Aeron Directory Name",
-        description = "Explicit Aeron directory path/name. Empty preserves system-property behavior."
-    )
-    String aeron_dir_name() default "";
+    @AttributeDefinition(name = "Plain HTTP Port",
+        description = "Extra plain-HTTP port when TLS is enabled. 0: none.")
+    int http_port() default 0;
 
-    @AttributeDefinition(
-        name = "Aeron Cluster Hostnames",
-        description = "Explicit Aeron cluster hostname list. Empty preserves system-property behavior."
-    )
-    String aeron_cluster_hostnames() default "";
+    @AttributeDefinition(name = "Consensus Safety",
+        description = "Genesis v2 safety invariants. False stops the validator from starting.")
+    boolean consensus_safety_enabled() default true;
 
-    @AttributeDefinition(
-        name = "Proposal Persistence Directory",
-        description = "Explicit proposal persistence directory. Empty preserves system-property or environment behavior."
-    )
-    String proposal_persistence_dir() default "";
+    @AttributeDefinition(name = "Verify Signatures On Apply",
+        description = "Every member checks the wallet signature of each replicated write and delete. Use the same value "
+            + "on every member.")
+    boolean verify_signatures_on_apply() default true;
 }

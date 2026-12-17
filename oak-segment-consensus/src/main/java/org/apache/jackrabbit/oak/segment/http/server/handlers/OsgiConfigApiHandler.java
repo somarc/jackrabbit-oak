@@ -16,511 +16,178 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
-import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
-import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterTopology;
-import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterTuningIntrospection;
-import org.apache.jackrabbit.oak.segment.consensus.aeron.SnapshotTrigger;
-import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
-import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigIntrospection;
-import org.apache.jackrabbit.oak.segment.consensus.config.ConsensusSafety;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimePropertySourceRegistry;
-import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendConfig;
-import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuning;
-import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningIntrospection;
-import org.apache.jackrabbit.oak.segment.consensus.service.FileStoreFlushService;
-import org.apache.jackrabbit.oak.segment.consensus.aeron.IngressAuth;
-import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
-import org.apache.jackrabbit.oak.segment.http.server.AuthTokenValidator;
-import org.apache.jackrabbit.oak.segment.http.server.RateLimiter;
-import org.apache.jackrabbit.oak.segment.http.server.RateLimiterTuningIntrospection;
-import org.apache.jackrabbit.oak.segment.http.server.TlsConfiguration;
-import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
-
-import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
+import java.util.Properties;
+import java.util.TreeMap;
+import java.util.function.Supplier;
+
+import jakarta.servlet.http.HttpServletResponse;
+import org.apache.jackrabbit.oak.segment.consensus.config.ConfigProxy;
+import org.apache.jackrabbit.oak.segment.consensus.config.MetatypeCatalog;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
+import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
 
 /**
- * Read-only config introspection endpoints for OSGi-governed runtime knobs.
+ * {@code GET /v1/config}: every PID the validator reads, and for each attribute its type, default,
+ * effective value, where the value came from ({@code default}, {@code file}, {@code env} or
+ * {@code secret}) and whether it differs from the default. Credentials report only whether they are
+ * set. Values are read at startup; changes apply on restart.
  */
 public class OsgiConfigApiHandler {
 
-    public void handleEffectiveConfig(HttpServletResponse response) throws IOException {
+    public static final String CONTRACT_VERSION = "config.v1";
+
+    /** JVM settings read by Oak, Aeron, Agrona, logback or the JVM itself rather than by the validator. */
+    private static final List<String> JVM_PROPERTY_PREFIXES =
+        List.of("aeron.", "agrona.", "oak.", "logback.", "java.io.tmpdir", "java.version", "user.dir");
+
+    record AttributeView(ValidatorConfiguration.Attribute attribute, String name, String description) {
+    }
+
+    record PidView(ValidatorConfiguration.Pid pid, String name, String description, List<AttributeView> attributes) {
+
+        long changed() {
+            return attributes.stream().filter(a -> a.attribute().changed()).count();
+        }
+    }
+
+    private final Supplier<ValidatorConfiguration> configuration;
+
+    public OsgiConfigApiHandler() {
+        this(ValidatorConfiguration::current);
+    }
+
+    OsgiConfigApiHandler(Supplier<ValidatorConfiguration> configuration) {
+        this.configuration = configuration;
+    }
+
+    public void handleConfig(HttpServletResponse response) throws IOException {
         response.setStatus(HttpServletResponse.SC_OK);
         response.setContentType("application/json; charset=UTF-8");
+        response.getWriter().write(JsonOutputUtil.toJson(buildPayload()));
+    }
 
+    Map<String, Object> buildPayload() {
+        ValidatorConfiguration config = configuration.get();
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("contractVersion", "config.osgi.v1");
+        payload.put("contractVersion", CONTRACT_VERSION);
         payload.put("generatedAtMs", System.currentTimeMillis());
-        payload.put("components", buildComponents());
-        response.getWriter().write(JsonOutputUtil.toJson(payload));
-    }
-
-    public void handleConfigSources(HttpServletResponse response) throws IOException {
-        response.setStatus(HttpServletResponse.SC_OK);
-        response.setContentType("application/json; charset=UTF-8");
-
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("contractVersion", "config.osgi.sources.v1");
-        payload.put("generatedAtMs", System.currentTimeMillis());
-        payload.put("sources", buildSourcesMap());
-        response.getWriter().write(JsonOutputUtil.toJson(payload));
-    }
-
-    public void handleConfigSchema(HttpServletResponse response) throws IOException {
-        response.setStatus(HttpServletResponse.SC_OK);
-        response.setContentType("application/json; charset=UTF-8");
-
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("contractVersion", "config.osgi.schema.v1");
-        payload.put("generatedAtMs", System.currentTimeMillis());
-        payload.put("schema", buildSchema());
-        response.getWriter().write(JsonOutputUtil.toJson(payload));
-    }
-
-    public void handleCoverage(HttpServletResponse response) throws IOException {
-        response.setStatus(HttpServletResponse.SC_OK);
-        response.setContentType("application/json; charset=UTF-8");
-
-        List<Map<String, Object>> schema = buildSchema();
-        Set<String> exposedKeys = new LinkedHashSet<>();
-        for (Map<String, Object> entry : schema) {
-            Object raw = entry.get("key");
-            if (raw != null) {
-                exposedKeys.add(String.valueOf(raw));
+        if (config.directory() != null) {
+            payload.put("directory", config.directory().toString());
+        }
+        payload.put("appliesOn", "restart");
+        List<Map<String, Object>> pids = new ArrayList<>();
+        for (PidView view : describe(config)) {
+            Map<String, Object> pid = new LinkedHashMap<>();
+            pid.put("pid", view.pid().pid());
+            pid.put("name", view.name());
+            pid.put("description", view.description());
+            if (view.pid().file() != null) {
+                pid.put("file", view.pid().file().toString());
             }
-        }
-
-        Set<String> knownTunables = buildKnownTunables();
-        List<String> missing = new ArrayList<>();
-        for (String key : knownTunables) {
-            if (!exposedKeys.contains(key)) {
-                missing.add(key);
+            pid.put("changed", view.changed());
+            List<Map<String, Object>> attributes = new ArrayList<>();
+            for (AttributeView attributeView : view.attributes()) {
+                attributes.add(toJson(attributeView));
             }
+            pid.put("attributes", attributes);
+            pids.add(pid);
         }
+        payload.put("pids", pids);
+        payload.put("jvm", jvm(System.getProperties(), ManagementFactory.getRuntimeMXBean().getInputArguments()));
+        return payload;
+    }
 
-        List<String> extra = new ArrayList<>();
-        for (String key : exposedKeys) {
-            if (!knownTunables.contains(key)) {
-                extra.add(key);
-            }
+    private static Map<String, Object> toJson(AttributeView view) {
+        ValidatorConfiguration.Attribute attribute = view.attribute();
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("id", attribute.id());
+        json.put("name", view.name());
+        json.put("description", view.description());
+        json.put("type", ConfigProxy.typeName(attribute.type()));
+        json.put("default", attribute.defaultValue());
+        if (attribute.sensitive()) {
+            json.put("configured", isSet(attribute.value()));
+        } else {
+            json.put("value", attribute.value());
         }
-
-        int known = knownTunables.size();
-        int exposed = exposedKeys.size();
-        double coveragePercent = known == 0 ? 100.0 : (exposed * 100.0) / known;
-
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("knownTunables", known);
-        summary.put("exposedTunables", exposed);
-        summary.put("missingTunables", missing.size());
-        summary.put("extraExposedTunables", extra.size());
-        summary.put("coveragePercent", Math.round(coveragePercent * 10.0d) / 10.0d);
-
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("contractVersion", "config.osgi.coverage.v1");
-        payload.put("generatedAtMs", System.currentTimeMillis());
-        payload.put("summary", summary);
-        payload.put("missing", missing);
-        payload.put("extra", extra);
-        response.getWriter().write(JsonOutputUtil.toJson(payload));
+        json.put("source", attribute.source().label());
+        json.put("changed", attribute.changed());
+        return json;
     }
 
-    public void handleDelta(HttpServletResponse response) throws IOException {
-        response.setStatus(HttpServletResponse.SC_OK);
-        response.setContentType("application/json; charset=UTF-8");
-
-        List<Map<String, Object>> schema = buildSchema();
-        Map<String, Object> effective = flattenComponents(buildComponents());
-        Map<String, Map<String, Object>> schemaByKey = new LinkedHashMap<>();
-        for (Map<String, Object> entry : schema) {
-            Object rawKey = entry.get("key");
-            if (rawKey != null) {
-                schemaByKey.put(String.valueOf(rawKey), entry);
-            }
-        }
-
-        List<Map<String, Object>> changed = new ArrayList<>();
-        List<Map<String, Object>> unchanged = new ArrayList<>();
-        for (Map.Entry<String, Map<String, Object>> schemaEntry : schemaByKey.entrySet()) {
-            String key = schemaEntry.getKey();
-            Map<String, Object> meta = schemaEntry.getValue();
-            Object defaultValue = meta.get("default");
-            Object currentValue = effective.get(key);
-
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("key", key);
-            row.put("current", currentValue);
-            row.put("default", defaultValue);
-            row.put("risk", meta.get("risk"));
-            row.put("reloadMode", meta.get("reloadMode"));
-            row.put("changed", !looselyEqual(currentValue, defaultValue));
-            row.put("justification", justificationFor(key, currentValue, defaultValue));
-
-            if (Boolean.TRUE.equals(row.get("changed"))) {
-                changed.add(row);
-            } else {
-                unchanged.add(row);
-            }
-        }
-
-        int expertChanged = countRisk(changed, "expert-only");
-        int guardedChanged = countRisk(changed, "guarded");
-        int safeChanged = countRisk(changed, "safe");
-
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("totalKeys", schemaByKey.size());
-        summary.put("changedKeys", changed.size());
-        summary.put("unchangedKeys", unchanged.size());
-        summary.put("expertOnlyChanged", expertChanged);
-        summary.put("guardedChanged", guardedChanged);
-        summary.put("safeChanged", safeChanged);
-
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("contractVersion", "config.osgi.delta.v1");
-        payload.put("generatedAtMs", System.currentTimeMillis());
-        payload.put("summary", summary);
-        payload.put("changed", changed);
-        payload.put("unchanged", unchanged);
-        response.getWriter().write(JsonOutputUtil.toJson(payload));
-    }
-
-    Map<String, Object> buildComponents() {
-        Map<String, Object> components = new LinkedHashMap<>();
-        components.put("aeronClusterTuning", AeronClusterTuningIntrospection.effectiveValues());
-        components.put("proposalQueueTuning", ProposalQueueTuningIntrospection.effectiveValues());
-        components.put("rateLimiterTuning", RateLimiterTuningIntrospection.effectiveValues());
-        components.put("tlsTuning", buildTlsTuning());
-        components.put("tokenAuthTuning", buildTokenAuthTuning());
-        components.put("fileStoreFlushTuning", buildFileStoreFlushTuning());
-        components.put("blockchainTuning", BlockchainConfigIntrospection.effectiveValues());
-        components.put("nodeRuntimeTuning", buildNodeRuntimeTuning());
-        components.put("runtimeUiTuning", buildRuntimeUiTuning());
-        return components;
-    }
-
-    Map<String, Object> buildSourcesMap() {
-        Map<String, Object> sources = new LinkedHashMap<>();
-        sources.put("aeronClusterTuning", AeronClusterTuningIntrospection.source());
-        sources.put("proposalQueueTuning", ProposalQueueTuningIntrospection.source());
-        sources.put("rateLimiterTuning", RateLimiterTuningIntrospection.source());
-        sources.put("tlsTuning", RuntimePropertySourceRegistry.getSource("tlsTuning", "system-properties"));
-        sources.put("tokenAuthTuning", RuntimePropertySourceRegistry.getSource("tokenAuthTuning", "system-properties-or-env"));
-        sources.put("fileStoreFlushTuning", RuntimePropertySourceRegistry.getSource("fileStoreFlushTuning", "system-properties"));
-        sources.put("blockchainTuning", BlockchainConfigIntrospection.source());
-        sources.put("nodeRuntimeTuning", RuntimePropertySourceRegistry.getSource("nodeRuntimeTuning", "system-properties-or-env"));
-        sources.put("runtimeUiTuning", RuntimePropertySourceRegistry.getSource("runtimeUiTuning", "system-properties"));
-        return sources;
-    }
-
-    List<Map<String, Object>> buildSchema() {
-        List<Map<String, Object>> schema = new ArrayList<>();
-
-        schema.add(schemaEntry("aeronClusterTuning.enabled", "boolean", false, "startup-only", "guarded", "Enable Aeron cluster consensus", "consensus.enabled"));
-        schema.add(schemaEntry("aeronClusterTuning.node_id", "int", 0, "startup-only", "guarded", "Aeron cluster node id", "aeron.cluster.nodeId"));
-        schema.add(schemaEntry("aeronClusterTuning.self_url_configured", "boolean", false, "startup-only", "guarded", "Whether an explicit self URL is configured", "consensus.self.url"));
-        schema.add(schemaEntry("aeronClusterTuning.peer_urls_count", "int", 0, "startup-only", "guarded", "Number of configured peer URLs", "consensus.peers"));
-        schema.add(schemaEntry("aeronClusterTuning.observe_elections", "boolean", false, "startup-only", "safe", "Observe elections before genesis writes (OSGi config only; off in the standalone runtime)", "osgi:AeronClusterConfig.observeElections"));
-        schema.add(schemaEntry("aeronClusterTuning.log_cluster_state_details", "boolean", false, "startup-only", "safe", "Enable verbose cluster startup logging", "osgi:AeronClusterConfig.logClusterStateDetails"));
-        schema.add(schemaEntry("aeronClusterTuning.cluster_environment", "string", "", "startup-only", "guarded", "Environment label (dev/staging/prod), reported only", "oak.cluster.environment"));
-        schema.add(schemaEntry("aeronClusterTuning.session_timeout_minutes", "int", 0, "startup-only", "expert-only", "Aeron session timeout override", "oak.cluster.session.timeout.minutes"));
-        schema.add(schemaEntry("aeronClusterTuning.media_driver_timeout_ms", "int", 0, "startup-only", "expert-only", "MediaDriver timeout override", "oak.cluster.media.driver.timeout.ms"));
-        schema.add(schemaEntry("aeronClusterTuning.cluster_term_length_bytes", "int", 0, "startup-only", "expert-only", "Aeron cluster term length", "oak.cluster.term.length.bytes"));
-        schema.add(schemaEntry("aeronClusterTuning.peer_probe_mode", "string", "", "startup-only", "guarded", "Peer probe mode for health checks", "oak.health.peerProbeMode"));
-        schema.add(schemaEntry("aeronClusterTuning.socket_send_buffer_bytes", "string", "auto", "startup-only", "guarded", "Aeron socket send buffer size", "aeron.socket.so_sndbuf"));
-        schema.add(schemaEntry("aeronClusterTuning.socket_receive_buffer_bytes", "string", "auto", "startup-only", "guarded", "Aeron socket receive buffer size", "aeron.socket.so_rcvbuf"));
-        schema.add(schemaEntry("aeronClusterTuning.publication_term_buffer_length_bytes", "int", 0, "startup-only", "expert-only", "Aeron publication term buffer length", "oak.cluster.publication.term.buffer.length.bytes"));
-        schema.add(schemaEntry("aeronClusterTuning.heartbeat_max_age_ms", "long", 0L, "startup-only", "guarded", "Heartbeat age threshold for liveness", "oak.cluster.heartbeat.maxAgeMs"));
-        schema.add(schemaEntry("aeronClusterTuning.reachability_cache_ms", "long", 0L, "startup-only", "guarded", "Peer reachability cache duration", "oak.cluster.reachability.cacheMs"));
-        schema.add(schemaEntry("aeronClusterTuning.reachability_connect_timeout_ms", "int", 0, "startup-only", "expert-only", "Peer reachability connect timeout", "oak.cluster.reachability.connectTimeoutMs"));
-        schema.add(schemaEntry("aeronClusterTuning.reachability_read_timeout_ms", "int", 0, "startup-only", "expert-only", "Peer reachability read timeout", "oak.cluster.reachability.readTimeoutMs"));
-        schema.add(schemaEntry("aeronClusterTuning.reconnect_max_attempts", "int", 0, "startup-only", "guarded", "Peer reconnect attempt ceiling", "oak.cluster.reconnect.maxAttempts"));
-        schema.add(schemaEntry("aeronClusterTuning.max_concurrent_sessions", "int", 0, "startup-only", "expert-only", "ConsensusModule max concurrent sessions override", "oak.cluster.max.concurrent.sessions"));
-        schema.add(schemaEntry("aeronClusterTuning.cluster_base_port", "int", AeronClusterTopology.DEFAULT_PORT_BASE, "startup-only", "expert-only", "Aeron base port; member ports are derived from it", "aeron.cluster.basePort"));
-        schema.add(schemaEntry("aeronClusterTuning.effective_session_timeout_seconds", "long", AeronClusterLauncher.DEFAULT_SESSION_TIMEOUT_SECONDS, "startup-only", "expert-only", "Effective Aeron session timeout; the seconds property takes precedence over minutes", "oak.cluster.session.timeout.seconds"));
-        schema.add(schemaEntry("aeronClusterTuning.snapshot_interval_ms", "long", SnapshotTrigger.DEFAULT_INTERVAL_MS, "startup-only", "guarded", "Leader snapshot interval by elapsed time (0 disables)", "oak.aeron.snapshot.intervalMs"));
-        schema.add(schemaEntry("aeronClusterTuning.snapshot_entry_interval", "long", SnapshotTrigger.DEFAULT_ENTRY_INTERVAL, "startup-only", "guarded", "Leader snapshot interval by applied entries (0 disables)", "oak.aeron.snapshot.entryInterval"));
-
-        schema.add(schemaEntry("proposalQueueTuning.max_message_batch", "int", ProposalQueueTuning.DEFAULT_MAX_MESSAGE_BATCH, "runtime-readable", "guarded", "Max Aeron batches per sender cycle", "oak.proposal.batch.max"));
-        schema.add(schemaEntry("proposalQueueTuning.finalization_chunk_size", "int", ProposalQueueTuning.DEFAULT_FINALIZATION_CHUNK_SIZE, "runtime-readable", "guarded", "Max proposals released per chunk when draining verified work to Aeron", "oak.proposal.finalization.chunk.size"));
-        schema.add(schemaEntry("proposalQueueTuning.finalization_chunk_delay_ms", "long", ProposalQueueTuning.DEFAULT_FINALIZATION_CHUNK_DELAY_MS, "runtime-readable", "guarded", "Optional delay between verified release chunks; 0 disables pacing", "oak.proposal.finalization.chunk.delay.ms"));
-        schema.add(schemaEntry("proposalQueueTuning.max_pending_messages", "long", ProposalQueueTuning.DEFAULT_MAX_PENDING_MESSAGES, "runtime-readable", "expert-only", "Backpressure pending-message ceiling", "oak.consensus.max.pending.messages"));
-        schema.add(schemaEntry("proposalQueueTuning.backpressure_timeout_ms", "long", ProposalQueueTuning.DEFAULT_BACKPRESSURE_TIMEOUT_MS, "runtime-readable", "expert-only", "Timeout while waiting under backpressure", "oak.consensus.backpressure.timeout.ms"));
-        schema.add(schemaEntry("proposalQueueTuning.persistence_flush_interval_ms", "long", ProposalQueueTuning.DEFAULT_PERSISTENCE_FLUSH_INTERVAL_MS, "runtime-readable", "guarded", "Durability flush interval", "oak.proposal.persistence.flush.ms"));
-        schema.add(schemaEntry("proposalQueueTuning.persistence_flush_batch", "int", ProposalQueueTuning.DEFAULT_PERSISTENCE_FLUSH_BATCH, "runtime-readable", "guarded", "Durability flush batch threshold", "oak.proposal.persistence.flush.batch"));
-        schema.add(schemaEntry("proposalQueueTuning.persistence_enabled", "boolean", ProposalQueueTuning.DEFAULT_PERSISTENCE_ENABLED, "runtime-readable", "guarded", "Enable persistent queue snapshots", "oak.proposal.persistence.enabled"));
-        schema.add(schemaEntry("proposalQueueTuning.confirmation_timeout_ms", "long", ProposalQueueTuning.DEFAULT_CONFIRMATION_TIMEOUT_MS, "runtime-readable", "guarded", "Proposal confirmation timeout", "oak.proposal.confirmation.timeout.ms"));
-        schema.add(schemaEntry("proposalQueueTuning.required_confirmations", "int", 1, "runtime-readable", "guarded", "Minimum payment confirmations before verifier release", "oak.proposal.confirmation.required"));
-        schema.add(schemaEntry("proposalQueueTuning.restore_timeout_ms", "long", ProposalQueueTuning.DEFAULT_CONFIRMATION_TIMEOUT_MS, "runtime-readable", "guarded", "Proposal restore timeout", "oak.proposal.restore.timeout.ms"));
-        schema.add(schemaEntry("proposalQueueTuning.verifier_threads", "int", ProposalQueueTuning.DEFAULT_VERIFIER_THREADS, "runtime-readable", "expert-only", "Verifier worker thread count", "oak.proposal.verifier.threads"));
-        schema.add(schemaEntry("proposalQueueTuning.processed_retention_ms", "long", ProposalQueueTuning.DEFAULT_PROCESSED_RETENTION_MS, "runtime-readable", "guarded", "Retention of processed proposal ids", "oak.proposal.processed.retention.ms"));
-        schema.add(schemaEntry("proposalQueueTuning.backpressure_park_nanos", "long", ProposalQueueTuning.DEFAULT_BACKPRESSURE_PARK_NANOS, "runtime-readable", "expert-only", "Backpressure park interval", "oak.consensus.backpressure.park.nanos"));
-        schema.add(schemaEntry("proposalQueueTuning.counter_rotation_interval_ms", "long", ProposalQueueTuning.DEFAULT_COUNTER_ROTATION_INTERVAL_MS, "runtime-readable", "guarded", "Counter rotation interval", "oak.proposal.counter.rotation.ms"));
-        schema.add(schemaEntry("proposalQueueTuning.release_mode", "string", ProposalQueueTuning.DEFAULT_RELEASE_MODE, "runtime-readable", "guarded", "Verified release pipeline mode (adaptive-active is the only mode; every other value resolves to it)", "oak.proposal.release.mode"));
-        schema.add(schemaEntry("proposalQueueTuning.validator_hosted_binary_upload_enabled", "boolean", ProposalQueueTuning.DEFAULT_VALIDATOR_HOSTED_BINARY_UPLOAD_ENABLED, "runtime-readable", "guarded", "Enable validator-hosted binary upload handling", "oak.proposal.validator.binary.upload.enabled"));
-        schema.add(schemaEntry("proposalQueueTuning.max_retry_count", "int", ProposalQueueTuning.DEFAULT_MAX_RETRY_COUNT, "runtime-readable", "guarded", "Proposal retry ceiling", "oak.proposal.max.retry.count"));
-        schema.add(schemaEntry("proposalQueueTuning.payload_inline_max_bytes", "long", ProposalQueueTuning.DEFAULT_PAYLOAD_INLINE_MAX_BYTES, "runtime-readable", "expert-only", "Largest payload kept inline before spilling to disk", "oak.proposal.payload.inline.max.bytes"));
-        schema.add(schemaEntry("proposalQueueTuning.payload_spill_soft_pending", "long", ProposalQueueTuning.DEFAULT_PAYLOAD_SPILL_SOFT_PENDING, "runtime-readable", "expert-only", "Pending-proposal count at which payloads start spilling", "oak.proposal.payload.spill.soft.pending"));
-        schema.add(schemaEntry("proposalQueueTuning.payload_spill_max_bytes", "long", ProposalQueueTuning.DEFAULT_PAYLOAD_SPILL_MAX_BYTES, "runtime-readable", "expert-only", "Spill directory byte ceiling", "oak.proposal.payload.spill.max.bytes"));
-        schema.add(schemaEntry("proposalQueueTuning.hard_max_pending_proposals", "long", ProposalQueueTuning.DEFAULT_HARD_MAX_PENDING_PROPOSALS, "runtime-readable", "expert-only", "Hard pending-proposal ceiling before admission is refused", "oak.proposal.hard.max.pending"));
-        schema.add(schemaEntry("proposalQueueTuning.payload_spill_dir", "string", ProposalQueueTuning.DEFAULT_PAYLOAD_SPILL_DIR, "runtime-readable", "guarded", "Payload spill directory (empty uses the store default)", "oak.proposal.payload.spill.dir"));
-
-        schema.add(schemaEntry("rateLimiterTuning.enabled", "boolean", true, "startup-only", "safe", "Enable HTTP rate limiting", RateLimiter.PROP_ENABLED));
-        schema.add(schemaEntry("rateLimiterTuning.requests_per_second", "int", RateLimiter.DEFAULT_REQUESTS_PER_SECOND, "startup-only", "guarded", "Per-client request budget", RateLimiter.PROP_REQUESTS_PER_SECOND));
-        schema.add(schemaEntry("rateLimiterTuning.write_rps", "int", RateLimiter.DEFAULT_WRITE_RPS, "startup-only", "guarded", "Per-wallet write budget", RateLimiter.PROP_WRITE_RPS));
-        schema.add(schemaEntry("rateLimiterTuning.burst_size", "int", RateLimiter.DEFAULT_BURST_SIZE, "startup-only", "guarded", "Per-client burst size", RateLimiter.PROP_BURST_SIZE));
-        schema.add(schemaEntry("rateLimiterTuning.global_rps", "int", RateLimiter.DEFAULT_GLOBAL_RPS, "startup-only", "guarded", "Global request budget", RateLimiter.PROP_GLOBAL_RPS));
-
-        schema.add(schemaEntry("tlsTuning.enabled", "boolean", false, "startup-only", "expert-only", "Enable TLS listener", TlsConfiguration.PROP_TLS_ENABLED));
-        schema.add(schemaEntry("tlsTuning.keystore_type", "string", TlsConfiguration.DEFAULT_KEYSTORE_TYPE, "startup-only", "guarded", "TLS keystore format", TlsConfiguration.PROP_KEYSTORE_TYPE));
-        schema.add(schemaEntry("tlsTuning.keystore_path_configured", "boolean", false, "startup-only", "expert-only", "Whether TLS keystore path is configured", TlsConfiguration.PROP_KEYSTORE_PATH));
-        schema.add(schemaEntry("tlsTuning.truststore_path_configured", "boolean", false, "startup-only", "expert-only", "Whether TLS truststore path is configured", TlsConfiguration.PROP_TRUSTSTORE_PATH));
-        schema.add(schemaEntry("tlsTuning.client_auth", "string", TlsConfiguration.DEFAULT_CLIENT_AUTH, "startup-only", "expert-only", "TLS client auth mode", TlsConfiguration.PROP_CLIENT_AUTH));
-        schema.add(schemaEntry("tlsTuning.protocols", "string", TlsConfiguration.DEFAULT_PROTOCOLS, "startup-only", "guarded", "Allowed TLS protocol list", TlsConfiguration.PROP_PROTOCOLS));
-        schema.add(schemaEntry("tlsTuning.ciphers_configured", "boolean", false, "startup-only", "expert-only", "Whether explicit cipher suites are configured", TlsConfiguration.PROP_CIPHERS));
-
-        schema.add(schemaEntry("tokenAuthTuning.auth_token_configured", "boolean", false, "startup-only", "expert-only", "Whether API auth token is configured", AuthTokenValidator.TOKEN_PROPERTY_NAME + "|" + AuthTokenValidator.TOKEN_ENV_VAR_NAME));
-        schema.add(schemaEntry("tokenAuthTuning.auth_required", "boolean", true, "startup-only", "expert-only", "Whether the validator refuses to start without an API auth token", AuthTokenValidator.REQUIRED_PROPERTY_NAME + "|" + AuthTokenValidator.REQUIRED_ENV_VAR_NAME));
-
-        schema.add(schemaEntry("fileStoreFlushTuning.flush_interval_ms", "long", FileStoreFlushService.DEFAULT_FLUSH_INTERVAL_MS, "startup-only", "guarded", "FileStore async flush interval", "oak.filestore.flush.ms"));
-        schema.add(schemaEntry("fileStoreFlushTuning.flush_batch", "int", FileStoreFlushService.DEFAULT_FLUSH_BATCH, "startup-only", "guarded", "FileStore async flush batch threshold", "oak.filestore.flush.batch"));
-
-        schema.add(schemaEntry("blockchainTuning.mode", "string", "mock", "startup-only", "guarded", "Blockchain mode override", "oak.blockchain.mode"));
-        schema.add(schemaEntry("blockchainTuning.contract_address", "string", "", "startup-only", "guarded", "Blockchain contract address override", "oak.blockchain.contractAddress"));
-        schema.add(schemaEntry("blockchainTuning.rpc_url_configured", "boolean", false, "startup-only", "guarded", "Whether RPC URL is configured via OSGi/env/system", "oak.blockchain.rpcUrl"));
-        schema.add(schemaEntry("blockchainTuning.gas_price_gwei", "long", BlockchainConfig.DEFAULT_GAS_PRICE_GWEI, "runtime-readable", "guarded", "Gas price assumption for write estimate math", "oak.blockchain.gasPriceGwei"));
-        schema.add(schemaEntry("blockchainTuning.gas_write_standard", "long", BlockchainConfig.DEFAULT_GAS_WRITE_STANDARD, "runtime-readable", "guarded", "Measured gas units for STANDARD write path", "oak.blockchain.gas.write.standard"));
-        schema.add(schemaEntry("blockchainTuning.gas_write_express", "long", BlockchainConfig.DEFAULT_GAS_WRITE_EXPRESS, "runtime-readable", "guarded", "Measured gas units for EXPRESS write path", "oak.blockchain.gas.write.express"));
-        schema.add(schemaEntry("blockchainTuning.gas_write_priority", "long", BlockchainConfig.DEFAULT_GAS_WRITE_PRIORITY, "runtime-readable", "guarded", "Measured gas units for PRIORITY write path", "oak.blockchain.gas.write.priority"));
-        // Derived estimates; defaults are the tier base price plus 3 gwei x 74,534 gas.
-        schema.add(schemaEntry("blockchainTuning.estimated_total_wei_standard", "string", "1223602000000000", "derived", "safe", "Estimated STANDARD write cost in wei (derived from gas settings)", "oak.blockchain.gas.write.standard"));
-        schema.add(schemaEntry("blockchainTuning.estimated_total_wei_express", "string", "2223602000000000", "derived", "safe", "Estimated EXPRESS write cost in wei (derived from gas settings)", "oak.blockchain.gas.write.express"));
-        schema.add(schemaEntry("blockchainTuning.estimated_total_wei_priority", "string", "10223602000000000", "derived", "safe", "Estimated PRIORITY write cost in wei (derived from gas settings)", "oak.blockchain.gas.write.priority"));
-
-        schema.add(schemaEntry("nodeRuntimeTuning.consensus_enabled", "boolean", false, "startup-only", "guarded", "Enable consensus startup", "consensus.enabled"));
-        schema.add(schemaEntry("nodeRuntimeTuning.consensus_mode", "string", "aeron", "startup-only", "guarded", "Consensus mode selector", "consensus.mode"));
-        schema.add(schemaEntry("nodeRuntimeTuning.wallet_keystore_path_configured", "boolean", false, "startup-only", "guarded", "Whether node wallet keystore path is configured", "wallet.keystore.path"));
-        schema.add(schemaEntry("nodeRuntimeTuning.blob_url_signing_configured", "boolean", false, "startup-only", "guarded", "Whether signed, expiring blob download URLs can be issued and verified (the keys are never reported)", "oak.blob.url.keys|OAK_BLOB_URL_KEYS"));
-        schema.add(schemaEntry("nodeRuntimeTuning.verify_signatures_on_apply", "boolean", true, "startup-only", "guarded", "Every member verifies the wallet signature of each replicated write and delete; use the same value on every member", ReplicatedSignatureCheck.ENABLED_PROPERTY + "|" + ReplicatedSignatureCheck.ENABLED_ENV));
-        schema.add(schemaEntry("nodeRuntimeTuning.ingress_auth", "string", IngressAuth.MODE_OFF, "startup-only", "guarded", "Aeron cluster ingress admits only trusted members proving their ML-DSA-65 identity (off or ml-dsa-65); use the same value and trusted keys on every member", IngressAuth.MODE_PROPERTY + "|" + IngressAuth.MODE_ENV));
-        schema.add(schemaEntry("nodeRuntimeTuning.http_port", "int", 0, "startup-only", "safe", "Optional plain HTTP port when TLS is enabled", "http.port"));
-        schema.add(schemaEntry("nodeRuntimeTuning.aeron_dir_name_configured", "boolean", false, "startup-only", "expert-only", "Whether a custom Aeron directory is configured", "aeron.dir.name"));
-        schema.add(schemaEntry("nodeRuntimeTuning.aeron_cluster_hostnames_configured", "boolean", false, "startup-only", "expert-only", "Whether explicit Aeron hostnames are configured", "aeron.cluster.hostnames"));
-        schema.add(schemaEntry("nodeRuntimeTuning.proposal_persistence_dir_configured", "boolean", false, "startup-only", "guarded", "Whether an explicit proposal persistence directory is configured", "oak.proposal.persistence.dir|OAK_PROPOSAL_PERSISTENCE_DIR"));
-        schema.add(schemaEntry("nodeRuntimeTuning.consensus_safety_enabled", "boolean", true, "startup-only", "expert-only", "Genesis v2 consensus safety; the Aeron service refuses to start when false", "oak.consensus.safety.enabled"));
-        schema.add(schemaEntry("nodeRuntimeTuning.http_bind_host", "string", "", "startup-only", "guarded", "HTTP bind address (empty listens on all interfaces)", "http.bind.host"));
-        schema.add(schemaEntry("nodeRuntimeTuning.segment_backend", "string", "local", "startup-only", "guarded", "Segment store backend (local, azure, aws)", "oak.segment.backend|OAK_SEGMENT_BACKEND"));
-        schema.add(schemaEntry("nodeRuntimeTuning.blob_backend", "string", "", "startup-only", "guarded", "Blob store backend, required: file (one host), aws (Amazon S3, Cloudflare R2, S3-compatible) or azure", "oak.blob.backend|OAK_BLOB_BACKEND"));
-        schema.add(schemaEntry("nodeRuntimeTuning.sharding_enabled", "boolean", false, "startup-only", "guarded", "Path-prefix sharding across clusters", "oak.sharding.enabled"));
-        schema.add(schemaEntry("nodeRuntimeTuning.wallet_passphrase_configured", "boolean", false, "startup-only", "guarded", "Whether the validator wallet key is encrypted with a passphrase", "validator.wallet.passphrase|VALIDATOR_WALLET_PASSPHRASE"));
-
-        schema.add(schemaEntry("runtimeUiTuning.browser_ui_enabled", "boolean", true, "startup-only", "safe", "Enable in-process browser UI routes", "oak.http.browser.ui.enabled"));
-        schema.add(schemaEntry("runtimeUiTuning.external_dashboard_url_configured", "boolean", false, "startup-only", "safe", "Whether external dashboard URL is configured", "oak.dashboard.external.url"));
-        return schema;
-    }
-
-    private Map<String, Object> buildTlsTuning() {
-        Map<String, Object> values = new LinkedHashMap<>();
-        values.put("enabled", readBoolean(TlsConfiguration.PROP_TLS_ENABLED, false));
-        values.put("keystore_type", readString(TlsConfiguration.PROP_KEYSTORE_TYPE, TlsConfiguration.DEFAULT_KEYSTORE_TYPE));
-        values.put("keystore_path_configured", RuntimeConfigValueResolver.hasConfiguredValue(TlsConfiguration.PROP_KEYSTORE_PATH));
-        values.put("truststore_path_configured", RuntimeConfigValueResolver.hasConfiguredValue(TlsConfiguration.PROP_TRUSTSTORE_PATH));
-        values.put("client_auth", readString(TlsConfiguration.PROP_CLIENT_AUTH, TlsConfiguration.DEFAULT_CLIENT_AUTH));
-        values.put("protocols", readString(TlsConfiguration.PROP_PROTOCOLS, TlsConfiguration.DEFAULT_PROTOCOLS));
-        values.put("ciphers_configured", RuntimeConfigValueResolver.hasConfiguredValue(TlsConfiguration.PROP_CIPHERS));
-        return values;
-    }
-
-    private Map<String, Object> buildTokenAuthTuning() {
-        Map<String, Object> values = new LinkedHashMap<>();
-        boolean tokenConfigured = RuntimeConfigValueResolver.hasConfiguredValue(
-            AuthTokenValidator.TOKEN_PROPERTY_NAME,
-            AuthTokenValidator.TOKEN_ENV_VAR_NAME);
-        values.put("auth_token_configured", tokenConfigured);
-        values.put("auth_required", AuthTokenValidator.isRequired());
-        return values;
-    }
-
-    private Map<String, Object> buildFileStoreFlushTuning() {
-        Map<String, Object> values = new LinkedHashMap<>();
-        values.put("flush_interval_ms", readLong("oak.filestore.flush.ms", FileStoreFlushService.DEFAULT_FLUSH_INTERVAL_MS));
-        values.put("flush_batch", readInt("oak.filestore.flush.batch", FileStoreFlushService.DEFAULT_FLUSH_BATCH));
-        return values;
-    }
-
-    private Map<String, Object> buildRuntimeUiTuning() {
-        Map<String, Object> values = new LinkedHashMap<>();
-        values.put("browser_ui_enabled", readBoolean("oak.http.browser.ui.enabled", true));
-        values.put("external_dashboard_url_configured",
-            RuntimeConfigValueResolver.hasConfiguredValue("oak.dashboard.external.url"));
-        return values;
-    }
-
-    private Map<String, Object> buildNodeRuntimeTuning() {
-        Map<String, Object> values = new LinkedHashMap<>();
-        values.put("consensus_enabled", readBoolean("consensus.enabled", false));
-        values.put("consensus_mode", readString("consensus.mode", "aeron"));
-        values.put("wallet_keystore_path_configured",
-            RuntimeConfigValueResolver.hasConfiguredValue("wallet.keystore.path"));
-        values.put("blob_url_signing_configured", RuntimeConfigValueResolver.hasText(
-            RuntimeConfigValueResolver.readString("oak.blob.url.keys", "OAK_BLOB_URL_KEYS", null)));
-        values.put("verify_signatures_on_apply", ReplicatedSignatureCheck.fromConfig().isEnabled());
-        values.put("ingress_auth", IngressAuth.configuredMode());
-        values.put("http_port", readInt("http.port", 0));
-        values.put("aeron_dir_name_configured",
-            RuntimeConfigValueResolver.hasConfiguredValue("aeron.dir.name"));
-        values.put("aeron_cluster_hostnames_configured",
-            RuntimeConfigValueResolver.hasConfiguredValue("aeron.cluster.hostnames"));
-        values.put("proposal_persistence_dir_configured",
-            RuntimeConfigValueResolver.hasConfiguredValue("oak.proposal.persistence.dir", "OAK_PROPOSAL_PERSISTENCE_DIR"));
-        values.put("consensus_safety_enabled", ConsensusSafety.isEnabled());
-        values.put("http_bind_host", readString("http.bind.host", ""));
-        putStorageBackends(values);
-        values.put("sharding_enabled", readBoolean("oak.sharding.enabled", false));
-        values.put("wallet_passphrase_configured", System.getenv("VALIDATOR_WALLET_PASSPHRASE") != null
-            || System.getProperty("validator.wallet.passphrase") != null);
-        return values;
-    }
-
-    private static void putStorageBackends(Map<String, Object> values) {
-        if (!RuntimeConfigValueResolver.hasText(
-                RuntimeConfigValueResolver.readString("oak.blob.backend", "OAK_BLOB_BACKEND", null))) {
-            // Unconfigured rather than invalid: startup refuses to run until a blob backend is set.
-            values.put("segment_backend", RuntimeConfigValueResolver.readString(
-                "oak.segment.backend", "OAK_SEGMENT_BACKEND", "local").trim().toLowerCase(Locale.ROOT));
-            values.put("blob_backend", "");
-            return;
-        }
-        try {
-            StorageBackendConfig storage = StorageBackendConfig.load();
-            values.put("segment_backend", storage.getSegmentBackend().name().toLowerCase(Locale.ROOT));
-            values.put("blob_backend", storage.getBlobBackend().name().toLowerCase(Locale.ROOT));
-        } catch (IllegalStateException e) {
-            values.put("segment_backend", "invalid");
-            values.put("blob_backend", "invalid");
-        }
-    }
-
-    /** Known tunables are the effective values the runtime reports, so schema gaps surface as missing. */
-    private Set<String> buildKnownTunables() {
-        return new LinkedHashSet<>(flattenComponents(buildComponents()).keySet());
-    }
-
-    private static Map<String, Object> flattenComponents(Map<String, Object> components) {
-        Map<String, Object> flat = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> component : components.entrySet()) {
-            String componentName = component.getKey();
-            Object rawValue = component.getValue();
-            if (!(rawValue instanceof Map)) {
-                continue;
-            }
-            Map<?, ?> values = (Map<?, ?>) rawValue;
-            for (Map.Entry<?, ?> valueEntry : values.entrySet()) {
-                if (valueEntry.getKey() == null) {
-                    continue;
+    /** The configuration with the names and descriptions of its metatype, attributes in declaration order. */
+    static List<PidView> describe(ValidatorConfiguration config) {
+        List<PidView> views = new ArrayList<>();
+        for (ValidatorConfiguration.Pid pid : config.pids()) {
+            MetatypeCatalog.Definition definition = MetatypeCatalog.load(pid.type());
+            Map<String, MetatypeCatalog.Attribute> declared = new LinkedHashMap<>();
+            if (definition != null) {
+                for (MetatypeCatalog.Attribute attribute : definition.attributes) {
+                    declared.put(attribute.id, attribute);
                 }
-                flat.put(componentName + "." + valueEntry.getKey(), valueEntry.getValue());
+            }
+            List<String> order = new ArrayList<>(declared.keySet());
+            List<AttributeView> attributes = new ArrayList<>();
+            for (ValidatorConfiguration.Attribute attribute : pid.attributes()) {
+                MetatypeCatalog.Attribute meta = declared.get(attribute.id());
+                attributes.add(new AttributeView(attribute,
+                    meta != null && !meta.name.isEmpty() ? meta.name : attribute.id(),
+                    meta != null ? meta.description : ""));
+            }
+            attributes.sort(Comparator.comparingInt(a -> {
+                int index = order.indexOf(a.attribute().id());
+                return index >= 0 ? index : Integer.MAX_VALUE;
+            }));
+            views.add(new PidView(pid,
+                definition != null ? definition.name : pid.type().getSimpleName(),
+                definition != null ? definition.description : "",
+                attributes));
+        }
+        return views;
+    }
+
+    /**
+     * Settings that stay JVM options: system properties of Oak, Aeron, Agrona and logback, and the JVM's
+     * own arguments. Credential-like values are redacted.
+     */
+    static Map<String, Object> jvm(Properties systemProperties, List<String> inputArguments) {
+        Map<String, Object> properties = new TreeMap<>();
+        for (String name : systemProperties.stringPropertyNames()) {
+            for (String prefix : JVM_PROPERTY_PREFIXES) {
+                if (name.startsWith(prefix)) {
+                    properties.put(name, redact(name, systemProperties.getProperty(name)));
+                    break;
+                }
             }
         }
-        return flat;
+        List<String> arguments = new ArrayList<>();
+        for (String argument : inputArguments) {
+            int equals = argument.indexOf('=');
+            arguments.add(argument.startsWith("-D") && equals > 0
+                ? argument.substring(0, equals + 1) + redact(argument.substring(2, equals), argument.substring(equals + 1))
+                : argument);
+        }
+        Map<String, Object> jvm = new LinkedHashMap<>();
+        jvm.put("properties", properties);
+        jvm.put("inputArguments", arguments);
+        return jvm;
     }
 
-    static boolean looselyEqual(Object a, Object b) {
-        if (a == b) {
-            return true;
-        }
-        if (a == null || b == null) {
-            return false;
-        }
-        if ("auto".equals(String.valueOf(b))) {
-            // "auto" means platform-managed default, not a concrete numeric target.
-            return true;
-        }
-        if (a instanceof Number && b instanceof Number) {
-            double da = ((Number) a).doubleValue();
-            double db = ((Number) b).doubleValue();
-            return Double.compare(da, db) == 0;
-        }
-        return String.valueOf(a).equals(String.valueOf(b));
+    private static String redact(String name, String value) {
+        return ValidatorConfiguration.isSensitive(name) ? "(redacted)" : value;
     }
 
-    private static int countRisk(List<Map<String, Object>> rows, String risk) {
-        int count = 0;
-        for (Map<String, Object> row : rows) {
-            Object raw = row.get("risk");
-            if (raw != null && risk.equals(String.valueOf(raw))) {
-                count++;
-            }
+    static boolean isSet(Object value) {
+        if (value instanceof String[]) {
+            return ((String[]) value).length > 0;
         }
-        return count;
-    }
-
-    private static String justificationFor(String key, Object currentValue, Object defaultValue) {
-        if ("proposalQueueTuning.verifier_threads".equals(key)
-            && !looselyEqual(currentValue, defaultValue)) {
-            return "Raised to reduce verifier queue pressure and mempool buildup during sustained load.";
-        }
-        if ("proposalQueueTuning.finalization_chunk_size".equals(key)
-            && !looselyEqual(currentValue, defaultValue)) {
-            return "Adjusted to increase per-cycle verified release throughput under backlog.";
-        }
-        if ("proposalQueueTuning.finalization_chunk_delay_ms".equals(key)
-            && !looselyEqual(currentValue, defaultValue)) {
-            return "Adjusted to control optional pacing between verified release chunks.";
-        }
-        if ("proposalQueueTuning.max_message_batch".equals(key)
-            && !looselyEqual(currentValue, defaultValue)) {
-            return "Adjusted to tune Aeron sender batching and reduce queue drain latency.";
-        }
-        if ("proposalQueueTuning.persistence_flush_batch".equals(key)
-            && !looselyEqual(currentValue, defaultValue)) {
-            return "Adjusted to amortize flush I/O under write pressure.";
-        }
-        if ("proposalQueueTuning.persistence_flush_interval_ms".equals(key)
-            && !looselyEqual(currentValue, defaultValue)) {
-            return "Adjusted to balance durability latency against flush overhead.";
-        }
-        return null;
-    }
-
-    private static int readInt(String key, int defaultValue) {
-        return RuntimeConfigValueResolver.readInt(key, defaultValue);
-    }
-
-    private static long readLong(String key, long defaultValue) {
-        return RuntimeConfigValueResolver.readLong(key, defaultValue);
-    }
-
-    private static boolean readBoolean(String key, boolean defaultValue) {
-        return RuntimeConfigValueResolver.readBoolean(key, defaultValue);
-    }
-
-    private static String readString(String key, String defaultValue) {
-        return RuntimeConfigValueResolver.readString(key, defaultValue);
-    }
-
-    private Map<String, Object> schemaEntry(String key,
-                                            String type,
-                                            Object defaultValue,
-                                            String reloadMode,
-                                            String risk,
-                                            String description,
-                                            String systemPropertyAlias) {
-        Map<String, Object> entry = new LinkedHashMap<>();
-        entry.put("key", key);
-        entry.put("type", type);
-        entry.put("default", defaultValue);
-        entry.put("reloadMode", reloadMode);
-        entry.put("risk", risk);
-        entry.put("description", description);
-        entry.put("systemPropertyAlias", systemPropertyAlias);
-        return entry;
+        return value != null && !String.valueOf(value).trim().isEmpty();
     }
 }

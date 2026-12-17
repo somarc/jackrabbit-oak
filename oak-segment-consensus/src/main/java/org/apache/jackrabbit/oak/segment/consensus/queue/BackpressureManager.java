@@ -82,9 +82,9 @@ public class BackpressureManager {
      * Create a new backpressure manager.
      */
     public BackpressureManager() {
-        this(ProposalQueueTuningRegistry.get().maxPendingMessages(),
-            ProposalQueueTuningRegistry.get().backpressureTimeoutMs(),
-            ProposalQueueTuningRegistry.get().backpressureParkNanos());
+        this(ProposalQueueTuning.current().maxPendingMessages(),
+            ProposalQueueTuning.current().backpressureTimeoutMs(),
+            ProposalQueueTuning.current().backpressureParkNanos());
     }
 
     /**

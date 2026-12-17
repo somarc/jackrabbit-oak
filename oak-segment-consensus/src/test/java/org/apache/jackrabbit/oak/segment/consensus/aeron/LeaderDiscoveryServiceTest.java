@@ -19,7 +19,9 @@ package org.apache.jackrabbit.oak.segment.consensus.aeron;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.aeron.cluster.service.Cluster;
-import org.apache.jackrabbit.oak.segment.http.server.AuthTokenValidator;
+import org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.io.OutputStream;
@@ -43,6 +45,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class LeaderDiscoveryServiceTest {
+
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void testNotifyBecameLeaderUpdatesKnownAndCache() {
@@ -368,18 +373,12 @@ public class LeaderDiscoveryServiceTest {
             }
         });
         server.start();
-        String previous = System.getProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME);
-        System.setProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME, "cluster-token");
+        config.set(TokenAuthTuningConfig.class, "auth.token", "cluster-token");
         try {
             LeaderDiscoveryService service = new LeaderDiscoveryService(
                 List.of("http://127.0.0.1:" + server.getAddress().getPort()));
             assertEquals("http://leader-auth:8090", service.discoverLeader(null));
         } finally {
-            if (previous == null) {
-                System.clearProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME);
-            } else {
-                System.setProperty(AuthTokenValidator.TOKEN_PROPERTY_NAME, previous);
-            }
             server.stop(0);
         }
     }

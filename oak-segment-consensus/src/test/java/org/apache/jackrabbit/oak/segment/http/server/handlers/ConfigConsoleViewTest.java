@@ -16,143 +16,71 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-
-import org.apache.jackrabbit.oak.segment.consensus.config.MetatypeCatalog;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningConfig;
-import org.junit.After;
-import org.junit.Test;
-
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+
+import java.util.Map;
+
+import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
+import org.junit.Test;
 
 public class ConfigConsoleViewTest {
 
-    private static final String UI_PROPERTY = "oak.http.browser.ui.enabled";
-
-    @After
-    public void tearDown() {
-        System.clearProperty(UI_PROPERTY);
-    }
-
     @Test
-    public void everyMappedConfigurationHasMetatypeAndRuntimeComponent() {
-        Map<String, Object> components = new OsgiConfigApiHandler().buildComponents();
+    public void listsEveryPidWithItsPropertiesAndChangedCount() {
+        ValidatorConfiguration config = ValidatorConfiguration.of(Map.of(
+            RuntimeUiTuningConfig.class, Map.of("browser.ui.enabled", false)));
 
-        assertEquals(components.keySet(), ConfigConsoleView.COMPONENT_OCDS.keySet());
-        for (Class<?> ocd : ConfigConsoleView.COMPONENT_OCDS.values()) {
-            assertNotNull(ocd.getName(), MetatypeCatalog.load(ocd));
+        Map<String, String> tokens = new ConfigConsoleView(config).tokens();
+
+        String rows = tokens.get("{{CONFIG_ROWS}}");
+        assertEquals(ValidatorConfiguration.TYPES.size(), count(rows, "class=\"config-row "));
+        for (Class<?> type : ValidatorConfiguration.TYPES) {
+            assertTrue(type.getName(), rows.contains("<span class=\"symName\">" + type.getName() + "</span>"));
         }
-        for (Class<?> ocd : ConfigConsoleView.UNWIRED_OCDS) {
-            assertNotNull(ocd.getName(), MetatypeCatalog.load(ocd));
+        assertTrue(rows.contains("<span class=\"flag source-file\">file</span><span class=\"flag changed\">"));
+        assertTrue(rows.contains("<td class=\"num hl\">1</td>"));
+        assertTrue(tokens.get("{{CONFIG_STATLINE}}").contains("1 changed from default"));
+        assertTrue(tokens.get("{{CONFIG_DIR_STATLINE}}").contains("every property is at its default"));
+        assertTrue(tokens.get("{{JVM_ROWS}}").contains("JVM arguments"));
+    }
+
+    @Test
+    public void neverRendersCredentials() {
+        ValidatorConfiguration config = ValidatorConfiguration.of(Map.of(
+            TokenAuthTuningConfig.class, Map.of("auth.token", "s3cr3t-token-value")));
+
+        String rows = new ConfigConsoleView(config).tokens().get("{{CONFIG_ROWS}}");
+
+        assertFalse(rows.contains("s3cr3t-token-value"));
+        assertTrue(rows.contains("set (not shown)"));
+    }
+
+    @Test
+    public void escapesValues() {
+        ValidatorConfiguration config = ValidatorConfiguration.of(Map.of(
+            RuntimeUiTuningConfig.class, Map.of("external.dashboard.url", "<script>alert('x')</script>")));
+
+        String rows = new ConfigConsoleView(config).tokens().get("{{CONFIG_ROWS}}");
+
+        assertFalse(rows.contains("<script>"));
+        assertTrue(rows.contains("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;"));
+    }
+
+    @Test
+    public void formatsListsAsCommaSeparatedValues() {
+        assertEquals("TLSv1.2, TLSv1.3", ConfigConsoleView.format(new String[] {"TLSv1.2", "TLSv1.3"}));
+        assertEquals("7", ConfigConsoleView.format(7));
+    }
+
+    private static int count(String text, String needle) {
+        int count = 0;
+        for (int i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
+            count++;
         }
-    }
-
-    @Test
-    public void matchesOsgiAttributesToRuntimeKeys() {
-        LinkedHashSet<String> keys = new LinkedHashSet<>(Arrays.asList(
-            "node_id", "self_url_configured", "peer_urls_count", "max_message_batch"));
-
-        assertEquals("node_id", ConfigConsoleView.matchRuntimeKey("nodeId", keys));
-        assertEquals("self_url_configured", ConfigConsoleView.matchRuntimeKey("selfUrl", keys));
-        assertEquals("peer_urls_count", ConfigConsoleView.matchRuntimeKey("peerUrls", keys));
-        assertEquals("max_message_batch", ConfigConsoleView.matchRuntimeKey("max.message.batch", keys));
-        assertNull(ConfigConsoleView.matchRuntimeKey("basePort", keys));
-    }
-
-    @Test
-    public void matchesCompoundAttributeIdsThroughSchemaAlias() {
-        Map<String, Map<String, Object>> schema = new LinkedHashMap<>();
-        schema.put("aeron.cluster_base_port", meta(9000, "aeron.cluster.basePort"));
-        schema.put("aeron.warn_logging_enabled", meta(true, "rate.limit.warn.logging.enabled"));
-        LinkedHashSet<String> keys = new LinkedHashSet<>(Arrays.asList("cluster_base_port", "warn_logging_enabled"));
-
-        assertEquals("cluster_base_port", ConfigConsoleView.matchByAlias("basePort", "aeron", keys, schema));
-        assertNull(ConfigConsoleView.matchByAlias("enabled", "aeron", keys, schema));
-    }
-
-    @Test
-    public void joinsDeclaredAttributesWithRuntimeValuesAndFlagsDrift() {
-        System.setProperty(UI_PROPERTY, "false");
-        Map<String, Object> values = new LinkedHashMap<>();
-        values.put("browser_ui_enabled", false);
-        values.put("undeclared_value", 7);
-        Map<String, Map<String, Object>> schema = new LinkedHashMap<>();
-        schema.put("runtimeUiTuning.browser_ui_enabled", meta(true, UI_PROPERTY));
-
-        ConfigConsoleView.Config config = ConfigConsoleView.buildConfig(
-            MetatypeCatalog.load(RuntimeUiTuningConfig.class), "runtimeUiTuning", "system-properties", values, schema);
-
-        assertEquals("Oak Runtime UI Tuning", config.name);
-        assertEquals(3, config.rows.size());
-        ConfigConsoleView.Row bound = config.rows.get(0);
-        assertEquals(ConfigConsoleView.Binding.BOUND, bound.binding);
-        assertEquals("browser.ui.enabled", bound.osgiId);
-        assertEquals("runtimeUiTuning.browser_ui_enabled", bound.runtimeKey);
-        assertTrue(bound.changed);
-        assertEquals(Collections.singletonList("-D"), bound.setVia);
-        assertEquals(ConfigConsoleView.Binding.DECLARED_ONLY, config.rows.get(1).binding);
-        assertEquals("external.dashboard.url", config.rows.get(1).osgiId);
-        ConfigConsoleView.Row runtimeOnly = config.rows.get(2);
-        assertEquals(ConfigConsoleView.Binding.RUNTIME_ONLY, runtimeOnly.binding);
-        assertEquals("Undeclared value", runtimeOnly.label);
-        assertEquals(1, config.changed());
-    }
-
-    @Test
-    public void setViaReportsOsgiOnlyAndUnsetLayers() {
-        assertEquals(Collections.singletonList("OSGi only"), ConfigConsoleView.setVia("osgi:AeronClusterConfig.selfUrl"));
-        assertTrue(ConfigConsoleView.setVia("oak.unset.property|OAK_UNSET_PROPERTY_FOR_TEST").isEmpty());
-        assertTrue(ConfigConsoleView.setVia(null).isEmpty());
-    }
-
-    @Test
-    public void rendersValuesEscapedAndRedactsSecrets() {
-        ConfigConsoleView.Row plain = row("plain.value", "tuning.plain_value");
-        ConfigConsoleView.Row secret = row("auth.token", "tokenAuthTuning.auth_token");
-
-        assertEquals("<span class=\"ro-field\">&lt;b&gt;</span>", ConfigConsoleView.renderValue(plain, "<b>"));
-        assertTrue(ConfigConsoleView.renderValue(secret, "s3cr3t").contains("redacted"));
-        assertFalse(ConfigConsoleView.renderValue(secret, "s3cr3t").contains("s3cr3t"));
-        assertTrue(ConfigConsoleView.renderValue(secret, true).contains("disabled checked"));
-        assertTrue(ConfigConsoleView.renderValue(plain, false).contains("bool-false"));
-        assertTrue(ConfigConsoleView.renderValue(plain, "").contains("empty"));
-        assertTrue(ConfigConsoleView.renderValue(plain, null).contains("empty"));
-    }
-
-    @Test
-    public void tokensSummariseConfigurationsAndRuntimeModel() {
-        Map<String, String> tokens = new ConfigConsoleView(new OsgiConfigApiHandler()).tokens();
-        List<ConfigConsoleView.Config> configs = new ConfigConsoleView(new OsgiConfigApiHandler()).buildConfigs();
-
-        assertEquals("missing", tokens.get("{{CONFIG_ADMIN_STATE}}"));
-        assertTrue(tokens.get("{{CONFIG_STATLINE}}").startsWith("Configuration information: " + configs.size()
-            + " configurations in total - " + (configs.size() - 1) + " bound, 1 unbound."));
-        assertTrue(tokens.get("{{CONFIG_ROWS}}").contains("Oak Proposal Queue Tuning"));
-        assertTrue(tokens.get("{{CONFIG_ROWS}}").contains("Unbound: no runtime component reads this configuration"));
-    }
-
-    private static Map<String, Object> meta(Object defaultValue, String alias) {
-        Map<String, Object> meta = new LinkedHashMap<>();
-        meta.put("default", defaultValue);
-        meta.put("systemPropertyAlias", alias);
-        meta.put("reloadMode", "startup-only");
-        meta.put("risk", "safe");
-        return meta;
-    }
-
-    private static ConfigConsoleView.Row row(String osgiId, String runtimeKey) {
-        ConfigConsoleView.Row row = new ConfigConsoleView.Row();
-        row.osgiId = osgiId;
-        row.runtimeKey = runtimeKey;
-        return row;
+        return count;
     }
 }

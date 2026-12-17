@@ -20,6 +20,7 @@ import org.osgi.service.metatype.annotations.AttributeDefinition;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
+    pid = "org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningConfig",
     name = "Oak Proposal Queue Tuning",
     description = "Performance and backpressure tuning for the proposal queue and Aeron write flow."
 )
@@ -84,7 +85,7 @@ public @interface ProposalQueueTuningConfig {
         name = "Persistence Enabled",
         description = "Enable proposal queue durability file persistence."
     )
-    boolean persistence_enabled() default true;
+    boolean persistence_enabled() default ProposalQueueTuning.DEFAULT_PERSISTENCE_ENABLED;
 
     @AttributeDefinition(
         name = "Persistence Flush Interval (ms)",
@@ -163,4 +164,10 @@ public @interface ProposalQueueTuningConfig {
         description = "Optional directory override for spilled proposal payloads. Empty uses the proposal persistence directory or an ephemeral temp directory."
     )
     String payload_spill_dir() default ProposalQueueTuning.DEFAULT_PAYLOAD_SPILL_DIR;
+
+    @AttributeDefinition(
+        name = "Persistence Directory",
+        description = "Where the leader persists queued proposals. Empty: <store>/proposal-queue."
+    )
+    String persistence_dir() default "";
 }

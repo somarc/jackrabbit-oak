@@ -25,7 +25,6 @@ import java.util.function.Supplier;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainRuntimeValidator;
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -53,14 +52,6 @@ final class StartupPreflightCoordinator {
             log.info("Created store directory: {}", storePath);
         }
 
-        boolean isAeronMode = "aeron".equalsIgnoreCase(
-            RuntimeConfigValueResolver.readString("consensus.mode", "aeron")
-        );
-        if (!isAeronMode) {
-            throw new IllegalArgumentException(
-                "This POC only supports Aeron Cluster consensus. Set consensus.mode=aeron or omit it (defaults to aeron)."
-            );
-        }
         return new File(storeDirectory);
     }
 }

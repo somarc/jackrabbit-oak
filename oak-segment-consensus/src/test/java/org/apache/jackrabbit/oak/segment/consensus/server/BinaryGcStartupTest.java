@@ -17,10 +17,11 @@
 package org.apache.jackrabbit.oak.segment.consensus.server;
 
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
+import org.apache.jackrabbit.oak.segment.consensus.binarygc.BinaryGcTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
-import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -44,11 +45,8 @@ public class BinaryGcStartupTest {
     @Rule
     public final TemporaryFolder folder = new TemporaryFolder();
 
-    @After
-    public void clear() {
-        System.clearProperty("oak.gc.binary.enabled");
-        System.clearProperty("oak.gc.binary.interval.ms");
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void binaryGcStartsByDefaultAndPublishesItsStatus() throws Exception {
@@ -70,13 +68,13 @@ public class BinaryGcStartupTest {
     public void disabledBinaryGcPublishesNoStatusAndInvalidSettingsFailStartup() throws Exception {
         AeronConsensusEngine engine = mock(AeronConsensusEngine.class);
         ServerContext context = context();
-        System.setProperty("oak.gc.binary.enabled", "false");
+        config.set(BinaryGcTuningConfig.class, "enabled", "false");
         AeronClusterBootstrapper.startBinaryGc(engine, context, mock(FileStore.class), null);
         assertNull(context.binaryGcStatus);
         verify(engine, never()).setBinaryGc(any(), any());
 
-        System.setProperty("oak.gc.binary.enabled", "true");
-        System.setProperty("oak.gc.binary.interval.ms", "-5");
+        config.set(BinaryGcTuningConfig.class, "enabled", "true");
+        config.set(BinaryGcTuningConfig.class, "interval.ms", "-5");
         assertThrows(IllegalStateException.class,
             () -> AeronClusterBootstrapper.startBinaryGc(engine, context, mock(FileStore.class), null));
     }

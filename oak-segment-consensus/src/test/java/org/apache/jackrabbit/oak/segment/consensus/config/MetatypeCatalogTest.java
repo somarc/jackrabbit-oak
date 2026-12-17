@@ -32,16 +32,16 @@ public class MetatypeCatalogTest {
     public void loadsGeneratedDescriptorWithDesignatedPid() {
         MetatypeCatalog.Definition definition = MetatypeCatalog.load(RuntimeUiTuningConfig.class);
 
-        assertEquals("org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningService", definition.pid);
+        assertEquals(RuntimeUiTuningConfig.class.getName(), definition.pid);
         assertEquals(RuntimeUiTuningConfig.class.getName(), definition.ocdId);
-        assertEquals("Oak Runtime UI Tuning", definition.name);
+        assertEquals("Oak Chain - Browser UI", definition.name);
         assertEquals(2, definition.attributes.size());
         MetatypeCatalog.Attribute first = definition.attributes.get(0);
         assertEquals("browser.ui.enabled", first.id);
-        assertEquals("Browser UI Enabled Override", first.name);
-        assertEquals("String", first.type);
-        assertEquals("", first.defaultValue);
-        assertTrue(first.description.contains("oak.http.browser.ui.enabled"));
+        assertEquals("Browser UI Enabled", first.name);
+        assertEquals("Boolean", first.type);
+        assertEquals("true", first.defaultValue);
+        assertTrue(first.description.contains("configuration console"));
     }
 
     @Test

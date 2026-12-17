@@ -16,7 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server;
 
-import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.consensus.config.HttpTlsTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.eclipse.jetty.http.HttpVersion;
 import org.eclipse.jetty.server.HttpConfiguration;
 import org.eclipse.jetty.server.HttpConnectionFactory;
@@ -46,35 +47,13 @@ import org.slf4j.LoggerFactory;
  *   <li>mTLS: Mutual TLS for validator-to-validator authentication</li>
  * </ul>
  * 
- * <p>System properties:
- * <ul>
- *   <li>{@code tls.enabled} - Enable TLS (default: false)</li>
- *   <li>{@code tls.keystore.path} - Path to keystore file</li>
- *   <li>{@code tls.keystore.password} - Keystore password</li>
- *   <li>{@code tls.keystore.type} - Keystore type (JKS, PKCS12)</li>
- *   <li>{@code tls.truststore.path} - Path to truststore for mTLS</li>
- *   <li>{@code tls.truststore.password} - Truststore password</li>
- *   <li>{@code tls.client.auth} - Client authentication mode (none, want, need)</li>
- *   <li>{@code tls.protocols} - Allowed TLS protocols (default: TLSv1.2,TLSv1.3)</li>
- *   <li>{@code tls.ciphers} - Allowed cipher suites</li>
- * </ul>
+ * <p>Configured by {@link HttpTlsTuningConfig}.
  * 
  * @since 1.89
  */
 public class TlsConfiguration {
     
     private static final Logger log = LoggerFactory.getLogger(TlsConfiguration.class);
-    
-    // System property keys
-    public static final String PROP_TLS_ENABLED = "tls.enabled";
-    public static final String PROP_KEYSTORE_PATH = "tls.keystore.path";
-    public static final String PROP_KEYSTORE_PASSWORD = "tls.keystore.password";
-    public static final String PROP_KEYSTORE_TYPE = "tls.keystore.type";
-    public static final String PROP_TRUSTSTORE_PATH = "tls.truststore.path";
-    public static final String PROP_TRUSTSTORE_PASSWORD = "tls.truststore.password";
-    public static final String PROP_CLIENT_AUTH = "tls.client.auth";
-    public static final String PROP_PROTOCOLS = "tls.protocols";
-    public static final String PROP_CIPHERS = "tls.ciphers";
     
     // Default values
     public static final String DEFAULT_KEYSTORE_TYPE = "PKCS12";
@@ -107,22 +86,26 @@ public class TlsConfiguration {
     private final String[] ciphers;
     
     /**
-     * Create TLS configuration from system properties.
+     * Create TLS configuration from {@link HttpTlsTuningConfig} of the current configuration.
      */
     public TlsConfiguration() {
-        this.enabled = RuntimeConfigValueResolver.readBoolean(PROP_TLS_ENABLED, false);
-        this.keystorePath = RuntimeConfigValueResolver.readString(PROP_KEYSTORE_PATH, null);
-        this.keystorePassword = RuntimeConfigValueResolver.readString(PROP_KEYSTORE_PASSWORD, "");
-        this.keystoreType = RuntimeConfigValueResolver.readString(PROP_KEYSTORE_TYPE, DEFAULT_KEYSTORE_TYPE);
-        this.truststorePath = RuntimeConfigValueResolver.readString(PROP_TRUSTSTORE_PATH, null);
-        this.truststorePassword = RuntimeConfigValueResolver.readString(PROP_TRUSTSTORE_PASSWORD, "");
-        this.clientAuth = RuntimeConfigValueResolver.readString(PROP_CLIENT_AUTH, DEFAULT_CLIENT_AUTH);
+        this(ValidatorConfiguration.current().get(HttpTlsTuningConfig.class));
+    }
 
-        String protocolsStr = RuntimeConfigValueResolver.readString(PROP_PROTOCOLS, DEFAULT_PROTOCOLS);
-        this.protocols = protocolsStr.split(",");
+    public TlsConfiguration(HttpTlsTuningConfig config) {
+        this(config.enabled(),
+            emptyToNull(config.keystore_path()),
+            config.keystore_password(),
+            config.keystore_type(),
+            emptyToNull(config.truststore_path()),
+            config.truststore_password(),
+            config.client_auth(),
+            config.protocols().length > 0 ? config.protocols() : null,
+            config.ciphers().length > 0 ? config.ciphers() : null);
+    }
 
-        String ciphersStr = RuntimeConfigValueResolver.readString(PROP_CIPHERS, null);
-        this.ciphers = ciphersStr != null ? ciphersStr.split(",") : RECOMMENDED_CIPHERS;
+    private static String emptyToNull(String value) {
+        return value == null || value.trim().isEmpty() ? null : value.trim();
     }
     
     /**
@@ -274,7 +257,7 @@ public class TlsConfiguration {
     private void validateTlsMaterialConfiguration() {
         if (!hasText(keystorePath)) {
             throw new IllegalStateException(
-                "TLS enabled but no key material configured. Set tls.keystore.path (recommended PKCS12); "
+                "TLS enabled but no key material configured. Set keystore.path (recommended PKCS12); "
                     + "convert PEM files with: openssl pkcs12 -export -in cert.pem -inkey key.pem "
                     + "-out keystore.p12 -name server");
         }
@@ -282,7 +265,7 @@ public class TlsConfiguration {
         if ("need".equalsIgnoreCase(clientAuth) && !hasText(truststorePath)) {
             throw new IllegalStateException(
                 "mTLS strict mode requires truststore configuration. " +
-                "Set tls.truststore.path and tls.truststore.password when tls.client.auth=need.");
+                "Set truststore.path and truststore.password when client.auth is need.");
         }
     }
 

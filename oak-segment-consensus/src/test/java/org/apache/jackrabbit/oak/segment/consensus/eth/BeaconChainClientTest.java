@@ -22,8 +22,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
-import org.junit.After;
-import org.junit.Before;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.junit.Rule;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -35,19 +35,8 @@ import static org.junit.Assert.assertTrue;
 
 public class BeaconChainClientTest {
 
-    private static final String PROP_MODE = "oak.blockchain.mode";
-
-    @Before
-    public void setUp() {
-        clearProps();
-        BlockchainConfig.reset();
-    }
-
-    @After
-    public void tearDown() {
-        clearProps();
-        BlockchainConfig.reset();
-    }
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
 
     @Test
     public void testConstructsInMockModeWithoutBeaconHttp() {
@@ -134,10 +123,6 @@ public class BeaconChainClientTest {
         }
 
         assertNull(readExecutor(client));
-    }
-
-    private void clearProps() {
-        System.clearProperty(PROP_MODE);
     }
 
     private static BeaconChainClient clientWithFinalizedEpoch(BlockchainConfig.Mode mode, long finalizedEpoch) {

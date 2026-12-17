@@ -25,14 +25,14 @@ public final class ProposalQueuePolicy {
     }
 
     public static int requiredConfirmations() {
-        return ProposalQueueTuningRegistry.get().requiredConfirmations();
+        return ProposalQueueTuning.current().requiredConfirmations();
     }
 
     public static long confirmationTimeoutMs() {
-        return ProposalQueueTuningRegistry.get().confirmationTimeoutMs();
+        return ProposalQueueTuning.current().confirmationTimeoutMs();
     }
 
     public static boolean isValidatorHostedBinaryUploadEnabled() {
-        return ProposalQueueTuningRegistry.get().validatorHostedBinaryUploadEnabled();
+        return ProposalQueueTuning.current().validatorHostedBinaryUploadEnabled();
     }
 }
