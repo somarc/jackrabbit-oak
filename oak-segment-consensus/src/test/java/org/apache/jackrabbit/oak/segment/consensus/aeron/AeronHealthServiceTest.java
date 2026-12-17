@@ -16,7 +16,6 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
-import java.lang.reflect.Field;
 
 import io.aeron.cluster.service.Cluster;
 import org.junit.Test;
@@ -30,20 +29,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class AeronHealthServiceTest {
-
-    @Test
-    public void heartbeatAgeTracksLastMark() throws Exception {
-        AeronHealthService service = new AeronHealthService();
-        setLastHeartbeatTime(service, System.currentTimeMillis() - 1000);
-
-        assertTrue(service.getLastHeartbeatTime() > 0);
-        assertTrue(service.getHeartbeatAgeMs() >= 1000);
-
-        service.markHeartbeat();
-
-        assertTrue(service.getLastHeartbeatTime() > 0);
-        assertTrue(service.getHeartbeatAgeMs() < 1000);
-    }
 
     @Test
     public void clusterHealthRejectsNullAndCandidateCluster() {
@@ -77,11 +62,5 @@ public class AeronHealthServiceTest {
         assertTrue(service.isClusterHealthy(cluster.role(), null));
         assertNull(service.getUnhealthyReason(cluster.role(), () -> true));
         assertNull(service.getUnhealthyReason(cluster.role(), null));
-    }
-
-    private static void setLastHeartbeatTime(AeronHealthService service, long value) throws Exception {
-        Field field = AeronHealthService.class.getDeclaredField("lastHeartbeatTime");
-        field.setAccessible(true);
-        field.setLong(service, value);
     }
 }

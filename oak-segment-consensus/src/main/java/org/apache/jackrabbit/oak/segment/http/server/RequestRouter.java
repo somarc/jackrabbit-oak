@@ -79,9 +79,24 @@ public class RequestRouter implements AutoCloseable {
     private record PrefixRoute(String method, String prefix, Handler handler) {
     }
 
+    /**
+     * A declared route as the API catalog sees it: an exact path or a path prefix, its method
+     * ({@code ANY} when every method reaches the handler) and whether it is served without a token.
+     */
+    public record Route(String method, String path, boolean prefix, boolean isPublic) {
+
+        /** Whether this route serves the catalog entry {@code catalogMethod} (methods joined by |) {@code catalogPath}. */
+        public boolean serves(String catalogMethod, String catalogPath) {
+            String bare = catalogPath.split("\\?", 2)[0];
+            boolean pathMatches = prefix ? bare.startsWith(path) : bare.equals(path);
+            return pathMatches && ("ANY".equals(method) || List.of(catalogMethod.split("\\|")).contains(method));
+        }
+    }
+
     private final Map<String, Handler> publicRoutes = new HashMap<>();
     private final Map<String, Handler> routes = new HashMap<>();
     private final List<PrefixRoute> prefixRoutes = new ArrayList<>();
+    private final List<Route> declaredRoutes = new ArrayList<>();
 
     private final ConsensusApiHandler consensusApiHandler;
     private final EventBroadcaster eventBroadcaster;
@@ -156,7 +171,7 @@ public class RequestRouter implements AutoCloseable {
         get("/explorer", (req, res, path) -> dashboardHandler.handleExplorerUI(res));
         get("/api-browser", (req, res, path) -> dashboardHandler.handleApiBrowserUI(res));
         get(CONFIG_CONSOLE_PATH, (req, res, path) -> dashboardHandler.handleConfigConsole(res));
-        get("/v1/index", (req, res, path) -> dashboardHandler.handleApiIndex(res));
+        get("/v1/index", (req, res, path) -> dashboardHandler.handleApiIndex(res, declaredRoutes));
 
         get("/v1/config/osgi", (req, res, path) -> osgiConfigApiHandler.handleEffectiveConfig(res));
         get("/v1/config/osgi/schema", (req, res, path) -> osgiConfigApiHandler.handleConfigSchema(res));
@@ -227,6 +242,7 @@ public class RequestRouter implements AutoCloseable {
         get("/v1/head", (req, res, path) -> healthHandler.handleHead(res));
         get("/v1/federation", (req, res, path) -> handleFederation(res));
         get("/v1/gc/status", (req, res, path) -> {
+            res.setContentType("application/json");
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("contractVersion", "gc.status.v2");
             payload.putAll(context.gcStatusPayload());
@@ -273,6 +289,7 @@ public class RequestRouter implements AutoCloseable {
 
     private void publicGet(String path, Handler handler) {
         register(publicRoutes, "GET " + path, handler);
+        declaredRoutes.add(new Route("GET", path, false, true));
     }
 
     private void get(String path, Handler handler) {
@@ -285,14 +302,22 @@ public class RequestRouter implements AutoCloseable {
 
     private void route(String method, String path, Handler handler) {
         register(routes, method + " " + path, handler);
+        declaredRoutes.add(new Route(method, path, false, false));
     }
 
     private void any(String path, Handler handler) {
         register(routes, path, handler);
+        declaredRoutes.add(new Route("ANY", path, false, false));
     }
 
     private void prefix(String method, String prefix, Handler handler) {
         prefixRoutes.add(new PrefixRoute(method, prefix, handler));
+        declaredRoutes.add(new Route(method != null ? method : "ANY", prefix, true, false));
+    }
+
+    /** Every declared route, in declaration order. */
+    List<Route> declaredRoutes() {
+        return List.copyOf(declaredRoutes);
     }
 
     private static void register(Map<String, Handler> table, String key, Handler handler) {
@@ -546,6 +571,7 @@ public class RequestRouter implements AutoCloseable {
         payload.put("directoryDigest", directory != null ? directory.digest() : null);
         payload.put("status", coordinator != null ? coordinator.getStatus().toMap() : null);
         payload.put("gc", context.gcFederationPayload());
+        response.setContentType("application/json");
         JsonOutputUtil.write(response, HttpServletResponse.SC_OK, payload);
     }
 

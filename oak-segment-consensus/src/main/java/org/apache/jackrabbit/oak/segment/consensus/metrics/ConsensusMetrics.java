@@ -34,11 +34,6 @@ public final class ConsensusMetrics {
             .help("Whether this validator is currently the leader (1=leader, 0=follower)")
             .register();
 
-    public static final Gauge timeSinceLastHeartbeat = Gauge.build()
-            .name("oak_consensus_time_since_last_heartbeat_seconds")
-            .help("Seconds since last heartbeat from leader")
-            .register();
-
     public static final Gauge validatorsReachable = Gauge.build()
             .name("oak_validators_reachable")
             .help("Number of validators currently responding to health checks")

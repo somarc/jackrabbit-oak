@@ -102,11 +102,9 @@ public class AeronIngressHandlerTest {
 
     @Test
     public void handleMessageRunsCallbacksForGenesisMessages() {
-        AtomicInteger heartbeats = new AtomicInteger();
         AtomicReference<String> genesis = new AtomicReference<>();
         String payload = "{\"command\":\"CREATE_GENESIS\",\"timestamp\":42,\"genesisValidator\":\"http://leader:8090\"}";
         buffer = bufferWithPayload(payload);
-        handler.setHeartbeatCallback(heartbeats::incrementAndGet);
         handler.setGenesisCallback((timestamp, json, logPosition) -> genesis.set(json));
         writeHeader(payload.getBytes(StandardCharsets.UTF_8).length, SimpleMessageHeader.TEMPLATE_ID_GENESIS_PROPOSAL);
 
@@ -121,7 +119,6 @@ public class AeronIngressHandlerTest {
         );
 
         assertTrue(result);
-        assertEquals(1, heartbeats.get());
         assertEquals(payload, genesis.get());
         verify(dispatcher, never()).dispatch(eq(123L), anyLong(), eq(buffer), eq(0),
             eq(SimpleMessageHeader.ENCODED_LENGTH + payload.getBytes(StandardCharsets.UTF_8).length));

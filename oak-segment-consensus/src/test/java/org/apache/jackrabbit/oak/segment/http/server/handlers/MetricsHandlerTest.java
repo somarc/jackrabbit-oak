@@ -54,7 +54,6 @@ public class MetricsHandlerTest {
         when(engine.getReachableValidatorCount()).thenReturn(2);
         when(engine.getTotalMemberCount()).thenReturn(3);
         when(engine.getQuorumSize()).thenReturn(2);
-        when(engine.getHeartbeatAgeMs()).thenReturn(123L);
         when(engine.isClusterHealthy()).thenReturn(true);
         when(engine.getUnhealthyReason()).thenReturn(null);
         Map<String, Object> lagStatus = new HashMap<>();
@@ -105,7 +104,6 @@ public class MetricsHandlerTest {
         when(engine.getReachableValidatorCount()).thenReturn(1);
         when(engine.getTotalMemberCount()).thenReturn(3);
         when(engine.getQuorumSize()).thenReturn(2);
-        when(engine.getHeartbeatAgeMs()).thenReturn(999L);
         when(engine.isClusterHealthy()).thenReturn(false);
         when(engine.getUnhealthyReason()).thenReturn("leader_unreachable");
 
@@ -147,7 +145,6 @@ public class MetricsHandlerTest {
             when(engine.isLeader()).thenReturn(true);
             when(engine.getCurrentEpoch()).thenReturn(17);
             when(engine.getReachableValidatorCount()).thenReturn(4);
-            when(engine.getLastHeartbeatTime()).thenReturn(System.currentTimeMillis() - 2_000L);
 
             CrashHandler crashHandler = mock(CrashHandler.class);
             when(crashHandler.getCrashCount()).thenReturn(3);
@@ -188,7 +185,6 @@ public class MetricsHandlerTest {
             assertTrue(metrics.contains("oak_mediadriver_crash_count 3.0"));
             assertTrue(metrics.contains("oak_mediadriver_has_crashed 1.0"));
             assertTrue(metrics.contains("oak_mediadriver_force_bootstrap 1.0"));
-            assertTrue(metrics.contains("oak_consensus_time_since_last_heartbeat_seconds"));
         } finally {
             deleteRecursively(storeDir);
         }

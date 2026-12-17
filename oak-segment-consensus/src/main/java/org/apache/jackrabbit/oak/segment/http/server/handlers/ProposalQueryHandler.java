@@ -57,8 +57,16 @@ public class ProposalQueryHandler {
         response.setContentType("application/json");
 
         try {
-            ProposalStatus status = requireStatus(request, response, 3, "status", "Invalid proposal ID", "Proposal not found");
+            String id = extractPathSegment(request.getRequestURI(), 3, "status");
+            ProposalStatus status = id != null && context.proposalQueueManager != null
+                ? context.proposalQueueManager.getProposalStatus(id) : null;
             if (status == null) {
+                Map<String, Object> applied = appliedStatus(context, id);
+                if (applied != null) {
+                    JsonOutputUtil.write(response, HttpServletResponse.SC_OK, applied);
+                    return;
+                }
+                requireStatus(request, response, 3, "status", "Invalid proposal ID", "Proposal not found");
                 return;
             }
 
@@ -93,27 +101,21 @@ public class ProposalQueryHandler {
                 return;
             }
 
-            long now = System.currentTimeMillis();
             String opsState = mapToOpsLifecycleState(status);
-            long deadlineMs = status.getTimeoutTimestamp();
-            boolean terminal = isTerminalOpsState(opsState);
+            Long durabilityAt = status.getDurabilityTimestamp() > 0 ? status.getDurabilityTimestamp() : null;
 
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("contractVersion", "ops.v1");
-            payload.put("timestampMs", now);
+            payload.put("timestampMs", System.currentTimeMillis());
             payload.put("operationId", status.getProposalId());
             payload.put("proposalId", status.getProposalId());
             payload.put("state", opsState);
             payload.put("type", "WRITE_PROPOSAL");
             payload.put("correlationId", status.getProposalId());
-            Map<String, Object> queue = new LinkedHashMap<>();
-            queue.put("name", "proposal-queue");
-            queue.put("position", null);
-            payload.put("queue", queue);
-            payload.put("startedAtMs", null);
-            payload.put("updatedAtMs", now);
-            payload.put("completedAtMs", terminal ? now : null);
-            payload.put("deadlineMs", deadlineMs);
+            payload.put("queue", Map.of("name", "proposal-queue"));
+            payload.put("updatedAtMs", durabilityAt);
+            payload.put("completedAtMs", isTerminalOpsState(opsState) ? durabilityAt : null);
+            payload.put("deadlineMs", status.getTimeoutTimestamp());
             payload.put("sourceState", status.getState().name());
             payload.put("durabilityState", status.getDurabilityState() != null ? status.getDurabilityState().name() : "UNKNOWN");
             payload.put("durabilityTimestamp", status.getDurabilityTimestamp());
@@ -135,8 +137,7 @@ public class ProposalQueryHandler {
      * while the replicated tally still tracks it.
      */
     private Map<String, Object> appliedOperation(String id, AppliedProposalIndex.Entry applied) {
-        ReplicatedDurability.Decision decision = context.aeronConsensusEngine != null
-            ? context.aeronConsensusEngine.durabilityDecision(id) : null;
+        ReplicatedDurability.Decision decision = durabilityDecision(context, id);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("contractVersion", "ops.v1");
         payload.put("timestampMs", System.currentTimeMillis());
@@ -146,17 +147,48 @@ public class ProposalQueryHandler {
         payload.put("type", "DELETE".equals(applied.kind()) ? "DELETE_PROPOSAL" : "WRITE_PROPOSAL");
         payload.put("correlationId", id);
         payload.put("queue", null);
-        payload.put("startedAtMs", null);
         payload.put("updatedAtMs", applied.appliedAt());
         payload.put("completedAtMs", applied.appliedAt());
         payload.put("deadlineMs", null);
         payload.put("sourceState", "APPLIED");
         payload.put("answeredFrom", "replicated-state");
         payload.put("path", applied.path());
-        payload.put("durabilityState", decision == null ? "UNKNOWN" : decision.durable ? "ACKED" : "FAILED");
+        payload.put("durabilityState", durabilityState(decision));
         payload.put("durableHead", decision != null ? decision.durableHead : null);
         payload.put("error", null);
         return payload;
+    }
+
+    /**
+     * Status fields of a proposal this member's queue does not hold but its committed state records as applied,
+     * else null: any member answers after a leader change or queue retention eviction.
+     */
+    static Map<String, Object> appliedStatus(ServerContext context, String id) {
+        AppliedProposalIndex.Entry applied = id != null ? AppliedProposalIndex.find(context.authoritativeRoot(), id) : null;
+        if (applied == null) {
+            return null;
+        }
+        ReplicatedDurability.Decision decision = durabilityDecision(context, id);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("proposalId", id);
+        payload.put("state", ProposalState.PROCESSED.name());
+        payload.put("type", "DELETE".equals(applied.kind()) ? "DELETE" : "WRITE");
+        payload.put("path", applied.path());
+        payload.put("appliedAt", applied.appliedAt());
+        payload.put("durabilityState", durabilityState(decision));
+        if (decision != null) {
+            payload.put("durableHead", decision.durableHead);
+        }
+        payload.put("answeredFrom", "replicated-state");
+        return payload;
+    }
+
+    private static ReplicatedDurability.Decision durabilityDecision(ServerContext context, String id) {
+        return context.aeronConsensusEngine != null ? context.aeronConsensusEngine.durabilityDecision(id) : null;
+    }
+
+    private static String durabilityState(ReplicatedDurability.Decision decision) {
+        return decision == null ? "UNKNOWN" : decision.durable ? "ACKED" : "FAILED";
     }
 
     /**

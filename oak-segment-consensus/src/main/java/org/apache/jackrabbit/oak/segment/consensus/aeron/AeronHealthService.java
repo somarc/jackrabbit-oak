@@ -19,23 +19,9 @@ package org.apache.jackrabbit.oak.segment.consensus.aeron;
 import io.aeron.cluster.service.Cluster;
 
 /**
- * Centralized health/heartbeat tracking for Aeron consensus.
+ * Cluster health verdicts for Aeron consensus.
  */
 public class AeronHealthService {
-
-    private volatile long lastHeartbeatTime = System.currentTimeMillis();
-
-    public void markHeartbeat() {
-        lastHeartbeatTime = System.currentTimeMillis();
-    }
-
-    public long getLastHeartbeatTime() {
-        return lastHeartbeatTime;
-    }
-
-    public long getHeartbeatAgeMs() {
-        return System.currentTimeMillis() - lastHeartbeatTime;
-    }
 
     public boolean isClusterHealthy(Cluster.Role role, java.util.function.Supplier<Boolean> quorumSupplier) {
         if (role == null) {

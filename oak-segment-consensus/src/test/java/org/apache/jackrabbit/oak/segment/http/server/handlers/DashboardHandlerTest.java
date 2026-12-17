@@ -35,6 +35,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -61,14 +62,14 @@ public class DashboardHandlerTest {
         );
         DashboardHandler handler = new DashboardHandler(context);
 
-        handler.handleApiIndex(response);
+        handler.handleApiIndex(response, Collections.emptyList());
 
         verify(response).setStatus(HttpServletResponse.SC_OK);
         verify(response).setContentType("application/json; charset=UTF-8");
         String json = body.toString();
         assertTrue(json.contains("\"contractVersion\":\"index.v1\""));
         assertTrue(json.contains("\"surfaceRole\":\"validator-native\""));
-        assertTrue(json.contains("\"surfaceClasses\":[\"source\",\"local-ui\",\"local-diagnostic\",\"internal\"]"));
+        assertTrue(json.contains("\"surfaceClasses\":[\"source\",\"local-ui\",\"local-diagnostic\",\"internal\",\"fabric\"]"));
         assertTrue(json.contains("\"preferredBrowserContract\":\"/ops/v1/* via edge/gateway\""));
         assertTrue(json.contains("\"browserContractNotes\":\"Local HTML routes remain diagnostic-only; upstream UX should consume governed /ops/v1/* surfaces.\""));
         assertTrue(json.contains("\"count\":"));
@@ -163,7 +164,6 @@ public class DashboardHandlerTest {
         nativeState.put("leadershipTermId", 1L);
         when(engine.getNativeClusterState()).thenReturn(nativeState);
         when(engine.getReachableValidatorCount()).thenReturn(3);
-        when(engine.getLastHeartbeatTime()).thenReturn(System.currentTimeMillis());
         context.aeronConsensusEngine = engine;
 
         DashboardHandler handler = new DashboardHandler(context);
@@ -240,7 +240,6 @@ public class DashboardHandlerTest {
         nativeState.put("currentLeader", "http://validator-4:8096");
         when(engine.getNativeClusterState()).thenReturn(nativeState);
         when(engine.getReachableValidatorCount()).thenReturn(4);
-        when(engine.getLastHeartbeatTime()).thenReturn(System.currentTimeMillis());
         context.aeronConsensusEngine = engine;
 
         DashboardHandler handler = new DashboardHandler(context);
@@ -455,7 +454,6 @@ public class DashboardHandlerTest {
         AeronConsensusEngine engine = mock(AeronConsensusEngine.class);
         when(engine.getNativeClusterState()).thenReturn(nativeState);
         when(engine.getReachableValidatorCount()).thenReturn(reachable);
-        when(engine.getLastHeartbeatTime()).thenReturn(System.currentTimeMillis());
         context.aeronConsensusEngine = engine;
         return context;
     }

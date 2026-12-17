@@ -40,7 +40,6 @@ public class AeronIngressHandler {
     private final AtomicInteger dispatchFailSuppressed = new AtomicInteger(0);
 
     private final MessageDispatcher dispatcher;
-    private Runnable heartbeatCallback;
     private GenesisCallback genesisCallback;
 
     /** Applies a committed genesis trigger with Aeron's command timestamp and the watermark for its Oak merge. */
@@ -51,10 +50,6 @@ public class AeronIngressHandler {
 
     public AeronIngressHandler(MessageDispatcher dispatcher) {
         this.dispatcher = dispatcher;
-    }
-
-    public void setHeartbeatCallback(Runnable heartbeatCallback) {
-        this.heartbeatCallback = heartbeatCallback;
     }
 
     public void setGenesisCallback(GenesisCallback genesisCallback) {
@@ -68,10 +63,6 @@ public class AeronIngressHandler {
                                  int length,
                                  Header header,
                                  Cluster cluster) {
-        if (heartbeatCallback != null) {
-            heartbeatCallback.run();
-        }
-
         log.debug("📨 onSessionMessage() called - session: {}, length: {}, role: {}, timestamp: {}",
             session.id(), length, cluster != null ? cluster.role() : "UNKNOWN", timestamp);
 

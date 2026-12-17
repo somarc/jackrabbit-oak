@@ -136,6 +136,28 @@ public class WalletQueryHandlerTest {
     }
 
     @Test
+    public void testHandleWalletContentIncludesOrganizationContent() throws Exception {
+        MemoryNodeStore nodeStore = new MemoryNodeStore();
+        seedWallet(nodeStore, WALLET_1, 2L, 7L);
+        String[] levels = WalletPathUtil.getShardLevels(WALLET_1);
+        NodeBuilder root = nodeStore.getRoot().builder();
+        root.child("oak-chain").child(levels[0]).child(levels[1]).child(levels[2]).child(WALLET_1)
+            .child("Acme").child("content").child("page-1")
+            .setProperty("contentType", "page")
+            .setProperty("timestamp", 400L);
+        nodeStore.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
+        StringWriter body = new StringWriter();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getParameter("wallet")).thenReturn(WALLET_1);
+
+        new WalletQueryHandler(newContext(nodeStore)).handleWalletContent(request, responseWithBody(body));
+
+        String json = body.toString();
+        assertTrue(json, json.contains("\"name\":\"doc-1\""));
+        assertTrue(json, json.contains("{\"name\":\"page-1\",\"organization\":\"Acme\",\"contentType\":\"page\""));
+    }
+
+    @Test
     public void testWalletReadsAnswerServiceUnavailableWhenServingRemoteMountIsDown() throws Exception {
         MemoryNodeStore nodeStore = new MemoryNodeStore();
         seedWallet(nodeStore, WALLET_1, 2L, 7L);

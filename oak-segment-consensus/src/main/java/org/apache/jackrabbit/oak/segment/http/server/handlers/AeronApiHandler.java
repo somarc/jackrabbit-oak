@@ -158,8 +158,7 @@ public class AeronApiHandler {
         // Ensure consensus metrics are present
         Map<String, Object> consensus = new HashMap<>();
         consensus.put("reachableValidators", state.get("reachableCount"));
-        consensus.put("totalMembers", state.get("clusterMemberCount"));
-        consensus.put("lastHeartbeat", context.aeronConsensusEngine.getLastHeartbeatTime());
+        consensus.put("totalMembers", memberCount != null ? memberCount : context.aeronConsensusEngine.getTotalMemberCount());
         state.put("consensus", consensus);
         
         // Add Aeron metrics summary (if available)
@@ -291,7 +290,6 @@ public class AeronApiHandler {
         nodeStatus.put("url", targetUrl);
         nodeStatus.put("role", targetUrl.equals(context.aeronConsensusEngine.getCurrentLeader()) ? "LEADER" : "FOLLOWER");
         nodeStatus.put("status", "ACTIVE");
-        nodeStatus.put("lastHeartbeat", context.aeronConsensusEngine.getLastHeartbeatTime());
         nodeStatus.put("isSelf", targetUrl.equals(context.selfUrl));
         
         // Basic metrics

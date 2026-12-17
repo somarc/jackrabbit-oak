@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeConfigValueResolver;
+import org.apache.jackrabbit.oak.segment.http.server.RequestRouter;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.util.FormatUtils;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
@@ -128,12 +129,48 @@ public class DashboardHandler {
     }
 
     /**
-     * API discovery index for tooling and API Browser dynamic catalog rendering.
+     * API discovery index for tooling and API Browser dynamic catalog rendering. Every route in
+     * {@code routes} appears: a catalogued one with its description and whether it needs a token,
+     * one missing from the catalog as {@code undocumented}.
      */
-    public void handleApiIndex(HttpServletResponse response) throws IOException {
+    public void handleApiIndex(HttpServletResponse response, List<RequestRouter.Route> routes) throws IOException {
         response.setStatus(HttpServletResponse.SC_OK);
         response.setContentType("application/json; charset=UTF-8");
 
+        List<Map<String, Object>> endpoints = apiCatalog();
+        for (Map<String, Object> endpoint : endpoints) {
+            routes.stream().filter(route -> serves(route, endpoint)).findFirst()
+                .ifPresent(route -> endpoint.put("auth", route.isPublic() ? "none" : "token"));
+        }
+        for (RequestRouter.Route route : routes) {
+            if (endpoints.stream().noneMatch(endpoint -> serves(route, endpoint))) {
+                entry(endpoints, "undocumented", route.method(), route.path() + (route.prefix() ? "*" : ""),
+                    "Route has no catalog entry", "Undocumented", null, null);
+            }
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("contractVersion", "index.v1");
+        payload.put("surfaceRole", "validator-native");
+        payload.put("surfaceAuthority", "runtime-and-source");
+        payload.put("preferredBrowserContract", "/ops/v1/* via edge/gateway");
+        payload.put("browserContractNotes", "Local HTML routes remain diagnostic-only; upstream UX should consume governed /ops/v1/* surfaces.");
+        payload.put("upstreamAuthority", "/ops/v1/*");
+        payload.put("surfaceClasses", Arrays.asList("source", "local-ui", "local-diagnostic", "internal", "fabric"));
+        payload.put("intendedConsumers", Arrays.asList("operators", "edge-adapters", "automation", "cli"));
+        payload.put("generatedAtMs", System.currentTimeMillis());
+        payload.put("count", endpoints.size());
+        payload.put("endpoints", endpoints);
+
+        response.getWriter().write(JsonOutputUtil.toJson(payload));
+    }
+
+    private static boolean serves(RequestRouter.Route route, Map<String, Object> endpoint) {
+        return route.serves((String) endpoint.get("method"), (String) endpoint.get("path"));
+    }
+
+    /** The hand-written catalog: method, path (with placeholders and an example query), description and class. */
+    public static List<Map<String, Object>> apiCatalog() {
         List<Map<String, Object>> endpoints = new ArrayList<>();
         entry(endpoints, "local-diagnostic", "GET", "/v1/index", "Live validator surface manifest", "Discovery", null, null);
         entry(endpoints, "source", "GET", "/v1/config/osgi", "Effective OSGi config values", "Configuration", "config.osgi.v1", "/ops/v1/config/osgi");
@@ -203,20 +240,13 @@ public class DashboardHandler {
         entry(endpoints, "local-ui", "GET", "/dashboard", "Control-plane landing page", "UI", null, LOCAL_UI_REPLACEMENT);
         entry(endpoints, "local-ui", "GET", "/", "Control-plane landing page", "UI", null, LOCAL_UI_REPLACEMENT);
 
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("contractVersion", "index.v1");
-        payload.put("surfaceRole", "validator-native");
-        payload.put("surfaceAuthority", "runtime-and-source");
-        payload.put("preferredBrowserContract", "/ops/v1/* via edge/gateway");
-        payload.put("browserContractNotes", "Local HTML routes remain diagnostic-only; upstream UX should consume governed /ops/v1/* surfaces.");
-        payload.put("upstreamAuthority", "/ops/v1/*");
-        payload.put("surfaceClasses", Arrays.asList("source", "local-ui", "local-diagnostic", "internal"));
-        payload.put("intendedConsumers", Arrays.asList("operators", "edge-adapters", "automation", "cli"));
-        payload.put("generatedAtMs", System.currentTimeMillis());
-        payload.put("count", endpoints.size());
-        payload.put("endpoints", endpoints);
+        entry(endpoints, "internal", "GET", "/v1/federation", "Committed charter and directory with this member's federation status", "Federation", null, null);
 
-        response.getWriter().write(JsonOutputUtil.toJson(payload));
+        entry(endpoints, "fabric", "GET|HEAD", "/segments/{segmentId}", "Segment bytes for remote mounts", "Fabric", null, null);
+        entry(endpoints, "fabric", "GET", "/journal.log", "Segment store journal for remote mounts", "Fabric", null, null);
+        entry(endpoints, "fabric", "GET|HEAD", "/manifest", "Segment store manifest for remote mounts", "Fabric", null, null);
+        entry(endpoints, "fabric", "GET", "/gc.log", "Segment store GC log for remote mounts", "Fabric", null, null);
+        return endpoints;
     }
 
     // ========== Helper methods shared by dashboard handlers (explorer, api-browser, etc.) ==========

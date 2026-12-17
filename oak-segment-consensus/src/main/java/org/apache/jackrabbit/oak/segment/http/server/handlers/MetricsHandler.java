@@ -94,7 +94,6 @@ public class MetricsHandler {
         consensus.put("reachableValidators", engine.getReachableValidatorCount());
         consensus.put("totalMembers", engine.getTotalMemberCount());
         consensus.put("quorumSize", engine.getQuorumSize());
-        consensus.put("heartbeatAgeMs", engine.getHeartbeatAgeMs());
         consensus.put("healthy", engine.isClusterHealthy());
         String unhealthyReason = engine.getUnhealthyReason();
         if (unhealthyReason != null) {
@@ -163,9 +162,6 @@ public class MetricsHandler {
                 engine.getCurrentEpoch()
             );
             ConsensusMetrics.validatorsReachable.set(engine.getReachableValidatorCount());
-            ConsensusMetrics.timeSinceLastHeartbeat.set(
-                (System.currentTimeMillis() - engine.getLastHeartbeatTime()) / 1000.0
-            );
         }
         
         // Update storage metrics
