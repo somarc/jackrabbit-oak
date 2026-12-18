@@ -15,8 +15,6 @@ merges into the Somarc product line.
 - [`oak-segment-consensus`](oak-segment-consensus/README.md): a standalone validator
   that orders repository commands through Aeron Cluster and applies them to local
   Oak Segment/TAR stores.
-- [`oak-blob-cloud-ipfs`](oak-blob-cloud-ipfs/README.md): the optional IPFS-backed
-  binary storage integration; `oak-segment-consensus` does not use it.
 - Required Segment Tar, build, and packaging adaptations, kept explicit and small.
 
 The product's permanent status is separate from capability maturity. Local
@@ -39,14 +37,14 @@ JDK 17 and 21. From the repository root:
 mvn -B -ntp -pl oak-segment-consensus -am verify -DskipITs
 ```
 
-This runs unit tests, builds both fork modules and their Oak dependencies, and
-checks bundle baselines and licenses. It is not a live three-validator campaign.
+This runs unit tests, builds the validator and its Oak dependencies, and checks
+bundle baselines and licenses. It is not a live three-validator campaign.
 Use the package/verify lifecycle: `oak-shaded-guava` creates its relocated artifact
 during packaging, so a clean reactor cannot be validated by `compile` alone.
 
 The standalone runtime is built at
-`oak-segment-consensus/target/oak-segment-consensus.jar`. Both fork-owned modules
-use the distinct `2.7.0-somarc-SNAPSHOT` development version; inherited Oak modules
+`oak-segment-consensus/target/oak-segment-consensus.jar`. The validator uses the
+distinct `2.7.0-somarc-SNAPSHOT` development version; inherited Oak modules
 retain the pinned Apache `2.7-SNAPSHOT` baseline. No release is implied. Maven
 deployment is disabled by default, and CI neither publishes packages nor deploys
 validators. See the [release boundary](docs/FORK-MAIN-CONTRACT.md#release-contract).
