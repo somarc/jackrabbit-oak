@@ -13,8 +13,8 @@ it is not the authoritative store.
 
 This module uses the Oak 2.x DataStore API in
 `org.apache.jackrabbit.oak.spi.blob.data`, not the older Jackrabbit DataStore API.
-Its version is `2.7.0-somarc-SNAPSHOT`, and its Oak dependencies use the pinned
-`2.7-SNAPSHOT` reactor. It is not an official Apache artifact.
+Its version is `2.9.0-somarc-SNAPSHOT`, and its Oak dependencies use the pinned
+`2.9-SNAPSHOT` reactor. It is not an official Apache artifact.
 
 With Maven 3.6.1+ and JDK 17 or 21, from the repository root:
 

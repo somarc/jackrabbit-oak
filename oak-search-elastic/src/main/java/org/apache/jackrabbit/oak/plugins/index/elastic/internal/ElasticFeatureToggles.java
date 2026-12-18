@@ -42,4 +42,44 @@ public final class ElasticFeatureToggles {
      */
     public static final String FT_OAK_12366 = "FT_OAK-12366";
     public static final AtomicBoolean FT_OAK_12366_DISABLE = new AtomicBoolean(false);
+
+    /**
+     * Feature toggle for OAK-12415: set {@code retry_on_conflict} on Elasticsearch bulk update operations so a
+     * version conflict is re-applied server-side instead of dropped (which would leave the document stale).
+     * Enabled by default (bug fix). Set to {@code false} to revert to the legacy behaviour (no retries).
+     */
+    public static final String FT_OAK_12415 = "FT_OAK-12415";
+    public static final AtomicBoolean FT_OAK_12415_ENABLE = new AtomicBoolean(true);
+
+    /**
+     * Feature toggle for OAK-12381: do not require cluster:monitor permission in Elasticsearch workspace API keys.
+     * Enabled by default but can be switched to {@code true} to bring back the previous behaviour.
+     */
+    public static final String FT_OAK_12381 = "FT_OAK-12381";
+    public static final AtomicBoolean FT_OAK_12381_DISABLE = new AtomicBoolean(false);
+
+    /**
+     * Feature toggle for OAK-12403: cache queries that fail with an Elasticsearch parsing error and
+     * short-circuit subsequent identical queries until the entry expires. Disabled by default.
+     */
+    public static final String FT_OAK_12403 = "FT_OAK-12403";
+    public static final AtomicBoolean FT_OAK_12403_ENABLE = new AtomicBoolean(false);
+
+    /**
+     * Feature toggle for OAK-12539: ignore vector spaces that are missing from the index mapping in KNN queries,
+     * so hybrid queries fall back to full-text instead of failing. Enabled by default (bug fix). Set to
+     * {@code true} to revert to the previous behaviour.
+     */
+    public static final String FT_OAK_12539 = "FT_OAK-12539";
+    public static final AtomicBoolean FT_OAK_12539_DISABLE = new AtomicBoolean(false);
+
+    /**
+     * Feature toggle for OAK-12549: honour {@code semantic = always} in Elasticsearch index definitions, so positive
+     * full-text conditions without an inference prefix use the default inference model. The behaviour is active by
+     * default (the flag is {@code false}), and only applies to indexes that set {@code semantic = always}. Set to
+     * {@code true} to revert to the previous behaviour, where {@code always} behaves like {@code default}.
+     * {@code semantic = off} is honoured regardless of this toggle.
+     */
+    public static final String FT_OAK_12549 = "FT_OAK-12549";
+    public static final AtomicBoolean FT_OAK_12549_DISABLE = new AtomicBoolean(false);
 }

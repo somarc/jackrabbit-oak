@@ -164,8 +164,8 @@ release must identify:
 - artifact and container digests when published
 - upgrade and rollback expectations
 
-The fork-owned consensus and IPFS modules use `2.7.0-somarc-SNAPSHOT`; their
-Oak dependencies use the parent's `2.7-SNAPSHOT` version. The inherited reactor
+The fork-owned consensus and IPFS modules use `2.9.0-somarc-SNAPSHOT`; their
+Oak dependencies use the parent's `2.9-SNAPSHOT` version. The inherited reactor
 is not renumbered. Bundle/standalone manifests identify Somarc and record the
 upstream SHA, supplied source SHA, and dirty state. Unstamped values are explicit
 (`unrecorded` / `unknown`), not provenance.

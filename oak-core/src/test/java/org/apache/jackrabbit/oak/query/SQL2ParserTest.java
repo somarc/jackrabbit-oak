@@ -26,8 +26,10 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
 import java.text.ParseException;
+import java.util.ArrayList;
 import java.util.List;
 
+import org.apache.jackrabbit.oak.commons.junit.LogCustomizer;
 import org.apache.jackrabbit.oak.namepath.NamePathMapper;
 import org.apache.jackrabbit.oak.query.ast.NodeTypeInfoProvider;
 import org.apache.jackrabbit.oak.query.stats.QueryStatsData;
@@ -35,9 +37,14 @@ import org.apache.jackrabbit.oak.query.xpath.XPathToSQL2Converter;
 import org.apache.jackrabbit.oak.spi.query.QueryIndex;
 import org.apache.jackrabbit.oak.spi.query.QueryIndexProvider;
 import org.apache.jackrabbit.oak.spi.state.NodeState;
+import org.apache.jackrabbit.oak.spi.toggle.Feature;
+import org.apache.jackrabbit.oak.spi.toggle.FeatureToggle;
+import org.apache.jackrabbit.oak.spi.whiteboard.DefaultWhiteboard;
 import org.jetbrains.annotations.NotNull;
+import org.junit.Before;
 import org.junit.Ignore;
 import org.junit.Test;
+import org.slf4j.event.Level;
 
 /**
  * Tests the SQL-2 parser.
@@ -53,10 +60,20 @@ public class SQL2ParserTest {
     }
 
     public static SQL2Parser createTestSQL2Parser(NamePathMapper mappings, NodeTypeInfoProvider nodeTypes2) {
-        QueryStatsData data = new QueryStatsData("", "");
-        return new SQL2Parser(mappings, nodeTypes2, new QueryEngineSettings(), data.new QueryExecutionStats());
+        return createTestSQL2Parser(mappings, nodeTypes2, new QueryEngineSettings());
     }
 
+    public static SQL2Parser createTestSQL2Parser(NamePathMapper mappings, NodeTypeInfoProvider nodeTypes2,
+            QueryEngineSettings settings) {
+        QueryStatsData data = new QueryStatsData("", "");
+        return new SQL2Parser(mappings, nodeTypes2, settings, data.new QueryExecutionStats());
+    }
+
+
+    @Before
+    public void resetSlashPropertyNameWarnings() {
+        SQL2Parser.resetSlashPropertyNameWarnings();
+    }
 
     @Test
     public void testIgnoreSqlComment() throws ParseException {
@@ -169,10 +186,191 @@ public class SQL2ParserTest {
     }
 
     @Test
+    public void testCoalesceWithStringLiteral() throws ParseException {
+        // a literal is a valid dynamic operand anywhere, not just for op()
+        Query q = p.parse("SELECT * FROM [nt:base] WHERE COALESCE([a], 'default')='default'");
+        assertEquals("select [nt:base].[jcr:primaryType] as [nt:base.jcr:primaryType] " +
+                "from [nt:base] as [nt:base] " +
+                "where coalesce([nt:base].[a], 'default') = 'default'", q.toString());
+        q = p.parse("SELECT * FROM [nt:base] WHERE COALESCE('default', [a])='default'");
+        assertEquals("select [nt:base].[jcr:primaryType] as [nt:base.jcr:primaryType] " +
+                "from [nt:base] as [nt:base] " +
+                "where coalesce('default', [nt:base].[a]) = 'default'", q.toString());
+    }
+
+    @Test
+    public void testTypedLiteral() throws ParseException {
+        // the function token is the same as the one FunctionIndexProcessor creates
+        Query q = p.parse("SELECT * FROM [nt:base] WHERE COALESCE([a], 'lon:0') > 1");
+        assertTrue(q.toString(), q.toString().contains("coalesce([nt:base].[a], 'lon:0')"));
+    }
+
+    @Test(expected = ParseException.class)
+    public void testNumberLiteralNotSupported() throws ParseException {
+        p.parse("SELECT * FROM [nt:base] WHERE COALESCE([a], 0) > 1");
+    }
+
+    @Test(expected = ParseException.class)
+    public void testSignedNumberLiteralNotSupported() throws ParseException {
+        p.parse("SELECT * FROM [nt:base] WHERE COALESCE([a], +0) > 1");
+    }
+
+    @Test(expected = ParseException.class)
+    public void testInvalidTypedLiteral() throws ParseException {
+        p.parse("SELECT * FROM [nt:base] WHERE COALESCE([a], 'lon:abc') > 1");
+    }
+
+    @Test
+    public void testCoalesceWithEscapedQuoteLiteral() throws ParseException {
+        // a single quote within a literal is escaped as two single quotes;
+        // the resulting function-restriction token must round-trip with the
+        // same escaping FunctionIndexProcessor uses, since index-restriction
+        // matching relies on exact string equality between the two
+        Query query = p.parse("SELECT * FROM [nt:base] WHERE COALESCE([a], 'it''s a test')='x'");
+        assertTrue("expected the literal's escaping to be preserved, got: " + query,
+                query.toString().contains("'it''s a test'"));
+    }
+
+    @Test
     public void testFirst() throws ParseException {
         p.parse("SELECT * FROM [nt:base] WHERE FIRST([d:t])='a'");
 
         p.parse("SELECT * FROM [nt:base] WHERE FIRST([jcr:mixinTypes])='a'");
+    }
+
+    @Test
+    public void testIf() throws ParseException {
+        p.parse("SELECT * FROM [nt:base] WHERE IF([cond], [a], [b])='x'");
+
+        p.parse("SELECT * FROM [nt:base] WHERE IF(EXISTS([alias]), PATH(), null)='x'");
+
+        p.parse("SELECT * FROM [nt:base] WHERE IF([cond], IF([cond2], [a], [b]), [c])='x'");
+
+        // XPath uses the "jcr:" prefix
+        p.parse(new XPathToSQL2Converter()
+                .convert("//*[jcr:if(@cond, @a, @b) = 'x']"));
+
+        p.parse(new XPathToSQL2Converter()
+                .convert("//*[jcr:if(jcr:exists(@alias), fn:path(), @b) = 'x']"));
+
+        // jcr:null() is the XPath spelling of the "null" literal
+        String sql2 = new XPathToSQL2Converter()
+                .convert("//*[jcr:if(jcr:exists(@alias), fn:path(), jcr:null()) = 'x']");
+        assertTrue("expected a bare null literal, got: " + sql2,
+                sql2.contains("null)") && !sql2.contains("[null]"));
+        p.parse(sql2);
+    }
+
+    @Test(expected = ParseException.class)
+    public void ifFailsWithTwoParams() throws ParseException {
+        p.parse("SELECT * FROM [nt:base] WHERE IF([cond], [a])='x'");
+    }
+
+    @Test
+    public void testExists() throws ParseException {
+        Query q = p.parse("SELECT * FROM [nt:base] WHERE EXISTS([alias])=true");
+        assertEquals("select [nt:base].[jcr:primaryType] as [nt:base.jcr:primaryType] " +
+                "from [nt:base] as [nt:base] " +
+                "where exists([nt:base].[alias]) = cast('true' as boolean)", q.toString());
+
+        q = p.parse("SELECT * FROM [nt:base] WHERE EXISTS(UPPER([alias]))=true");
+        assertEquals("select [nt:base].[jcr:primaryType] as [nt:base.jcr:primaryType] " +
+                "from [nt:base] as [nt:base] " +
+                "where exists(upper([nt:base].[alias])) = cast('true' as boolean)", q.toString());
+
+        // XPath uses the "jcr:" prefix
+        q = p.parse(new XPathToSQL2Converter()
+                .convert("//*[jcr:exists(@alias) = true()]"));
+        assertEquals("select [a].[jcr:path] as [jcr:path], [a].[jcr:score] as [jcr:score], [a].[jcr:primaryType] as [a.jcr:primaryType] " +
+                "from [nt:base] as [a] " +
+                "where exists([a].[alias]) = cast('true' as boolean)", q.toString());
+    }
+
+    @Test(expected = ParseException.class)
+    public void existsFailsWithNoParam() throws ParseException {
+        p.parse("SELECT * FROM [nt:base] WHERE EXISTS()=true");
+    }
+
+    @Test(expected = ParseException.class)
+    public void opFailsWhenDisabledByDefault() throws ParseException {
+        // the op(a, operator, b) function is disabled by default
+        p.parse("SELECT * FROM [nt:base] WHERE OP([a], '+', [b])=3");
+    }
+
+    @Test(expected = ParseException.class)
+    public void opXPathFailsWhenDisabledByDefault() throws ParseException {
+        // the XPath -> SQL-2 conversion itself always succeeds (it's purely
+        // syntactic); the toggle is enforced when the resulting SQL-2 is parsed
+        p.parse(new XPathToSQL2Converter()
+                .convert("//*[jcr:op(@a, '+', @b) = 3]"));
+    }
+
+    @Test
+    public void testOpWhenEnabled() throws ParseException {
+        SQL2Parser opParser = createTestSQL2Parser(createSettingsWithOpEnabled());
+
+        Query q = opParser.parse("SELECT * FROM [nt:base] WHERE OP([a], '+', [b])=3");
+        assertEquals("select [nt:base].[jcr:primaryType] as [nt:base.jcr:primaryType] " +
+                "from [nt:base] as [nt:base] " +
+                "where op([nt:base].[a], '+', [nt:base].[b]) = 3", q.toString());
+        q = opParser.parse("SELECT * FROM [nt:base] WHERE OP([a], '=', [b])=true");
+        assertEquals("select [nt:base].[jcr:primaryType] as [nt:base.jcr:primaryType] " +
+                "from [nt:base] as [nt:base] " +
+                "where op([nt:base].[a], '=', [nt:base].[b]) = cast('true' as boolean)", q.toString());
+        q = opParser.parse("SELECT * FROM [nt:base] WHERE OP([a], 'is not', [b])=true");
+        assertEquals("select [nt:base].[jcr:primaryType] as [nt:base.jcr:primaryType] " +
+                "from [nt:base] as [nt:base] " +
+                "where op([nt:base].[a], 'is not', [nt:base].[b]) = cast('true' as boolean)", q.toString());
+
+        // the '*' operator literal must not confuse the parser/tokenizer
+        q = opParser.parse("SELECT * FROM [nt:base] WHERE OP([a], '*', [b])=6");
+        assertEquals("select [nt:base].[jcr:primaryType] as [nt:base.jcr:primaryType] " +
+                "from [nt:base] as [nt:base] " +
+                "where op([nt:base].[a], '*', [nt:base].[b]) = 6", q.toString());
+
+        // XPath uses the "jcr:" prefix
+        q = opParser.parse(new XPathToSQL2Converter()
+                .convert("//*[jcr:op(@a, '+', @b) = 3]"));
+        assertEquals("select [a].[jcr:path] as [jcr:path], [a].[jcr:score] as [jcr:score], [a].[jcr:primaryType] as [a.jcr:primaryType] " +
+                "from [nt:base] as [a] " +
+                "where op([a].[a], '+', [a].[b]) = 3", q.toString());
+    }
+
+    @Test
+    public void opFunctionEnabledBySystemProperty() throws ParseException {
+        QueryEngineSettings settings = new QueryEngineSettings();
+        Feature disabled = mock(Feature.class);
+        settings.setOpFunctionFeature(disabled);
+        assertFalse(settings.isOpFunctionEnabled());
+
+        String old = System.getProperty(QueryEngineSettings.OAK_QUERY_OP_FUNCTION);
+        System.setProperty(QueryEngineSettings.OAK_QUERY_OP_FUNCTION, "true");
+        try {
+            assertTrue(settings.isOpFunctionEnabled());
+            settings.setOpFunctionFeature(null);
+            assertTrue(settings.isOpFunctionEnabled());
+            createTestSQL2Parser(settings).parse("SELECT * FROM [nt:base] WHERE OP([a], '+', [b])=3");
+        } finally {
+            if (old == null) {
+                System.clearProperty(QueryEngineSettings.OAK_QUERY_OP_FUNCTION);
+            } else {
+                System.setProperty(QueryEngineSettings.OAK_QUERY_OP_FUNCTION, old);
+            }
+        }
+        assertFalse(settings.isOpFunctionEnabled());
+    }
+
+    private static SQL2Parser createTestSQL2Parser(QueryEngineSettings settings) {
+        QueryStatsData data = new QueryStatsData("", "");
+        return new SQL2Parser(NamePathMapper.DEFAULT, nodeTypes, settings, data.new QueryExecutionStats());
+    }
+
+    private static QueryEngineSettings createSettingsWithOpEnabled() {
+        QueryEngineSettings settings = new QueryEngineSettings();
+        Feature feature = mock(Feature.class);
+        given(feature.isEnabled()).willReturn(true);
+        settings.setOpFunctionFeature(feature);
+        return settings;
     }
 
     @Test
@@ -248,6 +446,159 @@ public class SQL2ParserTest {
 
         xpath = "//(element(*, type1) | element(*, type2))[@a='b' or @c='d'] order by @foo";
         assertTrue("Converted xpath " + xpath + "doesn't end with 'order by [foo]'", c.convert(xpath).endsWith("order by [foo]"));
+    }
+
+    @Test
+    public void testWarnOnLeadingSlashInWhereProperty() throws ParseException {
+        List<String> logs = parseAndGetWarnings(
+                "SELECT * FROM [nt:base] AS s WHERE ISDESCENDANTNODE(s, '/content/dam') " +
+                "AND s.[/jcr:content/metadata/prism:expirationDate] > CAST('2025-08-12T08:00:00.000+08:00' AS DATE)");
+        assertEquals(logs.toString(), 1, logs.size());
+        assertTrue(logs.toString(), logs.get(0).contains("/jcr:content/metadata/prism:expirationDate"));
+        assertTrue(logs.toString(), logs.get(0).contains("leading '/'"));
+    }
+
+    @Test
+    public void testWarnOnLeadingSlashInWherePropertyWithoutSelector() throws ParseException {
+        List<String> logs = parseAndGetWarnings(
+                "SELECT * FROM [nt:base] WHERE [/jcr:title] = 'x'");
+        assertEquals(logs.toString(), 1, logs.size());
+        assertTrue(logs.toString(), logs.get(0).contains("/jcr:title"));
+    }
+
+    @Test
+    public void testWarnOnLeadingSlashInSelectColumn() throws ParseException {
+        List<String> logs = parseAndGetWarnings(
+                "SELECT s.[/jcr:content/foo] FROM [nt:base] AS s");
+        assertEquals(logs.toString(), 1, logs.size());
+        assertTrue(logs.toString(), logs.get(0).contains("/jcr:content/foo"));
+    }
+
+    @Test
+    public void testWarnOnLeadingSlashInOrderBy() throws ParseException {
+        List<String> logs = parseAndGetWarnings(
+                "SELECT * FROM [nt:base] AS s ORDER BY s.[/jcr:title]");
+        assertEquals(logs.toString(), 1, logs.size());
+        assertTrue(logs.toString(), logs.get(0).contains("/jcr:title"));
+    }
+
+    @Test
+    public void testWarnOnLeadingSlashInContains() throws ParseException {
+        List<String> logs = parseAndGetWarnings(
+                "SELECT * FROM [nt:base] AS s WHERE CONTAINS(s.[/jcr:content/foo], 'bar')");
+        assertEquals(logs.toString(), 1, logs.size());
+        assertTrue(logs.toString(), logs.get(0).contains("/jcr:content/foo"));
+    }
+
+    @Test
+    public void testWarnOnLeadingSlashInJoinCondition() throws ParseException {
+        List<String> logs = parseAndGetWarnings(
+                "SELECT * FROM [nt:base] AS a INNER JOIN [nt:base] AS b ON a.[/foo] = b.[bar]");
+        assertEquals(logs.toString(), 1, logs.size());
+        assertTrue(logs.toString(), logs.get(0).contains("/foo"));
+    }
+
+    @Test
+    public void testWarnOnLeadingSlashInFunctionOperand() throws ParseException {
+        List<String> lengthLogs = parseAndGetWarnings(
+                "SELECT * FROM [nt:base] AS s WHERE LENGTH(s.[/foo]) > 0");
+        assertEquals(lengthLogs.toString(), 1, lengthLogs.size());
+        assertTrue(lengthLogs.toString(), lengthLogs.get(0).contains("/foo"));
+
+        List<String> propertyLogs = parseAndGetWarnings(
+                "SELECT * FROM [nt:base] AS s WHERE PROPERTY(s.[/bar], 'string') = 'x'");
+        assertEquals(propertyLogs.toString(), 1, propertyLogs.size());
+        assertTrue(propertyLogs.toString(), propertyLogs.get(0).contains("/bar"));
+    }
+
+    @Test
+    public void testNoWarnOnAbsolutePathInFunctions() throws ParseException {
+        assertTrue(parseAndGetWarnings(
+                "SELECT * FROM [nt:base] AS s WHERE ISDESCENDANTNODE([/content/dam/approved])").isEmpty());
+        assertTrue(parseAndGetWarnings(
+                "SELECT * FROM [nt:base] AS s WHERE ISCHILDNODE([/content/dam])").isEmpty());
+        assertTrue(parseAndGetWarnings(
+                "SELECT * FROM [nt:base] AS s WHERE ISSAMENODE([/content/dam])").isEmpty());
+    }
+
+    @Test
+    public void testNoWarnOnValidPropertyNames() throws ParseException {
+        List<String> logs = parseAndGetWarnings(
+                "SELECT s.[jcr:content/foo] FROM [nt:base] AS s WHERE ISDESCENDANTNODE(s, '/content/dam') " +
+                "AND s.[jcr:content/metadata/prism:expirationDate] > CAST('2025-08-12T08:00:00.000+08:00' AS DATE) " +
+                "AND s.[j:c] = '/conf/wknd' ORDER BY s.[jcr:title]");
+        assertTrue(logs.toString(), logs.isEmpty());
+    }
+
+    @Test
+    public void testWarnOncePerQueryForRepeatedSlashProperty() throws ParseException {
+        List<String> logs = parseAndGetWarnings(
+                "SELECT s.[/jcr:content/foo] FROM [nt:base] AS s " +
+                "WHERE s.[/jcr:content/foo] = 'x' ORDER BY s.[/jcr:content/foo]");
+        assertEquals(logs.toString(), 1, logs.size());
+    }
+
+    @Test
+    public void testWarnsOncePerNameAcrossRepeatedQueryExecutions() throws ParseException {
+        // Each query execution builds a fresh parser; the warning must still be de-duplicated
+        // across executions so a hot offending query does not flood the logs.
+        String query = "SELECT s.[/jcr:content/foo] FROM [nt:base] AS s";
+        assertEquals(1, parseAndGetWarnings(query).size());
+        assertTrue(parseAndGetWarnings(query).isEmpty());
+        assertTrue(parseAndGetWarnings(query).isEmpty());
+    }
+
+    @Test
+    public void testWarnByDefaultWhenSuppressToggleRegisteredButDisabled() throws ParseException {
+        // Registered-but-not-enabled is the production default; the warning must still fire.
+        QueryEngineSettings settings = new QueryEngineSettings();
+        settings.setDisableWarnSlashPropertyNameFeature(
+                Feature.newFeature(QueryEngineSettings.FT_DISABLE_WARN_SLASH_PROPERTY_NAME, new DefaultWhiteboard()));
+        List<String> logs = parseAndGetWarnings(settings, "SELECT s.[/jcr:content/foo] FROM [nt:base] AS s");
+        assertEquals(logs.toString(), 1, logs.size());
+    }
+
+    @Test
+    public void testNoWarnWhenSuppressToggleEnabled() throws ParseException {
+        DefaultWhiteboard whiteboard = new DefaultWhiteboard();
+        Feature feature = Feature.newFeature(QueryEngineSettings.FT_DISABLE_WARN_SLASH_PROPERTY_NAME, whiteboard);
+        whiteboard.track(FeatureToggle.class).getServices().forEach(t -> t.setEnabled(true));
+        QueryEngineSettings settings = new QueryEngineSettings();
+        settings.setDisableWarnSlashPropertyNameFeature(feature);
+        List<String> logs = parseAndGetWarnings(settings, "SELECT s.[/jcr:content/foo] FROM [nt:base] AS s");
+        assertTrue(logs.toString(), logs.isEmpty());
+    }
+
+    @Test
+    public void testWarningSetIsCappedToBoundMemory() throws ParseException {
+        LogCustomizer customLogs = LogCustomizer.forLogger(SQL2Parser.class.getName()).enable(Level.WARN).create();
+        try {
+            customLogs.starting();
+            int distinct = SQL2Parser.MAX_LOGGED_SLASH_PROPERTY_NAMES + 50;
+            for (int i = 0; i < distinct; i++) {
+                p.parse("SELECT * FROM [nt:base] WHERE [/prop" + i + "] = 'x'");
+            }
+            // distinct offending names beyond the cap must not keep growing the set / logging
+            assertEquals(SQL2Parser.MAX_LOGGED_SLASH_PROPERTY_NAMES, customLogs.getLogs().size());
+        } finally {
+            customLogs.finished();
+        }
+    }
+
+    private static List<String> parseAndGetWarnings(String query) throws ParseException {
+        return parseAndGetWarnings(new QueryEngineSettings(), query);
+    }
+
+    private static List<String> parseAndGetWarnings(QueryEngineSettings settings, String query) throws ParseException {
+        SQL2Parser parser = createTestSQL2Parser(NamePathMapper.DEFAULT, nodeTypes, settings);
+        LogCustomizer customLogs = LogCustomizer.forLogger(SQL2Parser.class.getName()).enable(Level.WARN).create();
+        try {
+            customLogs.starting();
+            parser.parse(query);
+            return new ArrayList<>(customLogs.getLogs());
+        } finally {
+            customLogs.finished();
+        }
     }
 
     interface DummyQueryIndex extends QueryIndex, QueryIndex.AdvancedQueryIndex {

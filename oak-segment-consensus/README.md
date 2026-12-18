@@ -662,7 +662,7 @@ The manifest then records the Somarc version, the pinned Apache revision, the
 source revision and dirty state; unstamped builds say `unrecorded` and `unknown`.
 Keep the JAR's SHA-256 with the test record.
 
-The module version is `2.7.0-somarc-SNAPSHOT`, on the Oak `2.7-SNAPSHOT` baseline.
+The module version is `2.9.0-somarc-SNAPSHOT`, on the Oak `2.9-SNAPSHOT` baseline.
 It is a development build, not an Apache artifact or a published Somarc release.
 The module is also packaged as an OSGi bundle, but that bundle depends on this
 fork's Segment Tar exports and is not a drop-in for stock Apache Oak or AEM.

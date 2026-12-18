@@ -17,29 +17,30 @@
 package org.apache.jackrabbit.oak.plugins.index.elastic;
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient;
+import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.json.jackson.JacksonJsonpMapper;
 import co.elastic.clients.transport.ElasticsearchTransport;
 import co.elastic.clients.transport.instrumentation.NoopInstrumentation;
 import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder;
-import org.apache.jackrabbit.oak.plugins.index.elastic.internal.ElasticFeatureToggles;
 import org.apache.hc.client5.http.config.TlsConfig;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
 import org.apache.hc.core5.http2.HttpVersionPolicy;
 import org.apache.hc.core5.util.Timeout;
+import org.apache.jackrabbit.oak.plugins.index.elastic.internal.ElasticFeatureToggles;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import co.elastic.clients.elasticsearch.ElasticsearchClient;
-import co.elastic.clients.json.jackson.JacksonJsonpMapper;
-
 import java.io.Closeable;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -98,6 +99,15 @@ public class ElasticConnection implements Closeable {
     static final String PROP_RESPONSE_THREAD_POOL_SIZE = "oak.elastic.searchResponseThreadPoolSize";
     private static final int DEFAULT_RESPONSE_THREAD_POOL_SIZE =
             Math.min(32, Math.max(4, Runtime.getRuntime().availableProcessors() * 2));
+    /**
+     * Master switch for HTTP gzip on Elastic REST calls. Defaults to enabled.
+     */
+    static final String PROP_HTTP_COMPRESSION_ENABLED = "oak.elastic.httpCompressionEnabled";
+
+    /**
+     * Opts into gzip compression of HTTP request bodies when HTTP gzip is enabled.
+     */
+    static final String PROP_HTTP_REQUEST_COMPRESSION_ENABLED = "oak.elastic.httpRequestCompressionEnabled";
 
     private final String indexPrefix;
     private final String scheme;
@@ -150,12 +160,24 @@ public class ElasticConnection implements Closeable {
             synchronized (this) {
                 if (clients == null) {
                     Rest5ClientBuilder builder = Rest5Client.builder(new HttpHost(scheme, host, port));
+                    boolean compressionEnabled = Boolean.parseBoolean(
+                            System.getProperty(PROP_HTTP_COMPRESSION_ENABLED, "true"));
+                    boolean requestCompressionEnabled = compressionEnabled
+                            && Boolean.getBoolean(PROP_HTTP_REQUEST_COMPRESSION_ENABLED);
+                    List<Header> headers = new ArrayList<>(2);
                     if (apiKeyId != null && !apiKeyId.isEmpty() &&
                             apiKeySecret != null && !apiKeySecret.isEmpty()) {
                         String apiKeyAuth = Base64.getEncoder().encodeToString(
                                 (apiKeyId + ":" + apiKeySecret).getBytes(StandardCharsets.UTF_8)
                         );
-                        builder.setDefaultHeaders(new Header[]{new BasicHeader("Authorization", "ApiKey " + apiKeyAuth)});
+                        headers.add(new BasicHeader("Authorization", "ApiKey " + apiKeyAuth));
+                    }
+                    // REST5 enables gzip in both directions when request compression is enabled.
+                    if (compressionEnabled && !requestCompressionEnabled) {
+                        headers.add(new BasicHeader("Accept-Encoding", "gzip"));
+                    }
+                    if (!headers.isEmpty()) {
+                        builder.setDefaultHeaders(headers.toArray(Header[]::new));
                     }
                     builder.setConnectionConfigCallback(
                             connectConf -> connectConf.setSocketTimeout(Timeout.ofMilliseconds(ES_SOCKET_TIMEOUT))
@@ -164,6 +186,7 @@ public class ElasticConnection implements Closeable {
                         builder.setConnectionManagerCallback(connManager ->
                                 connManager.setDefaultTlsConfig(HTTP1_TLS_CONFIG));
                     }
+                    builder.setCompressionEnabled(requestCompressionEnabled);
 
                     Rest5Client httpClient = builder.build();
 
@@ -245,7 +268,16 @@ public class ElasticConnection implements Closeable {
      */
     public boolean isAvailable() {
         try {
-            return this.getClient().ping().value();
+            // When removing this feature flag, we might want to keep an option to use the ping call instead of the
+            // authenticate call in order to support Elasticsearch clusters with xpack.security disabled.
+            if (ElasticFeatureToggles.FT_OAK_12381_DISABLE.get()) {
+                // Legacy behaviour
+                return this.getClient().ping().value();
+            } else {
+                // This validates connection and API key validity but does not require any special permissions
+                this.getClient().security().authenticate();
+                return true;
+            }
         } catch (Exception e) {
             LOG.warn("Error checking connection for {}, message: {}", this, e.getMessage());
             LOG.debug("", e);

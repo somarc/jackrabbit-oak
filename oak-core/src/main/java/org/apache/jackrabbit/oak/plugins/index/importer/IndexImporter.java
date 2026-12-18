@@ -27,6 +27,7 @@ import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.commons.time.Stopwatch;
 import org.apache.jackrabbit.oak.plugins.index.FormattingUtils;
 import org.apache.jackrabbit.oak.plugins.index.IndexConstants;
+import org.apache.jackrabbit.oak.plugins.index.IndexDefinitionAudit;
 import org.apache.jackrabbit.oak.plugins.index.IndexEditorProvider;
 import org.apache.jackrabbit.oak.plugins.index.IndexUpdate;
 import org.apache.jackrabbit.oak.plugins.index.IndexUpdateCallback;
@@ -98,21 +99,36 @@ public class IndexImporter {
     private final Set<String> indexPathsToUpdate;
     private final StatisticsProvider statisticsProvider;
     private final IndexingReporter indexingReporter;
+    private final boolean useLegacyImportFlow;
+
+    private boolean indexDefinitionAuditEnabled;
 
     public IndexImporter(NodeStore nodeStore, File indexDir, IndexEditorProvider indexEditorProvider,
                          AsyncIndexerLock indexerLock) throws IOException {
-        this(nodeStore, indexDir, indexEditorProvider, indexerLock, StatisticsProvider.NOOP, IndexingReporter.NOOP);
+        this(nodeStore, indexDir, indexEditorProvider, indexerLock, false);
+    }
+
+    public IndexImporter(NodeStore nodeStore, File indexDir, IndexEditorProvider indexEditorProvider,
+                         AsyncIndexerLock indexerLock, boolean useLegacyImportFlow) throws IOException {
+        this(nodeStore, indexDir, indexEditorProvider, indexerLock, StatisticsProvider.NOOP, IndexingReporter.NOOP, useLegacyImportFlow);
     }
 
     public IndexImporter(NodeStore nodeStore, File indexDir, IndexEditorProvider indexEditorProvider,
                          AsyncIndexerLock indexerLock, StatisticsProvider statisticsProvider) throws IOException {
-        this(nodeStore, indexDir, indexEditorProvider, indexerLock, statisticsProvider, IndexingReporter.NOOP);
+        this(nodeStore, indexDir, indexEditorProvider, indexerLock, statisticsProvider, IndexingReporter.NOOP, false);
     }
 
     public IndexImporter(NodeStore nodeStore, File indexDir, IndexEditorProvider indexEditorProvider,
                          AsyncIndexerLock indexerLock, StatisticsProvider statisticsProvider, IndexingReporter indexingReporter) throws IOException {
+        this(nodeStore, indexDir, indexEditorProvider, indexerLock, statisticsProvider, indexingReporter, false);
+    }
+
+    public IndexImporter(NodeStore nodeStore, File indexDir, IndexEditorProvider indexEditorProvider,
+                         AsyncIndexerLock indexerLock, StatisticsProvider statisticsProvider, IndexingReporter indexingReporter,
+                         boolean useLegacyImportFlow) throws IOException {
         this.statisticsProvider = statisticsProvider;
         this.indexingReporter = indexingReporter;
+        this.useLegacyImportFlow = useLegacyImportFlow;
         checkArgument(indexDir.exists() && indexDir.isDirectory(),
                 "Path [%s] does not point to existing directory", indexDir.getAbsolutePath());
         this.nodeStore = nodeStore;
@@ -198,6 +214,16 @@ public class IndexImporter {
         importers.put(importerProvider.getType(), importerProvider);
     }
 
+    /**
+     * Records the changes of the imported index definitions
+     * (see {@link IndexDefinitionAudit}), also when the
+     * system property {@code oak.indexDefinitionAudit} is not set,
+     * for example if the feature toggle is enabled.
+     */
+    public void setIndexDefinitionAuditEnabled(boolean indexDefinitionAuditEnabled) {
+        this.indexDefinitionAuditEnabled = indexDefinitionAuditEnabled;
+    }
+
     void switchLanes() throws CommitFailedException {
         try {
             NodeState root = nodeStore.getRoot();
@@ -209,17 +235,37 @@ public class IndexImporter {
                     indexPathsToUpdate.add(indexInfo.indexPath);
                     String idxBuilderType = idxBuilder.getString(TYPE_PROPERTY_NAME);
 
-                    // check if provided index definitions is of different type than existing one
-                    // also check if one of them is an elasticsearch type
-                    if (idxBuilderType != null &&
-                            !idxBuilderType.equals(indexInfo.type) &&
-                            (idxBuilderType.equals(TYPE_ELASTICSEARCH) || indexInfo.type.equals(TYPE_ELASTICSEARCH))) {
+                    if (useLegacyImportFlow) {
+                        // Legacy behaviour: only realign async when the type mismatch involves an
+                        // elasticsearch index, using the lane from the provided definition.
+                        if (idxBuilderType != null &&
+                                !idxBuilderType.equals(indexInfo.type) &&
+                                (idxBuilderType.equals(TYPE_ELASTICSEARCH) || indexInfo.type.equals(TYPE_ELASTICSEARCH))) {
 
-                        LOG.info("Provided index [{}] has a different type compared to the existing index." +
-                                " Using lane from the index definition provided", indexInfo.indexPath);
+                            LOG.info("Provided index [{}] has a different type compared to the existing index." +
+                                    " Using lane from the index definition provided", indexInfo.indexPath);
 
-                        PropertyState asyncProperty = PropertyStates.createProperty(ASYNC_PROPERTY_NAME, List.of(indexInfo.asyncLaneName), Type.STRINGS);
-                        idxBuilder.setProperty(asyncProperty);
+                            PropertyState asyncProperty = PropertyStates.createProperty(ASYNC_PROPERTY_NAME, List.of(indexInfo.asyncLaneName), Type.STRINGS);
+                            idxBuilder.setProperty(asyncProperty);
+                        }
+                    } else {
+                        // If the provided index definition has a different type than the one on disk
+                        // (e.g. disabled -> lucene, lucene -> elasticsearch), the on-disk definition is
+                        // obsolete: the rebuilt index must reflect only the provided definition. Align the
+                        // async property to the provided definition before switching lanes, so its lane
+                        // (or its absence, for a sync index) is what gets restored afterwards.
+                        if (idxBuilderType != null && !idxBuilderType.equals(indexInfo.type)) {
+                            LOG.info("Existing index [{}] has a different type than the provided definition ([{}] -> [{}]);" +
+                                    " using the provided definition", indexInfo.indexPath, idxBuilderType, indexInfo.type);
+
+                            PropertyState providedAsync = indexDefinitionUpdater.getIndexState(indexInfo.indexPath)
+                                    .getProperty(ASYNC_PROPERTY_NAME);
+                            if (providedAsync != null) {
+                                idxBuilder.setProperty(PropertyStates.createProperty(ASYNC_PROPERTY_NAME, providedAsync.getValue(Type.STRINGS), Type.STRINGS));
+                            } else {
+                                idxBuilder.removeProperty(ASYNC_PROPERTY_NAME);
+                            }
+                        }
                     }
                     AsyncLaneSwitcher.switchLane(idxBuilder, AsyncLaneSwitcher.getTempLaneName(indexInfo.asyncLaneName));
                 }
@@ -264,7 +310,9 @@ public class IndexImporter {
                 indexDisabler.markDisableFlagIfRequired(indexInfo.indexPath, idxBuilder);
             }
             updateIndexImporterState(root.builder(), IndexImportState.SWITCH_LANE, IndexImportState.IMPORT_INDEX_DATA, false);
-            mergeWithConcurrentCheck(nodeStore, rootBuilder, indexEditorProvider);
+            // the session id tells the index definition audit that the change is an import
+            mergeWithConcurrentCheck(nodeStore, rootBuilder, indexEditorProvider, indexDefinitionAuditEnabled,
+                    IndexDefinitionAudit.ORIGIN_INDEX_IMPORTER);
         } catch (CommitFailedException e) {
             LOG.error("Failed while performing importIndexData and updating indexImportState from  [{}] to  [{}]",
                     IndexImportState.SWITCH_LANE, IndexImportState.IMPORT_INDEX_DATA);

@@ -23,12 +23,14 @@ import static org.apache.jackrabbit.oak.plugins.index.search.util.ConfigUtil.get
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.apache.jackrabbit.oak.api.PropertyState;
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.commons.collections.StreamUtils;
 import org.apache.jackrabbit.oak.plugins.index.elastic.util.ElasticIndexUtils;
@@ -39,8 +41,12 @@ import org.apache.jackrabbit.oak.plugins.index.search.PropertyDefinition;
 import org.apache.jackrabbit.oak.spi.state.NodeState;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class ElasticIndexDefinition extends IndexDefinition {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ElasticIndexDefinition.class);
 
     public static final String TYPE_ELASTICSEARCH = "elasticsearch";
 
@@ -61,6 +67,23 @@ public class ElasticIndexDefinition extends IndexDefinition {
 
     public static final String SECURE_FACETS_DOCS_SIZE = "secureFacetsDocsSize";
     public static final int SECURE_FACETS_DOCS_SIZE_DEFAULT = 10000;
+
+    /**
+     * Controls semantic (hybrid) search for full-text conditions answered by this index. See {@link SemanticMode}.
+     */
+    public static final String SEMANTIC = "semantic";
+
+    public enum SemanticMode {
+        /** Semantic search only for queries with an inference prefix (e.g. {@code ?{}?}). */
+        DEFAULT,
+        /**
+         * Positive full-text conditions without an inference prefix use the default inference model.
+         * Behaves like {@link #DEFAULT} if the feature toggle {@code FT_OAK-12549} is switched on.
+         */
+        ALWAYS,
+        /** Never use semantic search, even for queries with an inference prefix. */
+        OFF
+    }
 
     /**
      * Hidden property for storing the index mapping version.
@@ -123,6 +146,11 @@ public class ElasticIndexDefinition extends IndexDefinition {
     public static final String SPLIT_ON_CASE_CHANGE = "splitOnCaseChange";
     public static final String SPLIT_ON_NUMERICS = "splitOnNumerics";
 
+    /**
+     * @deprecated Retained for compatibility with the removed experimental inference API.
+     * Will be removed in package version 3.0.0.
+     */
+    @Deprecated(forRemoval = true)
     public static final String INFERENCE = ":inference";
 
     private static final String SIMILARITY_TAGS_ENABLED = "similarityTagsEnabled";
@@ -145,6 +173,11 @@ public class ElasticIndexDefinition extends IndexDefinition {
     private static final String SIMILARITY_TAGS_BOOST = "similarityTagsBoost";
     private static final float SIMILARITY_TAGS_BOOST_DEFAULT = 0.5f;
 
+    /**
+     * @deprecated Index-local inference configuration is no longer used.
+     * Will be removed in package version 3.0.0.
+     */
+    @Deprecated(forRemoval = true)
     protected static final String INFERENCE_CONFIG = "inference";
 
     private static final Function<Integer, Boolean> isAnalyzable;
@@ -184,9 +217,15 @@ public class ElasticIndexDefinition extends IndexDefinition {
     public final Integer trackTotalHits;
     public final String dynamicMapping;
     public final long indexNameSeed;
+    /**
+     * @deprecated Retained for compatibility; indexing and queries ignore this configuration.
+     * Will be removed in package version 3.0.0.
+     */
+    @Deprecated(forRemoval = true)
     public final InferenceDefinition inferenceDefinition;
     public final long limitTotalFields;
     public final int secureFacetsDocsSize;
+    public final SemanticMode semanticMode;
 
     private final Map<String, List<PropertyDefinition>> propertiesByName;
     private final List<ElasticPropertyDefinition> dynamicBoostProperties;
@@ -220,6 +259,7 @@ public class ElasticIndexDefinition extends IndexDefinition {
         this.similarityTagsFields = getOptionalValues(defn, SIMILARITY_TAGS_FIELDS, Type.STRINGS, String.class, SIMILARITY_TAGS_FIELDS_DEFAULT);
         this.limitTotalFields = getOptionalValue(defn, LIMIT_TOTAL_FIELDS, LIMIT_TOTAL_FIELDS_DEFAULT);
         this.secureFacetsDocsSize = getOptionalValue(defn, SECURE_FACETS_DOCS_SIZE, SECURE_FACETS_DOCS_SIZE_DEFAULT);
+        this.semanticMode = readSemanticMode(defn.getProperty(SEMANTIC), indexPath);
 
         this.propertiesByName = getDefinedRules()
                 .stream()
@@ -255,6 +295,24 @@ public class ElasticIndexDefinition extends IndexDefinition {
         } else {
             this.inferenceDefinition = null;
         }
+    }
+
+    private static SemanticMode readSemanticMode(@Nullable PropertyState property, String indexPath) {
+        if (property == null) {
+            return SemanticMode.DEFAULT;
+        }
+        // checking the type first: converting other types (e.g. binaries) could fail
+        if (property.getType() == Type.STRING) {
+            String value = property.getValue(Type.STRING).trim().toUpperCase(Locale.ROOT);
+            for (SemanticMode mode : SemanticMode.values()) {
+                if (mode.name().equals(value)) {
+                    return mode;
+                }
+            }
+        }
+        LOG.warn("Index {}: invalid property {} of type {}, expected a string with one of default, always, off; using default",
+                indexPath, property, property.getType());
+        return SemanticMode.DEFAULT;
     }
 
     @Nullable
@@ -395,11 +453,11 @@ public class ElasticIndexDefinition extends IndexDefinition {
     }
 
     /**
-     * Checks if the ElasticIndexDefinition allows external updates.
-     * Definitions including the inference config are considered externally modifiable.
-     *
-     * @return true if the definition allows external updates, false otherwise
+     * @return whether the legacy index-local inference configuration is present
+     * @deprecated Retained for compatibility; document writes use the shared inference configuration instead.
+     * Will be removed in package version 3.0.0.
      */
+    @Deprecated(forRemoval = true)
     public boolean isExternallyModifiable() {
         return this.inferenceDefinition != null;
     }
@@ -434,9 +492,12 @@ public class ElasticIndexDefinition extends IndexDefinition {
     }
 
     /**
-     * Represents the inference configuration for an Elasticsearch index definition.
-     * This class holds the properties and queries used for inference.
+     * Represents the original index-local inference configuration.
+     *
+     * @deprecated Retained for compatibility; indexing and queries use the shared inference configuration instead.
+     * Will be removed in package version 3.0.0.
      */
+    @Deprecated(forRemoval = true)
     public static class InferenceDefinition {
 
         /**
@@ -483,19 +544,21 @@ public class ElasticIndexDefinition extends IndexDefinition {
         }
 
         /**
-         * Represents a property used for inference.
+         * @deprecated Retained for compatibility with the original inference configuration.
+         * Will be removed in package version 3.0.0.
          */
+        @Deprecated(forRemoval = true)
         public static class Property {
             /**
-             * The name of the property. It will be prefixed with "{@link ElasticIndexDefinition#INFERENCE}." when stored in the index.
+             * The name of the property, prefixed with "{@link ElasticIndexDefinition#INFERENCE}.".
              */
             public String name;
             /**
-             * The model used for inference. Default is "semantic". This will be used by the inference service to determine the model to use.
+             * The model used for inference. Default is "semantic".
              */
             public String model;
             /**
-             * The fields used for inference. These fields will be used to generate the vector for the inference.
+             * The fields used for inference.
              */
             public List<String> fields;
             /**
@@ -545,8 +608,10 @@ public class ElasticIndexDefinition extends IndexDefinition {
         }
 
         /**
-         * Represents a query used for inference.
+         * @deprecated Retained for compatibility with the original inference configuration.
+         * Will be removed in package version 3.0.0.
          */
+        @Deprecated(forRemoval = true)
         public static class Query {
             /**
              * The name of the query.
@@ -557,11 +622,11 @@ public class ElasticIndexDefinition extends IndexDefinition {
              */
             public String serviceUrl;
             /**
-             * The model used for the query. Default is "semantic". It needs to match with one of the models used for the properties.
+             * The model used for the query. Default is "semantic".
              */
             public String model;
             /**
-             * The prefix used for the query. If the input string starts with this prefix, the query will be executed. Default is null (no prefix).
+             * The prefix used for the query. Default is null (no prefix).
              */
             public String prefix;
             /**
@@ -573,9 +638,9 @@ public class ElasticIndexDefinition extends IndexDefinition {
              */
             public int numCandidates;
             /**
-             * The type of the query. Default is "hybrid". Currently not used
+             * The type of the query. Default is "hybrid". Currently not used.
              */
-            public String type; // this can be hybrid or vector
+            public String type;
             /**
              * The similarity threshold used for the query. Default is 0.5.
              */

@@ -76,7 +76,7 @@ import org.apache.jackrabbit.oak.cache.api.Cache;
 import org.apache.jackrabbit.oak.api.Blob;
 import org.apache.jackrabbit.oak.api.CommitFailedException;
 import org.apache.jackrabbit.oak.api.PropertyState;
-import org.apache.jackrabbit.oak.cache.AbstractCacheStats;
+import org.apache.jackrabbit.oak.cache.CacheStats;
 import org.apache.jackrabbit.oak.commons.PerfLogger;
 import org.apache.jackrabbit.oak.commons.collections.IterableUtils;
 import org.apache.jackrabbit.oak.commons.collections.ListUtils;
@@ -187,6 +187,19 @@ public final class DocumentNodeStore
      */
     private boolean disableJournalDiff = SystemPropertySupplier.create(SYS_PROP_DISABLE_JOURNAL, Boolean.FALSE).loggingTo(LOG)
             .get();
+
+    /**
+     * System property to restore the legacy computation of the last revision
+     * of a node when the most recent change of a cluster node cannot be
+     * resolved (OAK-12557). The property is read once, when the
+     * {@code DocumentNodeStore} is created. Use the feature toggle
+     * {@code FT_LEGACY_UNRESOLVED_LAST_REV_OAK-12557} to change the behavior
+     * at runtime.
+     */
+    public static final String SYS_PROP_LEGACY_UNRESOLVED_LAST_REV = "oak.documentMK.legacyUnresolvedLastRev";
+
+    private final boolean legacyUnresolvedLastRev = SystemPropertySupplier.create(
+            SYS_PROP_LEGACY_UNRESOLVED_LAST_REV, Boolean.FALSE).loggingTo(LOG).get();
 
     /**
      * Threshold for number of paths in journal entry to require a force push during commit
@@ -416,7 +429,7 @@ public final class DocumentNodeStore
      * Key: PathRev, value: DocumentNodeState
      */
     private final Cache<PathRev, DocumentNodeState> nodeCache;
-    private final AbstractCacheStats nodeCacheStats;
+    private final CacheStats nodeCacheStats;
 
     /**
      * Child node cache.
@@ -424,7 +437,7 @@ public final class DocumentNodeStore
      * Key: PathRev, value: Children
      */
     private final Cache<NamePathRev, DocumentNodeState.Children> nodeChildrenCache;
-    private final AbstractCacheStats nodeChildrenCacheStats;
+    private final CacheStats nodeChildrenCacheStats;
 
     /**
      * The change log to keep track of commits for diff operations.
@@ -558,6 +571,8 @@ public final class DocumentNodeStore
 
     private final Feature cancelInvalidationFeature;
 
+    private final Feature legacyUnresolvedLastRevFeature;
+
     private Boolean cancelInvalidationLogged;
 
     private CacheWarming cacheWarming;
@@ -634,6 +649,7 @@ public final class DocumentNodeStore
         }
 
         this.cancelInvalidationFeature = builder.getCancelInvalidationFeature();
+        this.legacyUnresolvedLastRevFeature = builder.getLegacyUnresolvedLastRevFeature();
         this.avoidMergeLock = isAvoidMergeLockEnabled(builder);
         this.cacheWarming = new CacheWarming(s);
 
@@ -1279,16 +1295,16 @@ public final class DocumentNodeStore
         return clusterNodeInfo;
     }
 
-    public AbstractCacheStats getNodeCacheStats() {
+    public CacheStats getNodeCacheStats() {
         return nodeCacheStats;
     }
 
-    public AbstractCacheStats getNodeChildrenCacheStats() {
+    public CacheStats getNodeChildrenCacheStats() {
         return nodeChildrenCacheStats;
     }
 
     @NotNull
-    public Iterable<AbstractCacheStats> getDiffCacheStats() {
+    public Iterable<CacheStats> getDiffCacheStats() {
         return diffCache.getStats();
     }
 
@@ -1306,6 +1322,16 @@ public final class DocumentNodeStore
 
     public Cache<StringValue, StringValue> getPrevNoPropCache() {
         return prevNoPropCache;
+    }
+
+    /**
+     * @return {@code true} if the legacy computation of the last revision of
+     *      a node is enabled for nodes where the most recent change of a
+     *      cluster node cannot be resolved (OAK-12557).
+     */
+    boolean isLegacyUnresolvedLastRev() {
+        return legacyUnresolvedLastRev
+                || (legacyUnresolvedLastRevFeature != null && legacyUnresolvedLastRevFeature.isEnabled());
     }
 
     /**

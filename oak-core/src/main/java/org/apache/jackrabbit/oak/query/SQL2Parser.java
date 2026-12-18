@@ -26,6 +26,8 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.jcr.PropertyType;
 import javax.jcr.RepositoryException;
@@ -56,6 +58,7 @@ import org.apache.jackrabbit.oak.query.ast.SourceImpl;
 import org.apache.jackrabbit.oak.query.ast.StaticOperandImpl;
 import org.apache.jackrabbit.oak.query.stats.QueryStatsData.QueryExecutionStats;
 import org.apache.jackrabbit.oak.plugins.memory.PropertyValues;
+import org.apache.jackrabbit.oak.spi.query.FunctionIndexUtils;
 import org.apache.jackrabbit.oak.spi.query.QueryConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -109,16 +112,32 @@ public class SQL2Parser {
     private boolean supportSQL1;
 
     private NamePathMapper namePathMapper;
-    
+
     private final QueryEngineSettings settings;
-    
+
     private boolean literalUsageLogged;
+
+    /**
+     * Property/column names (with a leading '/') already warned about. Cleared periodically to
+     * bound memory and to keep surfacing ongoing usage; see IndexName for the same idiom.
+     */
+    private static final Set<String> LOGGED_SLASH_PROPERTY_NAMES = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Upper bound on {@link #LOGGED_SLASH_PROPERTY_NAMES}. Unlike index names (a bounded, config-defined
+     * set), property names come from arbitrary queries and can be unbounded (e.g. paths with dynamic
+     * segments), so the set is capped to bound memory; the periodic clear frees capacity again.
+     */
+    static final int MAX_LOGGED_SLASH_PROPERTY_NAMES = 1000;
+
+    /** When {@link #LOGGED_SLASH_PROPERTY_NAMES} will next be cleared. */
+    private static volatile long nextSlashPropertyLogClear;
 
     private final QueryExecutionStats stats;
 
     /**
      * Create a new parser. A parser can be re-used, but it is not thread safe.
-     * 
+     *
      * @param namePathMapper the name-path mapper to use
      * @param nodeTypes the nodetypes
      * @param settings the query engine settings
@@ -233,10 +252,10 @@ public class SQL2Parser {
 
         return q;
     }
-    
+
     /**
      * as {@link #parse(String, boolean)} by providing {@code true} to the initialisation flag.
-     * 
+     *
      * @param query
      * @return the parsed query
      * @throws ParseException
@@ -244,7 +263,7 @@ public class SQL2Parser {
     public Query parse(final String query) throws ParseException {
         return parse(query, true);
     }
-    
+
     private QueryImpl parseSelect() throws ParseException {
         read("SELECT");
         boolean distinct = readIf("DISTINCT");
@@ -326,11 +345,11 @@ public class SQL2Parser {
             throw getSyntaxError("0-9");
         }
     }
-    
+
     private String readLabel() throws ParseException {
         String label = readName();
-        if (!label.matches("[a-zA-Z0-9_]*") || label.isEmpty() || label.length() > 128) {
-            throw getSyntaxError("a-z, A-Z, 0-9, _");
+        if (!label.matches("[a-zA-Z0-9_.-]*") || label.isEmpty() || label.length() > 128) {
+            throw getSyntaxError("a-z, A-Z, 0-9, _, -, .");
         }
         return label;
     }
@@ -347,6 +366,33 @@ public class SQL2Parser {
         }
         read();
         return s;
+    }
+
+    private String checkPropertyName(String propertyName) {
+        if (propertyName != null && propertyName.startsWith("/")
+                && settings.isWarnOnSlashInPropertyNameEnabled()) {
+            long now = System.currentTimeMillis();
+            if (nextSlashPropertyLogClear < now) {
+                LOGGED_SLASH_PROPERTY_NAMES.clear();
+                // clear again in 5 minutes, so ongoing usage keeps being surfaced
+                nextSlashPropertyLogClear = now + 5 * 60 * 1000;
+            }
+            // warn at most once per distinct offending name per interval, and bound the set size,
+            // to avoid flooding logs / unbounded memory for user-supplied names
+            if (LOGGED_SLASH_PROPERTY_NAMES.size() < MAX_LOGGED_SLASH_PROPERTY_NAMES
+                    && LOGGED_SLASH_PROPERTY_NAMES.add(propertyName)) {
+                LOG.warn("Query uses a leading '/' in a property or column name, which is not valid " +
+                        "and will be rejected in a future version: [{}] (should be [{}]). Query: {}",
+                        propertyName, propertyName.substring(1), statement);
+            }
+        }
+        return propertyName;
+    }
+
+    // Visible for testing: reset the leading-'/' warning de-duplication state.
+    static void resetSlashPropertyNameWarnings() {
+        LOGGED_SLASH_PROPERTY_NAMES.clear();
+        nextSlashPropertyLogClear = 0;
     }
 
     private SourceImpl parseSource() throws ParseException {
@@ -406,11 +452,11 @@ public class SQL2Parser {
         } else {
             String selector1 = name;
             read(".");
-            String property1 = readName();
+            String property1 = checkPropertyName(readName());
             read("=");
             String selector2 = readName();
             read(".");
-            return factory.equiJoinCondition(selector1, property1, selector2, readName());
+            return factory.equiJoinCondition(selector1, property1, selector2, checkPropertyName(readName()));
         }
     }
 
@@ -446,16 +492,16 @@ public class SQL2Parser {
                     a = parseCondition(op);
                 }
             } else if (readIf(".")) {
-                a = parseCondition(factory.propertyValue(identifier, readName()));
+                a = parseCondition(factory.propertyValue(identifier, checkPropertyName(readName())));
             } else {
-                a = parseCondition(factory.propertyValue(getOnlySelectorName(), identifier));
+                a = parseCondition(factory.propertyValue(getOnlySelectorName(), checkPropertyName(identifier)));
             }
         } else if ("[".equals(currentToken)) {
             String name = readName();
             if (readIf(".")) {
-                a = parseCondition(factory.propertyValue(name, readName()));
+                a = parseCondition(factory.propertyValue(name, checkPropertyName(readName())));
             } else {
-                a = parseCondition(factory.propertyValue(getOnlySelectorName(), name));
+                a = parseCondition(factory.propertyValue(getOnlySelectorName(), checkPropertyName(name)));
             }
         } else if (supportSQL1) {
             StaticOperandImpl left = parseStaticOperand();
@@ -545,7 +591,7 @@ public class SQL2Parser {
     private PropertyExistenceImpl getPropertyExistence(PropertyValueImpl p) throws ParseException {
         return factory.propertyExistence(p.getSelectorName(), p.getPropertyName());
     }
-    
+
     private PropertyInexistenceImpl getPropertyInexistence(PropertyValueImpl p) throws ParseException {
         return factory.propertyInexistence(p.getSelectorName(), p.getPropertyName());
     }
@@ -579,7 +625,7 @@ public class SQL2Parser {
                                 name, null, parseStaticOperand());
                     } else {
                         String selector = name;
-                        name = readName();
+                        name = checkPropertyName(readName());
                         read(",");
                         c = factory.fullTextSearch(
                                 selector, name, parseStaticOperand());
@@ -587,7 +633,7 @@ public class SQL2Parser {
                 } else {
                     read(",");
                     c = factory.fullTextSearch(
-                            getOnlySelectorName(), name,
+                            getOnlySelectorName(), checkPropertyName(name),
                             parseStaticOperand());
                 }
             }
@@ -626,7 +672,7 @@ public class SQL2Parser {
                                 name, null, parseStaticOperand());
                     } else {
                         String selector = name;
-                        name = readName();
+                        name = checkPropertyName(readName());
                         read(",");
                         c = factory.fullTextSearch(
                                 selector, name, parseStaticOperand());
@@ -634,7 +680,7 @@ public class SQL2Parser {
                 } else {
                     read(",");
                     c = factory.fullTextSearch(
-                            getOnlySelectorName(), name,
+                            getOnlySelectorName(), checkPropertyName(name),
                             parseStaticOperand());
                 }
             }
@@ -658,7 +704,7 @@ public class SQL2Parser {
             } else {
                 selectorName = getOnlySelectorName();
             }
-            c = factory.spellcheck(selectorName, parseStaticOperand());            
+            c = factory.spellcheck(selectorName, parseStaticOperand());
         } else if ("SUGGEST".equalsIgnoreCase(functionName)) {
             String selectorName;
             if (currentTokenType == IDENTIFIER) {
@@ -688,10 +734,25 @@ public class SQL2Parser {
     }
 
     private DynamicOperandImpl parseDynamicOperand() throws ParseException {
+        if (currentTokenType == VALUE) {
+            if (currentValue.getType() != Type.STRING) {
+                throw getSyntaxError("string literal");
+            }
+            String text = currentValue.getValue(Type.STRING);
+            read();
+            try {
+                PropertyValue v = FunctionIndexUtils.parseLiteral(text);
+                return factory.literalOperand(v, escapeStringLiteral(text));
+            } catch (IllegalArgumentException e) {
+                throw getSyntaxError("valid literal of the given type");
+            }
+        }
         boolean identifier = currentTokenType == IDENTIFIER;
         String name = readName();
         if (identifier && readIf("(")) {
             return parseExpressionFunction(name);
+        } else if (identifier && "NULL".equalsIgnoreCase(name)) {
+            return factory.literalOperand(null, "null");
         } else {
             return parsePropertyValue(name);
         }
@@ -740,8 +801,27 @@ public class SQL2Parser {
             PropertyValueImpl pv = parsePropertyValue(readName());
             read(",");
             op = factory.propertyValue(pv.getSelectorName(), pv.getPropertyName(), readString().getValue(Type.STRING));
+        } else if ("IF".equalsIgnoreCase(functionName)) {
+            DynamicOperandImpl condition = parseDynamicOperand();
+            read(",");
+            DynamicOperandImpl trueValue = parseDynamicOperand();
+            read(",");
+            DynamicOperandImpl falseValue = parseDynamicOperand();
+            op = factory.ifOperand(condition, trueValue, falseValue);
+        } else if ("EXISTS".equalsIgnoreCase(functionName)) {
+            op = factory.existsOperand(parseDynamicOperand());
+        } else if ("OP".equalsIgnoreCase(functionName)) {
+            if (!settings.isOpFunctionEnabled()) {
+                throw getSyntaxError("The feature to support 'OP' is not enabled");
+            }
+            DynamicOperandImpl a = parseDynamicOperand();
+            read(",");
+            DynamicOperandImpl operator = parseDynamicOperand();
+            read(",");
+            DynamicOperandImpl b = parseDynamicOperand();
+            op = factory.op(a, operator, b);
         } else {
-            throw getSyntaxError("LENGTH, FIRST, NAME, LOCALNAME, PATH, SCORE, COALESCE, LOWER, UPPER, or PROPERTY");
+            throw getSyntaxError("LENGTH, FIRST, NAME, LOCALNAME, PATH, SCORE, COALESCE, LOWER, UPPER, PROPERTY, IF, or EXISTS");
         }
         read(")");
         return op;
@@ -749,9 +829,9 @@ public class SQL2Parser {
 
     private PropertyValueImpl parsePropertyValue(String name) throws ParseException {
         if (readIf(".")) {
-            return factory.propertyValue(name, readName());
+            return factory.propertyValue(name, checkPropertyName(readName()));
         } else {
-            return factory.propertyValue(getOnlySelectorName(), name);
+            return factory.propertyValue(getOnlySelectorName(), checkPropertyName(name));
         }
     }
 
@@ -955,7 +1035,7 @@ public class SQL2Parser {
                     }
                     readOptionalAlias(column);
                 } else {
-                    column.propertyName = readName();
+                    column.propertyName = checkPropertyName(readName());
                     if (column.propertyName.equals("rep:spellcheck")) {
                         if (readIf("(")) {
                             read(")");
@@ -967,7 +1047,7 @@ public class SQL2Parser {
                         if (readIf("*")) {
                             column.propertyName = null;
                         } else {
-                            column.propertyName = readName();
+                            column.propertyName = checkPropertyName(readName());
                             if (!readOptionalAlias(column)) {
                                 column.columnName =
                                         column.selectorName
@@ -983,7 +1063,7 @@ public class SQL2Parser {
         }
         return list;
     }
-    
+
     private boolean readOptionalAlias(ColumnOrWildcard column) throws ParseException {
         if (readIf("AS")) {
             column.columnName = readName();
@@ -1142,7 +1222,7 @@ public class SQL2Parser {
                     type = CHAR_SPECIAL_1;
                     break;
                 }
-                types[i] = type = CHAR_IGNORE;                
+                types[i] = type = CHAR_IGNORE;
                 startLoop = i;
                 i += 2;
                 checkRunOver(i, len, startLoop);
@@ -1150,7 +1230,7 @@ public class SQL2Parser {
                     i++;
                     checkRunOver(i, len, startLoop);
                 }
-                i++;          
+                i++;
                 break;
             case '[':
                 types[i] = type = CHAR_BRACKETED;
@@ -1498,7 +1578,7 @@ public class SQL2Parser {
 
     /**
      * Whether the given statement is an internal query.
-     *  
+     *
      * @param statement the statement
      * @return true for an internal query
      */

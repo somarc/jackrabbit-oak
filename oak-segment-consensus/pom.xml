@@ -19,13 +19,13 @@
   <parent>
     <groupId>org.apache.jackrabbit</groupId>
     <artifactId>oak-parent</artifactId>
-    <version>2.7-SNAPSHOT</version>
+    <version>2.9-SNAPSHOT</version>
     <relativePath>../oak-parent/pom.xml</relativePath>
   </parent>
   <modelVersion>4.0.0</modelVersion>
 
   <artifactId>oak-segment-consensus</artifactId>
-  <version>2.7.0-somarc-SNAPSHOT</version>
+  <version>2.9.0-somarc-SNAPSHOT</version>
   <name>Oak Segment Consensus</name>
   <description>Somarc downstream validator runtime for Apache Jackrabbit Oak Segment Tar using Aeron Cluster</description>
   <packaging>bundle</packaging>

@@ -17,13 +17,21 @@
 package org.apache.jackrabbit.oak.plugins.index.diff;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.apache.jackrabbit.oak.api.CommitFailedException;
 import org.apache.jackrabbit.oak.commons.json.JsonObject;
+import org.apache.jackrabbit.oak.commons.json.JsopBuilder;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
 import org.apache.jackrabbit.oak.spi.commit.EmptyHook;
@@ -222,7 +230,6 @@ public class DiffIndexMergerTest {
                     }
                 }
                 """, true);
-
         getMerger().merge(newImageLuceneDefinitions, repositoryDefinitions, null);
         assertEquals("""
                 {
@@ -259,7 +266,604 @@ public class DiffIndexMergerTest {
     }
 
     @Test
-    public void firstOptimizerCustomization() {
+    public void disabledProductIndexDuringMigration() {
+        disabledProductIndexCustomization(true);
+    }
+
+    @Test
+    public void disabledProductIndexAfterMigration() {
+        disabledProductIndexCustomization(false);
+    }
+
+    private void disabledProductIndexCustomization(boolean migration) {
+        JsonObject repositoryDefinitions = JsonObject.fromJson("""
+                {
+                    "/oak:index/damCollectionLucene-4": {
+                        "type": "disabled",
+                        "async": ["async", "nrt"],
+                        "includedPaths": "/content/dam",
+                        "indexRules": {
+                            "nt:unstructured": {
+                                "properties": {
+                                    "title": {
+                                        "name": "jcr:title",
+                                        "propertyIndex": true
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "/oak:index/damCollectionLucene-4-custom-1": {
+                        "type": "lucene"
+                    },
+                    "/oak:index/diff.index": {
+                        "diff": {
+                            "damCollectionLucene": {
+                                "indexRules": {
+                                    "nt:unstructured": {
+                                        "properties": {
+                                            "custom": {
+                                                "name": "custom",
+                                                "propertyIndex": true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                """, true);
+        if (!migration) {
+            repositoryDefinitions.getChildren().get("/oak:index/damCollectionLucene-4-custom-1")
+                    .getProperties().put("mergeChecksum", "\"old\"");
+        }
+        String originalDefinitions = repositoryDefinitions.toString();
+        JsonObject newDefinitions = new JsonObject(true);
+        DiffIndexMerger merger = getMerger();
+        merger.merge(newDefinitions, repositoryDefinitions, null);
+
+        JsonObject merged = newDefinitions.getChildren().get("/oak:index/damCollectionLucene-4-custom-2");
+        assertNotNull(merged);
+        assertEquals("\"lucene\"", merged.getProperties().get("type"));
+        JsonObject properties = merged.getChildren().get("indexRules").getChildren().get("nt:unstructured")
+                .getChildren().get("properties");
+        assertNotNull(properties.getChildren().get("title"));
+        assertNotNull(properties.getChildren().get("custom"));
+        assertEquals(originalDefinitions, repositoryDefinitions.toString());
+
+        repositoryDefinitions.getChildren().putAll(newDefinitions.getChildren());
+        JsonObject nextDefinitions = new JsonObject(true);
+        merger.merge(nextDefinitions, repositoryDefinitions, null);
+        assertEquals("{}", nextDefinitions.toString());
+    }
+
+    private static String jsonFileNode(String json) {
+        return """
+                {
+                    "jcr:primaryType": "nam:nt:file",
+                    "jcr:content": {
+                        "jcr:primaryType": "nam:nt:resource",
+                        "jcr:mimeType": "application/json",
+                        "jcr:data": \"""" + ":blobId:"
+                + Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8)) + """
+                \"
+                    }
+                }
+                """;
+    }
+
+    // multiple *diff.json files are read, sorted by name, and their top-level entries
+    // are merged; the alphabetically higher file overwrites the earlier entries
+    @Test
+    public void multipleDiffJsonFiles() {
+        JsonObject repositoryDefinitions = JsonObject.fromJson("""
+                {
+                    "/oak:index/diff.index": {
+                        "jcr:primaryType": "nt:unstructured",
+                        "type": "lucene", "includedPaths": "/same", "queryPaths": "/same",
+                        "sites.diff.json": """ + jsonFileNode("{\"a\": {\"y\": \"2\"}}") + """
+                        , "diff.json": """ + jsonFileNode("{\"a\": {\"x\": \"1\"}}") + """
+                        , "asset-diff.json": """ + jsonFileNode("{\"b\": {\"z\": \"3\"}}") + """
+                        , "readme.txt": { "jcr:primaryType": "nam:nt:unstructured" }
+                    }
+                }
+                """, true);
+
+        HashMap<String, JsonObject> target = new HashMap<>();
+        assertNull(getMerger().tryExtractDiffIndex(repositoryDefinitions, "/oak:index/diff.index", target));
+        assertEquals("[a, b]", new TreeSet<>(target.keySet()).toString());
+        // "a" is not deep-merged: sites.diff.json replaces the entry from diff.json
+        assertEquals("{\n  \"y\": \"2\"\n}", target.get("a").toString());
+        assertEquals("{\n  \"z\": \"3\"\n}", target.get("b").toString());
+    }
+
+    @Test
+    public void nonMatchingJsonFilenamesAreNotParsedAsDiffs() {
+        for (String index : new String[] {"/oak:index/diff.index", "/oak:index/diff.index.optimizer"}) {
+            JsonObject definitions = new JsonObject(true);
+            JsonObject files = new JsonObject(true);
+            definitions.getChildren().put(index, files);
+            files.getChildren().put("sites.diff.json",
+                    JsonObject.fromJson(jsonFileNode("{\"a\":{\"x\":1}}"), true));
+            for (String filename : new String[] {"settings.json", "diff.json.bak", "diff.JSON", "asset-diff.json.txt"}) {
+                files.getChildren().put(filename, JsonObject.fromJson(jsonFileNode("{broken"), true));
+            }
+            DiffIndexMerger merger = getMerger();
+            HashMap<String, JsonObject> target = new HashMap<>();
+            assertNull(merger.tryExtractDiffIndex(definitions, index, target));
+            assertEquals("[a]", target.keySet().toString());
+            assertEquals("1", target.get("a").getProperties().get("x"));
+            assertEquals(0, merger.getAndClearWarnings().size());
+        }
+    }
+
+    // a binary within the diff JSON may reference another file of the diff.index,
+    // instead of inlining the base64 encoded data
+    @Test
+    public void diffJsonWithFileReference() {
+        String helloWorld = ":blobId:" + Base64.getEncoder().encodeToString(
+                "Hello World".getBytes(StandardCharsets.UTF_8));
+        String diffWithFileRef = """
+                {
+                  "damAssetLucene": {
+                    "test.txt": {
+                      "jcr:primaryType": "nam:nt:file",
+                      "jcr:content": {
+                        "jcr:primaryType": "nam:nt:resource",
+                        "jcr:mimeType": "text/plain",
+                        "jcr:data": ":file:test.txt"
+                      }
+                    }
+                  }
+                }
+                """;
+        JsonObject repositoryDefinitions = JsonObject.fromJson("""
+                {
+                    "/oak:index/diff.index": {
+                        "jcr:primaryType": "nt:unstructured",
+                        "type": "lucene", "includedPaths": "/same", "queryPaths": "/same",
+                        "test.txt": {
+                            "jcr:primaryType": "nam:nt:file",
+                            "jcr:content": {
+                                "jcr:primaryType": "nam:nt:resource",
+                                "jcr:mimeType": "text/plain",
+                                "jcr:data": \"""" + helloWorld + """
+                \"
+                            }
+                        },
+                        "diff.json": """ + jsonFileNode(diffWithFileRef) + """
+                    }
+                }
+                """, true);
+
+        HashMap<String, JsonObject> target = new HashMap<>();
+        assertNull(getMerger().tryExtractDiffIndex(repositoryDefinitions, "/oak:index/diff.index", target));
+        JsonObject jcrContent = target.get("damAssetLucene").
+                getChildren().get("test.txt").getChildren().get("jcr:content");
+        // the reference is replaced with the binary value of the referenced file
+        assertEquals("Hello World", JsonNodeUpdater.oakStringValue(jcrContent, "jcr:data"));
+    }
+
+    // the same content, but with the base64 data inlined in the diff JSON,
+    // results in exactly the same diff
+    @Test
+    public void diffJsonWithInlinedBinary() {
+        String helloWorld = ":blobId:" + Base64.getEncoder().encodeToString(
+                "Hello World".getBytes(StandardCharsets.UTF_8));
+        String diffWithInlinedBinary = """
+                {
+                  "damAssetLucene": {
+                    "test.txt": {
+                      "jcr:primaryType": "nam:nt:file",
+                      "jcr:content": {
+                        "jcr:primaryType": "nam:nt:resource",
+                        "jcr:mimeType": "text/plain",
+                        "jcr:data": \"""" + helloWorld + """
+                \"
+                      }
+                    }
+                  }
+                }
+                """;
+        JsonObject repositoryDefinitions = JsonObject.fromJson("""
+                {
+                    "/oak:index/diff.index": {
+                        "jcr:primaryType": "nt:unstructured",
+                        "type": "lucene", "includedPaths": "/same", "queryPaths": "/same",
+                        "diff.json": """ + jsonFileNode(diffWithInlinedBinary) + """
+                    }
+                }
+                """, true);
+
+        HashMap<String, JsonObject> target = new HashMap<>();
+        assertNull(getMerger().tryExtractDiffIndex(repositoryDefinitions, "/oak:index/diff.index", target));
+        JsonObject jcrContent = target.get("damAssetLucene").
+                getChildren().get("test.txt").getChildren().get("jcr:content");
+        assertEquals("Hello World", JsonNodeUpdater.oakStringValue(jcrContent, "jcr:data"));
+    }
+
+    @Test
+    public void plainStringDataIsMergedAsBinary() {
+        for (String data : new String[] {"<properties>\n\"tika\" \\ \u00e4</properties>", ""}) {
+            JsonObject definitions = JsonObject.fromJson("""
+                    {
+                      "/oak:index/diff.index": {
+                        "diff": {
+                          "acme.test": {
+                            "type": "lucene",
+                            "includedPaths": ["/content"],
+                            "tika": {
+                              "config.xml": {
+                                "jcr:content": {
+                                  "jcr:primaryType": "nt:resource"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                    """, true);
+            JsonObject content = definitions.getChildren().get("/oak:index/diff.index")
+                    .getChildren().get("diff").getChildren().get("acme.test")
+                    .getChildren().get("tika").getChildren().get("config.xml")
+                    .getChildren().get("jcr:content");
+            content.getProperties().put("jcr:data", JsopBuilder.encode(data));
+            content.getProperties().put("description", JsopBuilder.encode(data));
+
+            getMerger().merge(definitions, new JsonObject(true), null);
+
+            JsonObject mergedContent = definitions.getChildren().get("/oak:index/acme.test-1-custom-1")
+                    .getChildren().get("tika").getChildren().get("config.xml")
+                    .getChildren().get("jcr:content");
+            assertEquals(JsopBuilder.encode(":blobId:" + Base64.getEncoder()
+                    .encodeToString(data.getBytes(StandardCharsets.UTF_8))),
+                    mergedContent.getProperties().get("jcr:data"));
+            assertEquals(JsopBuilder.encode(data), mergedContent.getProperties().get("description"));
+            assertEquals(JsopBuilder.encode(data), content.getProperties().get("jcr:data"));
+        }
+    }
+
+    @Test
+    public void colonPrefixedDataIsNotConverted() {
+        for (String data : new String[] {":blobId:dGVzdA==", ":file:test.txt", ":other:value"}) {
+            JsonObject definition = new JsonObject(true);
+            definition.getProperties().put("jcr:data", JsopBuilder.encode(data));
+            JsonObject normalized = DiffIndexMerger.cleanedAndNormalized(definition);
+            assertEquals(JsopBuilder.encode(data), normalized.getProperties().get("jcr:data"));
+        }
+    }
+
+    // a file reference within the nested "diff" JSON object is resolved as well
+    @Test
+    public void nestedDiffWithFileReference() {
+        String helloWorld = ":blobId:" + Base64.getEncoder().encodeToString(
+                "Hello World".getBytes(StandardCharsets.UTF_8));
+        JsonObject repositoryDefinitions = JsonObject.fromJson("""
+                {
+                    "/oak:index/diff.index": {
+                        "jcr:primaryType": "nt:unstructured",
+                        "type": "lucene", "includedPaths": "/same", "queryPaths": "/same",
+                        "test.txt": {
+                            "jcr:primaryType": "nam:nt:file",
+                            "jcr:content": {
+                                "jcr:primaryType": "nam:nt:resource",
+                                "jcr:mimeType": "text/plain",
+                                "jcr:data": \"""" + helloWorld + """
+                \"
+                            }
+                        },
+                        "diff": {
+                            "damAssetLucene": {
+                                "test.txt": {
+                                    "jcr:primaryType": "nam:nt:file",
+                                    "jcr:content": {
+                                        "jcr:primaryType": "nam:nt:resource",
+                                        "jcr:mimeType": "text/plain",
+                                        "jcr:data": ":file:test.txt"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                """, true);
+
+        HashMap<String, JsonObject> target = new HashMap<>();
+        assertNull(getMerger().tryExtractDiffIndex(repositoryDefinitions, "/oak:index/diff.index", target));
+        JsonObject jcrContent = target.get("damAssetLucene").
+                getChildren().get("test.txt").getChildren().get("jcr:content");
+        assertEquals("Hello World", JsonNodeUpdater.oakStringValue(jcrContent, "jcr:data"));
+        // the input is not modified
+        assertEquals("\":file:test.txt\"", repositoryDefinitions.
+                getChildren().get("/oak:index/diff.index").
+                getChildren().get("diff").
+                getChildren().get("damAssetLucene").
+                getChildren().get("test.txt").
+                getChildren().get("jcr:content").
+                getProperties().get("jcr:data"));
+    }
+
+    // the diff.index that is stored in the result keeps the file references;
+    // only the generated index definition contains the resolved binary
+    @Test
+    public void fileReferenceIsKeptInStoredDiffIndex() {
+        String helloWorld = ":blobId:" + Base64.getEncoder().encodeToString(
+                "Hello World".getBytes(StandardCharsets.UTF_8));
+        String diffWithFileRef = """
+                {
+                  "damAssetLucene": {
+                    "test.txt": {
+                      "jcr:primaryType": "nam:nt:file",
+                      "jcr:content": {
+                        "jcr:primaryType": "nam:nt:resource",
+                        "jcr:mimeType": "text/plain",
+                        "jcr:data": ":file:test.txt"
+                      }
+                    }
+                  }
+                }
+                """;
+        JsonObject newImageLuceneDefinitions = JsonObject.fromJson("""
+                {
+                    "/oak:index/diff.index": {
+                        "jcr:primaryType": "nt:unstructured",
+                        "type": "lucene", "includedPaths": "/same", "queryPaths": "/same",
+                        "test.txt": {
+                            "jcr:primaryType": "nam:nt:file",
+                            "jcr:content": {
+                                "jcr:primaryType": "nam:nt:resource",
+                                "jcr:mimeType": "text/plain",
+                                "jcr:data": \"""" + helloWorld + """
+                \"
+                            }
+                        },
+                        "diff.json": """ + jsonFileNode(diffWithFileRef) + """
+                    }
+                }
+                """, true);
+        JsonObject repositoryDefinitions = JsonObject.fromJson("""
+                {
+                    "/oak:index/damAssetLucene-12": {
+                        "jcr:primaryType": "oak:IndexDefinition",
+                        "type": "lucene",
+                        "async": ["async", "nrt"],
+                        "includedPaths": "/content/dam"
+                    }
+                }
+                """, true);
+
+        getMerger().merge(newImageLuceneDefinitions, repositoryDefinitions, null);
+
+        // the generated index definition contains the resolved binary
+        JsonObject merged = newImageLuceneDefinitions.getChildren().get("/oak:index/damAssetLucene-12-custom-1");
+        JsonObject mergedContent = merged.getChildren().get("test.txt").getChildren().get("jcr:content");
+        assertEquals("Hello World", JsonNodeUpdater.oakStringValue(mergedContent, "jcr:data"));
+
+        // the diff.index that is stored in the result keeps the unresolved reference
+        JsonObject storedDiffIndex = newImageLuceneDefinitions.getChildren().get("/oak:index/diff.index");
+        String storedDiff = JsonNodeUpdater.oakStringValue(
+                storedDiffIndex.getChildren().get("diff.json").getChildren().get("jcr:content"), "jcr:data");
+        assertEquals(diffWithFileRef, storedDiff);
+    }
+
+    // All *diff.json children are sorted alphabetically, and merged.
+    // For duplicate indexes, the (alphabetically) last one wins.
+    @Test
+    public void openListOfDiffs() {
+        JsonObject newImageLuceneDefinitions = JsonObject.fromJson("""
+                {
+                    "/oak:index/diff.index": {
+                        "jcr:primaryType": "nt:unstructured",
+                        "type": "lucene", "includedPaths": "/same", "queryPaths": "/same",
+                        "diff.json": """ + jsonFileNode(indexDiff("ntFileFolder", "a", "1")) + """
+                        , "asset1-diff.json": """ + jsonFileNode(indexDiff("damAssetLucene", "b", "2")) + """
+                        , "asset2-diff.json": """ + jsonFileNode(indexDiff("damAssetLucene", "b", "3")) + """
+                    }
+                }
+                """, true);
+        JsonObject repositoryDefinitions = JsonObject.fromJson("""
+                {
+                    "/oak:index/damAssetLucene-12": {
+                        "jcr:primaryType": "oak:IndexDefinition",
+                        "type": "lucene",
+                        "async": ["async", "nrt"],
+                        "includedPaths": "/content/dam"
+                    },
+                    "/oak:index/ntFileFolder-3": {
+                        "jcr:primaryType": "oak:IndexDefinition",
+                        "type": "lucene",
+                        "async": ["async", "nrt"],
+                        "includedPaths": "/content/dam"
+                    }
+                }
+                """, true);
+
+        getMerger().merge(newImageLuceneDefinitions, repositoryDefinitions, null);
+        assertEquals("""
+                {
+                  "/oak:index/diff.index": {
+                    "jcr:primaryType": "nt:unstructured",
+                    "type": "lucene",
+                    "includedPaths": "/same",
+                    "queryPaths": "/same",
+                    "diff.json": {
+                      "jcr:primaryType": "nam:nt:file",
+                      "jcr:content": {
+                        "jcr:primaryType": "nam:nt:resource",
+                        "jcr:mimeType": "application/json",
+                        "jcr:data": ":blobId:ewogICJudEZpbGVGb2xkZXIiOiB7ICJpbmRleFJ1bGVzIjogewogICAgImRhbTpBc3NldCI6IHsKICAgICAgInByb3BlcnRpZXMiOiB7CiAgICAgICAgImEiOiB7CiAgICAgICAgICAgICJuYW1lIjogIjEiLAogICAgICAgICAgICAicHJvcGVydHlJbmRleCI6IHRydWUKICAgICAgICAgIH0KICAgICAgICB9CiAgICAgIH0KICAgIH0KICB9Cn0K"
+                      }
+                    },
+                    "asset1-diff.json": {
+                      "jcr:primaryType": "nam:nt:file",
+                      "jcr:content": {
+                        "jcr:primaryType": "nam:nt:resource",
+                        "jcr:mimeType": "application/json",
+                        "jcr:data": ":blobId:ewogICJkYW1Bc3NldEx1Y2VuZSI6IHsgImluZGV4UnVsZXMiOiB7CiAgICAiZGFtOkFzc2V0IjogewogICAgICAicHJvcGVydGllcyI6IHsKICAgICAgICAiYiI6IHsKICAgICAgICAgICAgIm5hbWUiOiAiMiIsCiAgICAgICAgICAgICJwcm9wZXJ0eUluZGV4IjogdHJ1ZQogICAgICAgICAgfQogICAgICAgIH0KICAgICAgfQogICAgfQogIH0KfQo="
+                      }
+                    },
+                    "asset2-diff.json": {
+                      "jcr:primaryType": "nam:nt:file",
+                      "jcr:content": {
+                        "jcr:primaryType": "nam:nt:resource",
+                        "jcr:mimeType": "application/json",
+                        "jcr:data": ":blobId:ewogICJkYW1Bc3NldEx1Y2VuZSI6IHsgImluZGV4UnVsZXMiOiB7CiAgICAiZGFtOkFzc2V0IjogewogICAgICAicHJvcGVydGllcyI6IHsKICAgICAgICAiYiI6IHsKICAgICAgICAgICAgIm5hbWUiOiAiMyIsCiAgICAgICAgICAgICJwcm9wZXJ0eUluZGV4IjogdHJ1ZQogICAgICAgICAgfQogICAgICAgIH0KICAgICAgfQogICAgfQogIH0KfQo="
+                      }
+                    }
+                  },
+                  "/oak:index/ntFileFolder-3-custom-1": {
+                    "jcr:primaryType": "oak:IndexDefinition",
+                    "type": "lucene",
+                    "async": ["async", "nrt"],
+                    "includedPaths": "/content/dam",
+                    "mergeInfo": "This index was auto-merged. See also https://oak-indexing.github.io/oakTools/simplified.html",
+                    "mergeChecksum": "a7ac2c59503b5bfea38c78a3299a536965a79f744eeabbd060381caa6e47037c",
+                    "merges": ["/oak:index/ntFileFolder"],
+                    "indexRules": {
+                      "jcr:primaryType": "nam:nt:unstructured",
+                      "dam:Asset": {
+                        "jcr:primaryType": "nam:nt:unstructured",
+                        "properties": {
+                          "jcr:primaryType": "nam:nt:unstructured",
+                          "a": {
+                            "name": "1",
+                            "propertyIndex": true,
+                            "jcr:primaryType": "nam:nt:unstructured"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "/oak:index/damAssetLucene-12-custom-1": {
+                    "jcr:primaryType": "oak:IndexDefinition",
+                    "type": "lucene",
+                    "async": ["async", "nrt"],
+                    "includedPaths": "/content/dam",
+                    "mergeInfo": "This index was auto-merged. See also https://oak-indexing.github.io/oakTools/simplified.html",
+                    "mergeChecksum": "0cf99580627a63f488212a5f54f8f762f7e7a51af41181ee019ef9a9f58b0d9a",
+                    "merges": ["/oak:index/damAssetLucene"],
+                    "indexRules": {
+                      "jcr:primaryType": "nam:nt:unstructured",
+                      "dam:Asset": {
+                        "jcr:primaryType": "nam:nt:unstructured",
+                        "properties": {
+                          "jcr:primaryType": "nam:nt:unstructured",
+                          "b": {
+                            "name": "3",
+                            "propertyIndex": true,
+                            "jcr:primaryType": "nam:nt:unstructured"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }""", newImageLuceneDefinitions.toString());
+    }
+
+    private static String indexDiff(String indexName, String propertyName, String value) {
+        return """
+                {
+                  \"""" + indexName + """
+                  \": { "indexRules": {
+                      "dam:Asset": {
+                        "properties": {
+                          \"""" + propertyName + """
+                \": {
+                            "name": \"""" + value + """
+                \",
+                            "propertyIndex": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+    }
+
+    // referencing a file that doesn't exist results in an error message
+    @Test
+    public void diffJsonWithMissingFileReference() {
+        String diffWithFileRef = """
+                {
+                  "damAssetLucene": {
+                    "test.txt": {
+                      "jcr:primaryType": "nam:nt:file",
+                      "jcr:content": {
+                        "jcr:primaryType": "nam:nt:resource",
+                        "jcr:data": ":file:test.txt"
+                      }
+                    }
+                  }
+                }
+                """;
+        JsonObject repositoryDefinitions = JsonObject.fromJson("""
+                {
+                    "/oak:index/diff.index": {
+                        "jcr:primaryType": "nt:unstructured",
+                        "type": "lucene", "includedPaths": "/same", "queryPaths": "/same",
+                        "diff.json": """ + jsonFileNode(diffWithFileRef) + """
+                    }
+                }
+                """, true);
+
+        HashMap<String, JsonObject> target = new HashMap<>();
+        assertEquals("Referenced file is missing: test.txt",
+                getMerger().tryExtractDiffIndex(repositoryDefinitions, "/oak:index/diff.index", target));
+        assertEquals("[]", target.keySet().toString());
+    }
+
+    @Test
+    public void inlinedBinaryIsNotInterpretedAsFileReference() {
+        String binary = ":blobId:" + Base64.getEncoder().encodeToString(
+                ":file:missing.txt".getBytes(StandardCharsets.UTF_8));
+        JsonObject definitions = JsonObject.fromJson(
+                "{\"/oak:index/diff.index\":{\"diff\":{\"acme.test\":{\"jcr:data\":\"" + binary + "\"}}}}", true);
+        HashMap<String, JsonObject> target = new HashMap<>();
+        assertNull(getMerger().tryExtractDiffIndex(definitions, "/oak:index/diff.index", target));
+        assertEquals("\"" + binary + "\"", target.get("acme.test").getProperties().get("jcr:data"));
+    }
+
+    @Test
+    public void invalidDiffDoesNotDisablePreviouslyMergedIndexes() {
+        JsonObject repository = JsonObject.fromJson("""
+                {
+                    "/oak:index/acme.test-1-custom-1": {
+                        "type": "lucene",
+                        "mergeInfo": "previously merged",
+                        "mergeChecksum": "old"
+                    }
+                }
+                """, true);
+        for (String diff : new String[] {
+                "{broken",
+                "{\"acme.test\":{\"file\":{\"jcr:data\":\":file:missing.txt\"}}}" }) {
+            JsonObject definitions = JsonObject.fromJson(
+                    "{\"/oak:index/diff.index\":{\"diff.json\":" + jsonFileNode(diff) + "}}", true);
+            String original = definitions.toString();
+            DiffIndexMerger merger = getMerger();
+            merger.merge(definitions, repository, null);
+            assertEquals(original, definitions.toString());
+            assertEquals(1, merger.getAndClearWarnings().size());
+        }
+    }
+
+    @Test
+    public void invalidOptimizerDoesNotApplyCustomerChanges() {
+        JsonObject definitions = JsonObject.fromJson(
+                "{\"/oak:index/diff.index\":{\"diff.json\":"
+                        + jsonFileNode("{\"acme.test\":{\"type\":\"lucene\"}}")
+                        + "},\"/oak:index/diff.index.optimizer\":{\"diff.json\":"
+                        + jsonFileNode("{broken") + "}}", true);
+        String original = definitions.toString();
+        getMerger().merge(definitions, new JsonObject(true), null);
+        assertEquals(original, definitions.toString());
+    }
+
+    @Test
+    public void firstCustomizationAsJson() {
         JsonObject newImageLuceneDefinitions = JsonObject.fromJson("{}", true);
         // notice the the diff.index.optimizer is already stored in the repo,
         // and so does not need to appear in the newImageLuceneDefinitions
@@ -727,6 +1331,66 @@ public class DiffIndexMergerTest {
         JsonNodeUpdater.addOrReplace(builder, ns, path, "nt:unstructured", json);
         ns.merge(builder, EmptyHook.INSTANCE, CommitInfo.EMPTY);
         return ns;
+    }
+
+    @Test
+    public void storedDiffIndexesAreUsedUnlessExplicitlyReplaced() throws Exception {
+        String customerDiff = """
+                {
+                    "jcr:primaryType": "nt:unstructured",
+                    "type": "lucene", "includedPaths": "/same", "queryPaths": "/same",
+                    "diff": {
+                        "damAssetLucene": {
+                            "indexRules": {
+                                "dam:Asset": {
+                                    "properties": {
+                                        "customer": {"name": "customer", "propertyIndex": true}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                """;
+        String optimizerDiff = customerDiff.replace("customer", "optimizer");
+        NodeStore repositoryNodeStore = storeInRepository("/oak:index/diff.index", customerDiff);
+        NodeBuilder builder = repositoryNodeStore.getRoot().builder();
+        JsonNodeUpdater.addOrReplace(builder, repositoryNodeStore,
+                "/oak:index/diff.index.optimizer", "nt:unstructured", optimizerDiff);
+        repositoryNodeStore.merge(builder, EmptyHook.INSTANCE, CommitInfo.EMPTY);
+
+        JsonObject repositoryDefinitions = JsonObject.fromJson("""
+                {
+                    "/oak:index/damAssetLucene-12": {
+                        "jcr:primaryType": "oak:QueryIndexDefinition",
+                        "type": "lucene",
+                        "includedPaths": "/content/dam"
+                    }
+                }
+                """, true);
+        for (boolean supplyCustomer : new boolean[] {false, true}) {
+            for (boolean supplyOptimizer : new boolean[] {false, true}) {
+                JsonObject newDefinitions = new JsonObject(true);
+                if (supplyCustomer) {
+                    newDefinitions.getChildren().put("/oak:index/diff.index",
+                            JsonObject.fromJson(customerDiff.replace("customer", "replacement"), true));
+                }
+                if (supplyOptimizer) {
+                    newDefinitions.getChildren().put("/oak:index/diff.index.optimizer",
+                            JsonObject.fromJson(optimizerDiff.replace("optimizer", "updatedOptimizer"), true));
+                }
+
+                getMerger().merge(newDefinitions, repositoryDefinitions, repositoryNodeStore);
+
+                JsonObject merged = newDefinitions.getChildren().get("/oak:index/damAssetLucene-12-custom-1");
+                assertNotNull(merged);
+                assertEquals(Set.of(
+                                supplyCustomer ? "replacement" : "customer",
+                                supplyOptimizer ? "updatedOptimizer" : "optimizer"),
+                        merged.getChildren().get("indexRules").getChildren().get("dam:Asset")
+                                .getChildren().get("properties").getChildren().keySet());
+            }
+        }
     }
 
     @Test
@@ -1322,6 +1986,26 @@ public class DiffIndexMergerTest {
                 }""", merged.toString());
     }
 
+    @Test
+    public void aggregateIncludeOrderIsPreserved() {
+        JsonObject diff = JsonObject.fromJson("""
+                {
+                    "aggregates": {
+                        "nt:unstructured": {
+                            "include0": { "path": "*" },
+                            "include1": { "path": "*/*" }
+                        }
+                    }
+                }
+                """, true);
+
+        JsonObject merged = getMerger().processMerge("custom.test", null, diff);
+        JsonObject aggregate = merged.getChildren().get("aggregates")
+                .getChildren().get("nt:unstructured");
+        assertEquals(List.of("include0", "include1"),
+                new ArrayList<>(aggregate.getChildren().keySet()));
+    }
+
     // GRANITE-69361: an empty child node in the diff (eg. an analyzer filter
     // without any properties, such as "LowerCase": {}) must be kept as an
     // empty node - just getting a "jcr:primaryType" added - and not be turned
@@ -1409,4 +2093,19 @@ public class DiffIndexMergerTest {
         DiffIndexMerger.removeDiffIndexEntries(definitions);
         assertEquals("[/oak:index/damAssetLucene-8]", definitions.getChildren().keySet().toString());
     }
+
+    @Test
+    public void mergeDiffsPreservesChildOrder() {
+        JsonObject a = JsonObject.fromJson("""
+                { "properties": { "existing": {} } }
+                """, true);
+        JsonObject b = JsonObject.fromJson("""
+                { "properties": { "include0": {}, "include1": {}, "existing": {} } }
+                """, true);
+
+        JsonObject merged = DiffIndexMerger.mergeDiffs(a, b);
+        assertEquals(List.of("existing", "include0", "include1"),
+                new ArrayList<>(merged.getChildren().get("properties").getChildren().keySet()));
+    }
+
 }

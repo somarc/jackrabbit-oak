@@ -91,6 +91,14 @@ public class Template {
     @Nullable
     private final String childName;
 
+    /**
+     * Cached hash code. Lazily computed by {@link #hashCode()} and never
+     * reset, relying on {@code Template} being immutable once constructed.
+     * {@code 0} means "not yet computed"; a benign race just recomputes the
+     * same value, as with {@link String#hashCode()}.
+     */
+    private int hash;
+
     Template(@NotNull SegmentReader reader,
              @Nullable PropertyState primaryType,
              @Nullable PropertyState mixinTypes,
@@ -113,7 +121,7 @@ public class Template {
         requireNonNull(state);
         PropertyState primary = null;
         PropertyState mixins = null;
-        List<PropertyTemplate> templates = new ArrayList<>();
+        List<PropertyTemplate> templates = new ArrayList<>((int) state.getPropertyCount());
 
         for (PropertyState property : state.getProperties()) {
             String name = property.getName();
@@ -154,6 +162,13 @@ public class Template {
         return mixinTypes;
     }
 
+    /**
+     * Returns the property templates of this template. The returned array is
+     * not a defensive copy and must be treated as read-only, as mutating it
+     * would invalidate the cached {@link #hashCode()}.
+     *
+     * @return property templates
+     */
     PropertyTemplate[] getPropertyTemplates() {
         return properties;
     }
@@ -169,11 +184,8 @@ public class Template {
      */
     PropertyTemplate getPropertyTemplate(String name) {
         int hash = name.hashCode();
-        int index = 0;
-        while (index < properties.length
-                && properties[index].getName().hashCode() < hash) {
-            index++;
-        }
+
+        int index = lowerBoundByHash(hash);
         while (index < properties.length
                 && properties[index].getName().hashCode() == hash) {
             if (name.equals(properties[index].getName())) {
@@ -182,6 +194,26 @@ public class Template {
             index++;
         }
         return null;
+    }
+
+    /**
+     * Returns the index of the first entry in {@link #properties} whose name
+     * hash is greater than or equal to {@code hash}, or {@code properties.length}
+     * if there is none. Relies on {@link #properties} being sorted by name hash
+     * (see the constructor).
+     */
+    private int lowerBoundByHash(int hash) {
+        int lo = 0;
+        int hi = properties.length;
+        while (lo < hi) {
+            int mid = (lo + hi) / 2;
+            if (properties[mid].getName().hashCode() < hash) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
     }
 
     @Nullable
@@ -307,8 +339,17 @@ public class Template {
 
     @Override
     public int hashCode() {
-        return Objects.hash(primaryType, mixinTypes,
-                Arrays.asList(properties), getTemplateType(), childName);
+        int result = hash;
+        if (result == 0) {
+            result = 1;
+            result = 31 * result + Objects.hashCode(primaryType);
+            result = 31 * result + Objects.hashCode(mixinTypes);
+            result = 31 * result + Arrays.hashCode(properties);
+            result = 31 * result + Short.hashCode(getTemplateType());
+            result = 31 * result + Objects.hashCode(childName);
+            hash = result;
+        }
+        return result;
     }
 
     @Override

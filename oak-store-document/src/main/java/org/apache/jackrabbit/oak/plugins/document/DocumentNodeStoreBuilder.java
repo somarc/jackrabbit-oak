@@ -38,7 +38,7 @@ import java.util.function.Supplier;
 import org.apache.jackrabbit.oak.cache.CacheLIRS;
 import org.apache.jackrabbit.oak.cache.api.Cache;
 import org.apache.jackrabbit.oak.cache.api.CacheBuilder;
-import org.apache.jackrabbit.oak.cache.api.CacheStatsAdapter;
+import org.apache.jackrabbit.oak.cache.CacheStats;
 import org.apache.jackrabbit.oak.cache.api.Weigher;
 import org.apache.jackrabbit.oak.cache.AbstractCacheStats;
 import org.apache.jackrabbit.oak.cache.CacheValue;
@@ -127,10 +127,10 @@ public class DocumentNodeStoreBuilder<T extends DocumentNodeStoreBuilder<T>> {
     private String loggingPrefix;
     private LeaseCheckMode leaseCheck = ClusterNodeInfo.DEFAULT_LEASE_CHECK_MODE; // OAK-2739 is enabled by default also for non-osgi
     private boolean isReadOnlyMode = false;
-    private Feature docStoreThrottlingFeature;
     private Feature cancelInvalidationFeature;
     private Feature docStoreAvoidMergeLockFeature;
     private Feature prevNoPropCacheFeature;
+    private Feature legacyUnresolvedLastRevFeature;
     private Weigher<CacheValue, CacheValue> weigher = new EmpiricalWeigher();
     private long memoryCacheSize = DEFAULT_MEMORY_CACHE_SIZE;
     private int nodeCachePercentage = DEFAULT_NODE_CACHE_PERCENTAGE;
@@ -461,16 +461,6 @@ public class DocumentNodeStoreBuilder<T extends DocumentNodeStoreBuilder<T>> {
         return isReadOnlyMode;
     }
 
-    public T setDocStoreThrottlingFeature(@Nullable Feature docStoreThrottling) {
-        this.docStoreThrottlingFeature = docStoreThrottling;
-        return thisBuilder();
-    }
-
-    @Nullable
-    public Feature getDocStoreThrottlingFeature() {
-        return docStoreThrottlingFeature;
-    }
-
     public T setCancelInvalidationFeature(@Nullable Feature cancelInvalidation) {
         this.cancelInvalidationFeature = cancelInvalidation;
         return thisBuilder();
@@ -498,6 +488,24 @@ public class DocumentNodeStoreBuilder<T extends DocumentNodeStoreBuilder<T>> {
     @Nullable
     public Feature getPrevNoPropCacheFeature() {
         return prevNoPropCacheFeature;
+    }
+
+    /**
+     * Sets the feature toggle that restores the legacy computation of the
+     * last revision of a node when the most recent change of a cluster node
+     * cannot be resolved to a committed revision (OAK-12557).
+     *
+     * @param legacyUnresolvedLastRev the feature toggle or {@code null}.
+     * @return this builder.
+     */
+    public T setLegacyUnresolvedLastRevFeature(@Nullable Feature legacyUnresolvedLastRev) {
+        this.legacyUnresolvedLastRevFeature = legacyUnresolvedLastRev;
+        return thisBuilder();
+    }
+
+    @Nullable
+    public Feature getLegacyUnresolvedLastRevFeature() {
+        return legacyUnresolvedLastRevFeature;
     }
 
     public T setLeaseFailureHandler(LeaseFailureHandler leaseFailureHandler) {
@@ -959,17 +967,17 @@ public class DocumentNodeStoreBuilder<T extends DocumentNodeStoreBuilder<T>> {
 
     public NodeDocumentCache buildNodeDocumentCache(DocumentStore docStore, NodeDocumentLocks locks) {
         Cache<CacheValue, NodeDocument> nodeDocumentsCache = buildDocumentCache(docStore);
-        AbstractCacheStats nodeDocumentsCacheStats = newCacheStatsAdapter(nodeDocumentsCache, "Document-Documents", getDocumentCacheSize());
+        CacheStats nodeDocumentsCacheStats = newCacheStatsAdapter(nodeDocumentsCache, "Document-Documents", getDocumentCacheSize());
 
         Cache<StringValue, NodeDocument> prevDocumentsCache = buildPrevDocumentsCache(docStore);
-        AbstractCacheStats prevDocumentsCacheStats = newCacheStatsAdapter(prevDocumentsCache, "Document-PrevDocuments", getPrevDocumentCacheSize());
+        CacheStats prevDocumentsCacheStats = newCacheStatsAdapter(prevDocumentsCache, "Document-PrevDocuments", getPrevDocumentCacheSize());
 
         return new NodeDocumentCache(nodeDocumentsCache, nodeDocumentsCacheStats, prevDocumentsCache, prevDocumentsCacheStats, locks);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    AbstractCacheStats newCacheStatsAdapter(Cache<?, ?> cache, String name, long maxWeight) {
-        return new CacheStatsAdapter((Cache) cache, name, (Weigher) weigher, maxWeight);
+    CacheStats newCacheStatsAdapter(Cache<?, ?> cache, String name, long maxWeight) {
+        return new CacheStats((Cache) cache, name, (Weigher) weigher, maxWeight);
     }
 
     /**

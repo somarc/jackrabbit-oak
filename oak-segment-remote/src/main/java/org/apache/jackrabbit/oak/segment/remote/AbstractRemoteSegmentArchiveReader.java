@@ -19,7 +19,6 @@ package org.apache.jackrabbit.oak.segment.remote;
 import static org.apache.jackrabbit.oak.segment.remote.RemoteUtilities.getSegmentFileName;
 import static org.apache.jackrabbit.oak.segment.remote.RemoteUtilities.OFF_HEAP;
 
-import org.apache.jackrabbit.oak.commons.Buffer;
 import org.apache.jackrabbit.oak.commons.time.Stopwatch;
 import org.apache.jackrabbit.oak.segment.file.tar.SegmentGraph;
 import org.apache.jackrabbit.oak.segment.spi.monitor.IOMonitor;
@@ -30,11 +29,9 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.Collections;
+import java.nio.ByteBuffer;
 import java.util.Comparator;
-import java.util.LinkedList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -45,9 +42,14 @@ public abstract class AbstractRemoteSegmentArchiveReader implements SegmentArchi
     protected final IOMonitor ioMonitor;
 
     /**
-     * Unordered immutable map of segment UUIDs to their corresponding archive entries.
+     * Index of segment identifiers (msb/lsb) to their corresponding archive entries. When several
+     * blobs share the same identifier (e.g. a segment re-written at a later position after a retry),
+     * the entry with the greatest position wins, so reads resolve to the latest copy.
+     * <p>
+     * Keyed by the raw {@code (msb, lsb)} pair rather than {@link UUID} so that {@link #readSegment}
+     * and {@link #containsSegment} don't need to allocate a key object per lookup.
      */
-    private final Map<UUID, RemoteSegmentArchiveEntry> index;
+    private final SegmentIndex index;
 
     /**
      * The name of the archive.
@@ -80,18 +82,14 @@ public abstract class AbstractRemoteSegmentArchiveReader implements SegmentArchi
     }
 
     @Override
-    public Buffer readSegment(long msb, long lsb) throws IOException {
-        RemoteSegmentArchiveEntry indexEntry = index.get(new UUID(msb, lsb));
+    public ByteBuffer readSegment(long msb, long lsb) throws IOException {
+        RemoteSegmentArchiveEntry indexEntry = index.get(msb, lsb);
         if (indexEntry == null) {
             return null;
         }
 
-        Buffer buffer;
-        if (OFF_HEAP) {
-            buffer = Buffer.allocateDirect(indexEntry.getLength());
-        } else {
-            buffer = Buffer.allocate(indexEntry.getLength());
-        }
+        int length = indexEntry.getLength();
+        ByteBuffer buffer = OFF_HEAP ? ByteBuffer.allocateDirect(length) : ByteBuffer.allocate(length);
         ioMonitor.beforeSegmentRead(archivePathAsFile(), msb, lsb, indexEntry.getLength());
         Stopwatch stopwatch = Stopwatch.createStarted();
         String segmentFileName = getSegmentFileName(indexEntry);
@@ -103,24 +101,28 @@ public abstract class AbstractRemoteSegmentArchiveReader implements SegmentArchi
 
     @Override
     public boolean containsSegment(long msb, long lsb) {
-        return index.containsKey(new UUID(msb, lsb));
+        return index.containsKey(msb, lsb);
     }
 
     @Override
     public Set<UUID> getSegmentUUIDs() {
-        return Collections.unmodifiableSet(index.keySet());
+        // Not on the hot path (unlike readSegment/containsSegment above), so it's fine to
+        // build the UUID set lazily here rather than keep it precomputed in the index.
+        return index.values().stream()
+                .map(RemoteSegmentArchiveEntry::getUuid)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     @Override
     public List<SegmentArchiveEntry> listSegments() {
-        return index.values().stream()
-                .sorted(Comparator.comparing(RemoteSegmentArchiveEntry::getPosition))
-                .collect(Collectors.toList());
+        List<RemoteSegmentArchiveEntry> sorted = index.values();
+        sorted.sort(Comparator.comparing(RemoteSegmentArchiveEntry::getPosition));
+        return List.copyOf(sorted);
     }
 
     @Override
     public @NotNull SegmentGraph getGraph() throws IOException {
-        Buffer buffer = doReadDataFile(".gph");
+        ByteBuffer buffer = doReadDataFile(".gph");
         if (buffer != null) {
             return SegmentGraph.parse(buffer);
         }
@@ -128,7 +130,7 @@ public abstract class AbstractRemoteSegmentArchiveReader implements SegmentArchi
     }
 
     @Override
-    public @Nullable Buffer getBinaryReferences() throws IOException {
+    public @Nullable ByteBuffer getBinaryReferences() throws IOException {
         return doReadDataFile(".brf");
     }
 
@@ -147,14 +149,14 @@ public abstract class AbstractRemoteSegmentArchiveReader implements SegmentArchi
      * @param segmentFileName, the name of the segment (msb + lsb) prefixed by its position in the archive
      * @param buffer, the buffer to which to read
      */
-    protected abstract void doReadSegmentToBuffer(String segmentFileName, Buffer buffer) throws IOException;
+    protected abstract void doReadSegmentToBuffer(String segmentFileName, ByteBuffer buffer) throws IOException;
 
     /**
      * Reads a data file inside the archive. This entry is not a segment. Its full name is given by archive name + extension.
      * @param extension, extension of the file
      * @return the buffer containing the data file bytes
      */
-    protected abstract Buffer doReadDataFile(String extension) throws IOException;
+    protected abstract ByteBuffer doReadDataFile(String extension) throws IOException;
 
     /**
      * Returns the decoded file component of this archive.
@@ -194,21 +196,20 @@ public abstract class AbstractRemoteSegmentArchiveReader implements SegmentArchi
 
     private static final class IndexBuilder {
 
-        private final List<Map.Entry<UUID, RemoteSegmentArchiveEntry>> entries = new LinkedList<>();
+        private final SegmentIndex.Builder index = new SegmentIndex.Builder(16);
 
         private long length = 0;
 
         private void addEntry(ArchiveEntry entry) {
             RemoteSegmentArchiveEntry archiveEntry = entry.getRemoteSegmentArchiveEntry();
             if (archiveEntry != null) {
-                this.entries.add(Map.entry(archiveEntry.getUuid(), archiveEntry));
+                index.put(archiveEntry);
             }
             this.length += entry.getLength();
         }
 
-        @SuppressWarnings("unchecked")
-        private Map<UUID, RemoteSegmentArchiveEntry> createIndex() {
-            return Map.ofEntries(entries.toArray(Map.Entry[]::new));
+        private SegmentIndex createIndex() {
+            return index.build();
         }
 
         private long getLength() {

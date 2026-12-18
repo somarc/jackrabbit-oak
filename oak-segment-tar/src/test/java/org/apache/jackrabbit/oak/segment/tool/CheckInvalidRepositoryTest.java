@@ -22,6 +22,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.channels.ClosedByInterruptException;
 import java.util.HashSet;
 import java.util.List;
 
@@ -41,6 +42,7 @@ import org.apache.jackrabbit.oak.segment.file.MockReadOnlyFileStore;
 import org.apache.jackrabbit.oak.segment.file.tar.LocalJournalFile;
 import org.apache.jackrabbit.oak.segment.file.tooling.ConsistencyChecker;
 import org.apache.jackrabbit.oak.segment.file.tooling.ConsistencyChecker.ConsistencyCheckResult;
+import org.apache.jackrabbit.oak.segment.spi.SegmentReadInterruptedException;
 import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
 import org.apache.jackrabbit.oak.spi.commit.EmptyHook;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
@@ -51,6 +53,8 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -108,6 +112,33 @@ public class CheckInvalidRepositoryTest extends CheckRepositoryTestBase {
             "Searched through 2 revisions"));
         assertExpectedOutput(log.errString(), List.of(
             "Error while traversing /a: java.lang.IllegalArgumentException: Segment reference out of bounds"));
+    }
+
+    @Test
+    public void testStopsAtFirstCorruptPathByDefault() {
+        int checkResult = check(b -> b
+            .withFilterPaths(Set.of("/"))
+            .withCheckpoints(new HashSet<>())
+            .withRevisionsCount(1)
+        );
+
+        assertCheckFailed(checkResult);
+        assertEquals(1, countTraversalErrors());
+    }
+
+    @Test
+    public void testContinueOnErrorReportsAllCorruptPaths() {
+        int checkResult = check(b -> b
+            .withFilterPaths(Set.of("/"))
+            .withCheckpoints(new HashSet<>())
+            .withRevisionsCount(1)
+            .withContinueOnError(true)
+        );
+
+        assertCheckFailed(checkResult);
+        assertExpectedOutput(log.errString(), List.of("Error while traversing /a", "Error while traversing /z"));
+        assertExpectedOutput(log.outString(), List.of("No good revision found"));
+        assertEquals(2, countTraversalErrors());
     }
 
     @Test
@@ -219,6 +250,20 @@ public class CheckInvalidRepositoryTest extends CheckRepositoryTestBase {
         assertTrue(hasAnyCheckpointRevision(result));
     }
 
+    @Test
+    public void interruptedReadAbortsConsistencyCheck() throws Exception {
+        addMoreSegments();
+        File path = temporaryFolder.getRoot();
+        File journal = new File(path, "journal.log");
+        SegmentReadInterruptedException interruption = new SegmentReadInterruptedException(
+                "Cancelled test read", new ClosedByInterruptException());
+        try (MockReadOnlyFileStore store = MockReadOnlyFileStore.buildMock(path, journal)) {
+            store.failAfterReadSegmentCount(2, interruption);
+            assertSame(interruption, assertThrows(SegmentReadInterruptedException.class,
+                    () -> checkConsistencyLenient(store, journal)));
+        }
+    }
+
     @NotNull
     private ConsistencyCheckResult checkConsistencyFailFast(MockReadOnlyFileStore mockStore, File journalFile) throws IOException {
         return checkConsistency(mockStore, journalFile, true);
@@ -263,6 +308,93 @@ public class CheckInvalidRepositoryTest extends CheckRepositoryTestBase {
             .stream()
             .flatMap(m -> m.values().stream())
             .anyMatch(Objects::nonNull);
+    }
+
+    @Test
+    public void testMultipleBrokenRevisionsWithoutContinueOnError() throws Exception {
+        addInvalidRevisionWithOtherCorruptPaths();
+
+        int checkResult = check(b -> b
+            .withFilterPaths(Set.of("/"))
+            .withCheckpoints(new HashSet<>())
+        );
+
+        assertCheckSucceeded(checkResult);
+        assertExpectedOutput(log.outString(), List.of("Searched through 3 revisions"));
+        assertEquals(2, countTraversalErrors());
+    }
+
+    @Test
+    public void testMultipleBrokenRevisionsWithContinueOnError() throws Exception {
+        addInvalidRevisionWithOtherCorruptPaths();
+
+        int checkResult = check(b -> b
+            .withFilterPaths(Set.of("/"))
+            .withCheckpoints(new HashSet<>())
+            .withContinueOnError(true)
+        );
+
+        assertCheckSucceeded(checkResult);
+        assertExpectedOutput(log.outString(), List.of("Searched through 3 revisions"));
+        assertExpectedOutput(log.errString(), List.of(
+            "Error while traversing /d", "Error while traversing /e",
+            "Error while traversing /a", "Error while traversing /z"));
+        assertEquals(4, countTraversalErrors());
+    }
+
+    @Test
+    public void testContinueOnErrorWithSharedCorruptionAcrossRevisions() throws Exception {
+        addMoreSegments();
+
+        int checkResult = check(b -> b
+            .withFilterPaths(Set.of("/"))
+            .withCheckpoints(new HashSet<>())
+            .withRevisionsCount(2)
+            .withContinueOnError(true)
+        );
+
+        assertCheckFailed(checkResult);
+        assertExpectedOutput(log.errString(), List.of("Error while traversing /a", "Error while traversing /z"));
+        assertEquals(4, countTraversalErrors());
+    }
+
+    @Test
+    public void testContinueOnErrorWithFailFast() throws Exception {
+        addInvalidRevisionWithOtherCorruptPaths();
+
+        int checkResult = check(b -> b
+            .withFilterPaths(Set.of("/"))
+            .withCheckpoints(new HashSet<>())
+            .withFailFast(true)
+            .withContinueOnError(true)
+        );
+
+        assertCheckFailed(checkResult);
+        assertExpectedOutput(log.outString(), List.of("Searched through 1 revisions", "No good revision found"));
+        assertExpectedOutput(log.errString(), List.of("Error while traversing /d", "Error while traversing /e"));
+        assertEquals(2, countTraversalErrors());
+    }
+
+    @Test
+    public void testContinueOnErrorWithCheckpoints() throws Exception {
+        corruptPathFromCheckpoint();
+
+        int checkResult = check(b -> b
+            .withFilterPaths(Set.of("/"))
+            .withCheckpoints(Set.of(checkpoints.iterator().next()))
+            .withRevisionsCount(1)
+            .withContinueOnError(true)
+        );
+
+        assertCheckFailed(checkResult);
+        assertExpectedOutput(log.outString(), List.of("Searched through 1 revisions and 1 checkpoints", "No good revision found"));
+        assertExpectedOutput(log.errString(), List.of(
+            "Error while traversing /a", "Error while traversing /z", "Error while traversing /b"));
+        assertEquals(3, countTraversalErrors());
+    }
+
+    private int countTraversalErrors() {
+        return log.errString().split("Error while traversing", -1).length - 1;
     }
 
     private int check(Consumer<Check.Builder> builderConsumer) {

@@ -44,8 +44,8 @@ during packaging, so a clean reactor cannot be validated by `compile` alone.
 
 The standalone runtime is built at
 `oak-segment-consensus/target/oak-segment-consensus.jar`. The validator uses the
-distinct `2.7.0-somarc-SNAPSHOT` development version; inherited Oak modules
-retain the pinned Apache `2.7-SNAPSHOT` baseline. No release is implied. Maven
+distinct `2.9.0-somarc-SNAPSHOT` development version; inherited Oak modules
+retain the pinned Apache `2.9-SNAPSHOT` baseline. No release is implied. Maven
 deployment is disabled by default, and CI neither publishes packages nor deploys
 validators. See the [release boundary](docs/FORK-MAIN-CONTRACT.md#release-contract).
 
