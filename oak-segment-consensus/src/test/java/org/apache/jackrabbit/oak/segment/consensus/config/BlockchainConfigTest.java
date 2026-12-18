@@ -66,9 +66,25 @@ public class BlockchainConfigTest {
 
     @Test
     public void testConfiguredContractAddress() {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
         config.set(BlockchainConfigTuningConfig.class, "contract.address", "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef");
 
         assertEquals("0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", BlockchainConfig.getInstance().getContractAddress());
+    }
+
+    @Test
+    public void testMockHasNoContractAndReportsSimulatedSettlement() {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        config.set(BlockchainConfigTuningConfig.class, "contract.address", "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef");
+
+        BlockchainConfig blockchainConfig = BlockchainConfig.getInstance();
+        assertEquals("a configured contract is ignored: mock payments name the zero address",
+            "0x0000000000000000000000000000000000000000", blockchainConfig.getContractAddress());
+        assertEquals("simulated", BlockchainConfig.Mode.MOCK.settlement());
+        for (BlockchainConfig.Mode mode : new BlockchainConfig.Mode[] {BlockchainConfig.Mode.LOCAL,
+                BlockchainConfig.Mode.SEPOLIA, BlockchainConfig.Mode.MAINNET}) {
+            assertEquals("chain", mode.settlement());
+        }
     }
 
     @Test

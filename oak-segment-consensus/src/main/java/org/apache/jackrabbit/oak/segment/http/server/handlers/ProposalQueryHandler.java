@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.evm.EvmBridge;
 import org.apache.jackrabbit.oak.segment.consensus.evm.PaymentProof;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalStatus;
@@ -121,6 +122,7 @@ public class ProposalQueryHandler {
             payload.put("durabilityTimestamp", status.getDurabilityTimestamp());
             payload.put("durabilityError", status.getDurabilityError());
             payload.put("rejectionReason", status.getRejectionReason());
+            payload.put("settlement", BlockchainConfig.getInstance().getMode().settlement());
             payload.put("ethereumTxHash", status.getEthereumTxHash());
             payload.put("confirmedBlock", status.getConfirmedBlock());
             payload.put("error", toOpsError(status, opsState));
@@ -302,6 +304,7 @@ public class ProposalQueryHandler {
     static void putStatusFields(Map<String, Object> payload, ProposalStatus status, Object confirmedBlock) {
         payload.put("proposalId", status.getProposalId());
         payload.put("state", status.getState().name());
+        payload.put("settlement", BlockchainConfig.getInstance().getMode().settlement());
         payload.put("ethereumTxHash", status.getEthereumTxHash());
         payload.put("timeoutTimestamp", status.getTimeoutTimestamp());
         payload.put("confirmedBlock", confirmedBlock);
@@ -358,6 +361,7 @@ public class ProposalQueryHandler {
         payload.put("lookupType", lookupType);
         payload.put("lookupValue", lookupValue);
         payload.put("networkName", networkName);
+        payload.put("settlement", BlockchainConfig.getInstance().getMode().settlement());
         payload.put("proposalId", details.getProposalId());
         payload.put("transactionHash", details.getTransactionHash());
         payload.put("blockNumber", details.getBlockNumber());

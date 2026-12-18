@@ -168,7 +168,7 @@ public class ProposalQueryHandlerTest {
         assertTrue(json.contains("\"proposalKind\":\"DELETE\""));
         assertTrue(json.contains("\"paymentToken\":\"USDC\""));
         Map<String, Object> payload = JsonParser.parseObject(json);
-        assertEquals(List.of("contractVersion", "lookupType", "lookupValue", "networkName", "proposalId",
+        assertEquals(List.of("contractVersion", "lookupType", "lookupValue", "networkName", "settlement", "proposalId",
             "transactionHash", "blockNumber", "fromAddress", "contractAddress", "amountWei", "proposalKind",
             "paymentToken", "capabilityFlags", "confirmations"), new ArrayList<>(payload.keySet()));
         assertEquals("sepolia", payload.get("networkName"));

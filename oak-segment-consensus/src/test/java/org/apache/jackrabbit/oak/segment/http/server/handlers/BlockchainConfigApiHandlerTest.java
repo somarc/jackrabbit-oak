@@ -72,6 +72,7 @@ public class BlockchainConfigApiHandlerTest {
         verify(response).setStatus(HttpServletResponse.SC_OK);
         String json = body.toString();
         assertTrue(json.contains("\"mode\":\"sepolia\""));
+        assertTrue(json.contains("\"settlement\":\"chain\""));
         assertTrue(json.contains("\"chainId\":11155111"));
         assertTrue(json.contains("\"rpcConfigured\":true"));
         assertTrue(!json.contains("https://example.invalid/rpc"));
@@ -88,6 +89,23 @@ public class BlockchainConfigApiHandlerTest {
         assertTrue(json.contains("\"releaseBehavior\":\"Additive content mutation. Verified proposals are scheduled adaptively under Aeron backpressure.\""));
         assertTrue(json.contains("\"releaseBehavior\":\"Removes the content node. Space is reclaimed by Oak's own GC; there is no GC payment.\""));
         assertTrue(json.contains("\"maxDelay\":\"Adaptive (no fixed epoch wait)\""));
+    }
+
+    @Test
+    public void testHandleReportsSimulatedSettlementAndNoContractInMock() throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        BlockchainConfig.reset();
+        StringWriter body = new StringWriter();
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(response.getWriter()).thenReturn(new PrintWriter(body));
+
+        new BlockchainConfigApiHandler(new ServerContext(mock(FileStore.class), mock(NodeStore.class),
+            Paths.get("/tmp/store"), "http://validator-1:8090")).handle(response);
+
+        String json = body.toString();
+        assertTrue(json, json.contains("\"settlement\":\"simulated\""));
+        assertTrue(json, json.contains("\"contractAddress\":\"0x0000000000000000000000000000000000000000\""));
+        assertTrue(json, !json.contains("0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0"));
     }
 
     @Test
