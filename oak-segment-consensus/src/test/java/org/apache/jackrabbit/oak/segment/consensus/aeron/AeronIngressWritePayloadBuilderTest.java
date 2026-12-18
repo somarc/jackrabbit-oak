@@ -170,6 +170,25 @@ public class AeronIngressWritePayloadBuilderTest {
     }
 
     @Test
+    public void everyWriteAndDeleteCarriesTheLeadersPaymentMode() {
+        AeronIngressWritePayloadBuilder mock = new AeronIngressWritePayloadBuilder("mock");
+        QueuedProposal item = proposal("proposal-1");
+        item.setWalletAddress("0xaaa");
+        item.setPath("/content/a");
+
+        for (AeronEncodedMessage encoded : List.of(
+                mock.buildWriteProposal("0xabc", "/content/w", "page", "m", "s", null, null),
+                mock.buildDeleteProposal("0xabc", "/content/d", "s", null, null),
+                mock.buildWriteBatch(List.of(item, item), null))) {
+            assertTrue(encoded.json, encoded.json.contains("\"paymentMode\":\"mock\""));
+            assertPayloadMatches(encoded);
+        }
+        assertEquals(2, mock.buildWriteBatch(List.of(item, item), null).json.split("\"paymentMode\"", -1).length - 1);
+        assertFalse(builder.buildWriteProposal("0xabc", "/content/w", "page", "m", "s", null, null).json
+            .contains("paymentMode"));
+    }
+
+    @Test
     public void escapeJsonNormalizesNullAndControlCharacters() {
         assertEquals("", AeronIngressPayloadSupport.escapeJson(null));
         assertEquals("\\\"quote\\\"\\\\slash\\n", AeronIngressPayloadSupport.escapeJson("\"quote\"\\slash\n"));
