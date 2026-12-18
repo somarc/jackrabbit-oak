@@ -18,8 +18,13 @@ package org.apache.jackrabbit.oak.segment.consensus.server;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.apache.jackrabbit.oak.segment.consensus.security.PaymentModeBinding;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -36,13 +41,51 @@ public class StartupPreflightCoordinatorTest {
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
 
+    @Rule
+    public final ValidatorConfigurationRule config = new ValidatorConfigurationRule();
+
     @Test
     public void testPrepareCreatesMissingDirectory() throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         Path storeDir = tempFolder.getRoot().toPath().resolve("missing-store");
 
         assertEquals(storeDir.toFile(), new StartupPreflightCoordinator().prepare(storeDir.toString()));
 
         assertTrue(Files.isDirectory(storeDir));
+        assertTrue("the store is bound to its payment mode", Files.exists(storeDir.resolve(PaymentModeBinding.FILE_NAME)));
+    }
+
+    @Test
+    public void testPrepareRefusesAPaymentModeLeftAtItsDefault() throws Exception {
+        Path storeDir = tempFolder.getRoot().toPath().resolve("default-mode");
+
+        try {
+            new StartupPreflightCoordinator(BlockchainConfig::getInstance, ValidatorConfiguration::defaults)
+                .prepare(storeDir.toString());
+            fail("Expected IllegalStateException");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("The payment mode is not configured"));
+        }
+        assertFalse(Files.exists(storeDir));
+    }
+
+    @Test
+    public void testPrepareRefusesAStoreCreatedInAnotherMode() throws Exception {
+        Path storeDir = tempFolder.newFolder("mock-store").toPath();
+        PaymentModeBinding.bind(storeDir, BlockchainConfig.Mode.MOCK);
+        BlockchainConfig sepolia = mock(BlockchainConfig.class);
+        when(sepolia.getMode()).thenReturn(BlockchainConfig.Mode.SEPOLIA);
+        when(sepolia.getRpcUrl()).thenReturn("https://rpc.example.invalid");
+        when(sepolia.getContractAddress()).thenReturn("0x1111111111111111111111111111111111111112");
+        ValidatorConfiguration configured = ValidatorConfiguration.of(
+            Map.of(BlockchainConfigTuningConfig.class, Map.of("mode", "sepolia")));
+
+        try {
+            new StartupPreflightCoordinator(() -> sepolia, () -> configured).prepare(storeDir.toString());
+            fail("Expected IllegalStateException");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("created in payment mode 'mock'"));
+        }
     }
 
     @Test
@@ -54,7 +97,8 @@ public class StartupPreflightCoordinatorTest {
         when(config.getContractAddress()).thenReturn("0x0000000000000000000000000000000000000000");
 
         try {
-            new StartupPreflightCoordinator(() -> config).prepare(storeDir.toString());
+            new StartupPreflightCoordinator(() -> config, () -> ValidatorConfiguration.of(
+                Map.of(BlockchainConfigTuningConfig.class, Map.of("mode", "sepolia")))).prepare(storeDir.toString());
             fail("Expected IllegalStateException");
         } catch (IllegalStateException e) {
             assertTrue(e.getMessage().contains("example and zero-address defaults are not valid"));

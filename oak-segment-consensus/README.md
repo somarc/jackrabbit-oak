@@ -101,6 +101,7 @@ mkdir -p "$CONFIG"
 echo '{"enabled": true}' > "$CONFIG/$PID.consensus.aeron.AeronClusterConfig.cfg.json"
 echo '{"http.bind.host": "127.0.0.1"}' > "$CONFIG/$PID.consensus.config.NodeRuntimeTuningConfig.cfg.json"
 echo '{"auth.token": "$[env:OAK_VALIDATOR_AUTH_TOKEN]"}' > "$CONFIG/$PID.consensus.config.TokenAuthTuningConfig.cfg.json"
+echo '{"mode": "mock"}' > "$CONFIG/$PID.consensus.config.BlockchainConfigTuningConfig.cfg.json"
 cat > "$CONFIG/$PID.consensus.config.StorageBackendTuningConfig.cfg.json" <<'EOF'
 {
   "blob.backend": "aws",
@@ -258,7 +259,7 @@ The main settings, by PID (`…` is `org.apache.jackrabbit.oak.segment.`):
 | | `retained.generations` | `2` | GC generations cleanup keeps. At least `2`. Sets how long remote readers can read an old head. |
 | | `force.timeout.seconds` | `0` (no forced compaction) | How long Oak may block writers to finish a compaction that cannot catch up with concurrent commits. Keep it at `0` or a few seconds: replicated writes apply on Aeron's service thread and wait for the store. |
 | | `estimation.size.delta.bytes`, `memory.threshold.percent` | `1073741824`, `15` | Oak's guards: a run compacts only when the store grew by more than the delta since the last full GC (`0` always compacts), and stops when free heap drops below the threshold (`0` turns the check off). |
-| `…consensus.config.BlockchainConfigTuningConfig` | `mode` | `mock` | `mock` simulates payments; every other check is the same as in the chain-backed modes. `local` (chain id 31337, epochs from the local clock) and `sepolia` (chain id 11155111) verify payments on chain and need the RPC URL and contract address. `mainnet` (chain id 1) is rejected in this version. Any other value fails startup. Checked before the store, HTTP or Aeron start. |
+| `…consensus.config.BlockchainConfigTuningConfig` | `mode` | none: must be set | `mock` simulates payments; every other check is the same as in the chain-backed modes. `local` (chain id 31337, epochs from the local clock) and `sepolia` (chain id 11155111) verify payments on chain and need the RPC URL and contract address. `mainnet` (chain id 1) is rejected in this version. Any other value, or none, fails startup. The first start records the mode and chain id in `<store>/payment-mode.properties`; a later start in another mode fails. Checked before the store, HTTP or Aeron start. |
 | | `rpc.url` | none | Absolute `http(s)`/`ws(s)` URL with a host. At bridge start `eth_chainId` must equal the mode's chain id; a mismatch or an unreachable endpoint fails startup. |
 | | `contract.address` | example address | Deployed Oak payment contract. The zero and example addresses are rejected; the address must hold code. Only logs emitted by this address are accepted. |
 | | `contract.codehash` | none | keccak256 of the contract's deployed code (`eth_getCode`). A mismatch fails startup. Optional for `local` and `sepolia` (a warning prints the observed hash); required for `mainnet`. |
@@ -379,6 +380,12 @@ waited, and the process exits. Stop that process instead of deleting the file.
   `proposalId` must be 32-byte hex, and the signature is verified at entry, in the queue
   and when members apply it. Production use needs a reviewed security boundary, not
   just a different payment `mode`.
+- **A store keeps the payment mode it was created in.** The mode must be configured
+  explicitly; an unset mode is refused rather than read as `mock`. The first start
+  writes `<store>/payment-mode.properties` (mode and chain id), and a start in any other
+  mode fails before the store opens, so content admitted with simulated payments cannot
+  become the state of a chain-backed validator. Deleting that file rebinds the store; it
+  guards against mistakes, not against the operator.
 
 See the repository [security policy](../SECURITY.md).
 
