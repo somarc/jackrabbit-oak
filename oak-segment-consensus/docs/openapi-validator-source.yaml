@@ -1,0 +1,608 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+openapi: 3.1.0
+info:
+  title: Oak Chain Validator Source Contract
+  version: 1.0.0
+  summary: Governed validator-native routes exposed directly by `jackrabbit-oak`.
+  description: |
+    This spec documents the governed validator-native routes that upstream composition may consume.
+    It excludes local UI, local-diagnostic, and internal mutation routes.
+
+    The live validator manifest remains `/v1/index`; its `source` entries match the paths in this spec after the step B API surface change (somarc/jackrabbit-oak#32).
+
+    Every route in this spec requires the validator bearer token when `OAK_VALIDATOR_AUTH_TOKEN` is configured. Only `GET /health` and `GET /health/local` (local diagnostic, not in this spec) answer without a token.
+
+    Step B removed `GET /v1/explorer/proposals/{proposalId}`. Use `GET /v1/proposals/{proposalId}/status` (same fields, no explorer envelope).
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: http://127.0.0.1:8090
+    description: Local validator runtime.
+tags:
+  - name: Consensus
+    description: Leader, status, and queue contracts.
+  - name: Ops Snapshots
+    description: Governed runtime, storage, cluster, replication, and health snapshots.
+  - name: Explorer
+    description: Explorer contracts emitted by the validator.
+  - name: Settlement
+    description: Settlement details for paid proposals.
+  - name: Configuration
+    description: Governed OSGi and blockchain configuration routes.
+  - name: Events
+    description: Event history and counters.
+  - name: GC
+    description: Segment and binary garbage collection state.
+components:
+  schemas:
+    FlexibleObject:
+      type: object
+      additionalProperties: true
+    ContractedObject:
+      type: object
+      required:
+        - contractVersion
+      properties:
+        contractVersion:
+          type: string
+      additionalProperties: true
+    SourceSnapshotEnvelope:
+      type: object
+      required:
+        - contractVersion
+        - data
+      properties:
+        contractVersion:
+          type: string
+        sourceTimestampMs:
+          type: integer
+          format: int64
+        servedAtMs:
+          type: integer
+          format: int64
+        stalenessMs:
+          type: integer
+          format: int64
+        degraded:
+          type: boolean
+        degradedReason:
+          type: string
+        cache:
+          type: object
+          properties:
+            hit:
+              type: boolean
+            ttlMs:
+              type: integer
+              format: int64
+          additionalProperties: true
+        data:
+          $ref: '#/components/schemas/FlexibleObject'
+      additionalProperties: false
+    SourceError:
+      type: object
+      additionalProperties: true
+    GcStatus:
+      type: object
+      description: |
+        Segment (revision) GC and binary GC state. `segment` or `binary` is null when that collector is not wired on this validator.
+      required:
+        - contractVersion
+        - segment
+        - binary
+      properties:
+        contractVersion:
+          type: string
+          const: gc.status.v2
+        segment:
+          description: Revision GC configuration, member schedule slot, generation, current run, and last and next tail/full runs.
+          type:
+            - object
+            - 'null'
+          properties:
+            enabled:
+              type: boolean
+            retainedGenerations:
+              type: integer
+            tailIntervalMs:
+              type: integer
+              format: int64
+            fullIntervalMs:
+              type: integer
+              format: int64
+            forceTimeoutSeconds:
+              type: integer
+            estimationSizeDeltaBytes:
+              type: integer
+              format: int64
+            memoryThresholdPercent:
+              type: integer
+            readerWindowMs:
+              type: integer
+              format: int64
+            memberIndex:
+              type: integer
+            memberCount:
+              type: integer
+            memberOffsetMs:
+              type: integer
+              format: int64
+            generation:
+              $ref: '#/components/schemas/FlexibleObject'
+            running:
+              description: Type of the run in progress (tail or full), or null when idle.
+              type:
+                - string
+                - 'null'
+            oakStatus:
+              type:
+                - string
+                - 'null'
+            lastRun:
+              description: Last tail and full runs (type, startedAt, finishedAt, outcome, reclaimedBytes, sizeBefore, sizeAfter, reason or error); each null when none has run.
+              $ref: '#/components/schemas/FlexibleObject'
+            nextRun:
+              description: Next scheduled tail and full run times.
+              $ref: '#/components/schemas/FlexibleObject'
+          additionalProperties: true
+        binary:
+          description: Binary GC configuration, last mark and release, and delete counters.
+          type:
+            - object
+            - 'null'
+          properties:
+            enabled:
+              type: boolean
+            intervalMs:
+              type: integer
+              format: int64
+            graceMs:
+              type: integer
+              format: int64
+            deleteDelayMs:
+              type: integer
+              format: int64
+            unpinOnDelete:
+              type: boolean
+            nextMarkAt:
+              type:
+                - integer
+                - 'null'
+              format: int64
+            lastMark:
+              description: Last mark phase (at, markedAtPosition, references, candidates, proposed, error), or null.
+              type:
+                - object
+                - 'null'
+              additionalProperties: true
+            lastRelease:
+              description: Last committed release (at, position, markedAtPosition, released, skipped), or null.
+              type:
+                - object
+                - 'null'
+              additionalProperties: true
+            deletes:
+              description: Delete counters (ok, failed, pending, skippedRecent, skippedReferenced, absent).
+              $ref: '#/components/schemas/FlexibleObject'
+          additionalProperties: true
+      additionalProperties: true
+  securitySchemes:
+    ValidatorBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+  parameters:
+    ClusterId:
+      name: clusterId
+      in: path
+      required: true
+      schema:
+        type: string
+    ContentPath:
+      name: path
+      in: query
+      required: false
+      description: Repository path inside the cluster; defaults to the cluster's browse root.
+      schema:
+        type: string
+  responses:
+    ContractedOk:
+      description: Successful validator source response.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ContractedObject'
+    SnapshotOk:
+      description: Successful governed snapshot response.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SourceSnapshotEnvelope'
+    SourceError:
+      description: Validator source error response.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SourceError'
+security:
+  - ValidatorBearer: []
+paths:
+  /v1/consensus/leader:
+    get:
+      tags: [Consensus]
+      summary: Canonical leader-resolution route.
+      operationId: getValidatorConsensusLeader
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/consensus/status:
+    get:
+      tags: [Consensus]
+      summary: Canonical consensus status route.
+      operationId: getValidatorConsensusStatus
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/ops/snapshots/health:
+    get:
+      tags: [Ops Snapshots]
+      summary: Governed health snapshot.
+      description: Requires the validator token (no longer public). Its `data` includes `hasQuorum` and `sharding`, which `GET /health` no longer carries. Replaces `GET /health/cluster`.
+      operationId: getValidatorOpsHealthSnapshot
+      responses:
+        '200':
+          $ref: '#/components/responses/SnapshotOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/ops/snapshots/runtime:
+    get:
+      tags: [Ops Snapshots]
+      summary: Governed runtime snapshot.
+      description: Requires the validator token (no longer public). With the storage snapshot, replaces `GET /health/deep`.
+      operationId: getValidatorOpsRuntimeSnapshot
+      responses:
+        '200':
+          $ref: '#/components/responses/SnapshotOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/ops/snapshots/storage:
+    get:
+      tags: [Ops Snapshots]
+      summary: Governed storage snapshot.
+      description: Requires the validator token (no longer public). `data.fileStore.latestHead` replaces `GET /v1/head`. With the runtime snapshot, replaces `GET /health/deep`.
+      operationId: getValidatorOpsStorageSnapshot
+      responses:
+        '200':
+          $ref: '#/components/responses/SnapshotOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/ops/snapshots/cluster:
+    get:
+      tags: [Ops Snapshots]
+      summary: Governed cluster snapshot.
+      operationId: getValidatorOpsClusterSnapshot
+      responses:
+        '200':
+          $ref: '#/components/responses/SnapshotOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/ops/snapshots/replication:
+    get:
+      tags: [Ops Snapshots]
+      summary: Governed replication snapshot.
+      operationId: getValidatorOpsReplicationSnapshot
+      responses:
+        '200':
+          $ref: '#/components/responses/SnapshotOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/ops/snapshots/queue:
+    get:
+      tags: [Ops Snapshots]
+      summary: Governed queue snapshot.
+      description: >-
+        `data` carries the queue stats, including `pendingCount`. `backpressureStats` is removed. Read the structured fields `backpressurePendingCount`, `backpressureMaxPending`, `backpressureActive`, `backpressureSentCount` and `backpressureAckedCount`. `pendingEpochStats` is never emitted.
+      operationId: getValidatorOpsQueueSnapshot
+      responses:
+        '200':
+          $ref: '#/components/responses/SnapshotOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/proposals/queue/stats:
+    get:
+      tags: [Consensus]
+      summary: Queue and finality counters.
+      description: >-
+        Raw, uncached. `pendingCount` replaces `GET /v1/proposals/pending/count`. `backpressureStats` is removed. Read the structured fields `backpressurePendingCount`, `backpressureMaxPending`, `backpressureActive`, `backpressureSentCount` and `backpressureAckedCount`. `pendingEpochStats` is never emitted.
+      operationId: getValidatorProposalQueueStats
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/proposals/release-flow:
+    get:
+      tags: [Consensus]
+      summary: Adaptive release-flow contract.
+      operationId: getValidatorProposalReleaseFlow
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/settlement/proposals/{proposalId}:
+    get:
+      tags: [Settlement]
+      summary: Settlement details by proposal id.
+      description: Governed validator source route (`settlement.v1`) that is not yet published upstream by `oak-chain-edge-worker`.
+      operationId: getValidatorSettlementByProposalId
+      parameters:
+        - name: proposalId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '400':
+          $ref: '#/components/responses/SourceError'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '404':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/settlement/transactions/{transactionHash}:
+    get:
+      tags: [Settlement]
+      summary: Settlement details by transaction hash.
+      description: Governed validator source route (`settlement.v1`) that is not yet published upstream by `oak-chain-edge-worker`.
+      operationId: getValidatorSettlementByTransactionHash
+      parameters:
+        - name: transactionHash
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '400':
+          $ref: '#/components/responses/SourceError'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '404':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/explorer/summary:
+    get:
+      tags: [Explorer]
+      summary: Explorer summary contract.
+      description: >-
+        `queue.raw` is removed; `queue.compact` stays. `queue.compact` has no `backpressureStats`.
+      operationId: getValidatorExplorerSummary
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/explorer/wallets/{walletAddress}:
+    get:
+      tags: [Explorer]
+      summary: Explorer wallet detail.
+      description: >-
+        Governed validator source route that is not yet published upstream by `oak-chain-edge-worker`.
+        `meta` replaces `GET /v1/wallets/stats` for one wallet.
+      operationId: getValidatorExplorerWalletDetail
+      parameters:
+        - name: walletAddress
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '400':
+          $ref: '#/components/responses/SourceError'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '404':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/explorer/content/nav:
+    get:
+      tags: [Explorer]
+      summary: CRX/OC cluster-aware content navigation.
+      description: Governed validator source route (`explorer.content.v1`) that is not yet published upstream by `oak-chain-edge-worker`.
+      operationId: getValidatorExplorerContentNav
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+  /v1/explorer/content/clusters/{clusterId}/tree:
+    get:
+      tags: [Explorer]
+      summary: CRX/OC cluster-scoped content tree browse.
+      description: Governed validator source route (`explorer.content.v1`) that is not yet published upstream by `oak-chain-edge-worker`.
+      operationId: getValidatorExplorerContentTree
+      parameters:
+        - $ref: '#/components/parameters/ClusterId'
+        - $ref: '#/components/parameters/ContentPath'
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '400':
+          $ref: '#/components/responses/SourceError'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '404':
+          $ref: '#/components/responses/SourceError'
+  /v1/explorer/content/clusters/{clusterId}/node:
+    get:
+      tags: [Explorer]
+      summary: CRX/OC cluster-scoped node detail.
+      description: Governed validator source route (`explorer.content.v1`) that is not yet published upstream by `oak-chain-edge-worker`.
+      operationId: getValidatorExplorerContentNode
+      parameters:
+        - $ref: '#/components/parameters/ClusterId'
+        - $ref: '#/components/parameters/ContentPath'
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '400':
+          $ref: '#/components/responses/SourceError'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '404':
+          $ref: '#/components/responses/SourceError'
+  /v1/explorer/content/clusters/{clusterId}/provenance:
+    get:
+      tags: [Explorer]
+      summary: CRX/OC cluster-scoped provenance and authority facts.
+      description: Governed validator source route (`explorer.content.v1`) that is not yet published upstream by `oak-chain-edge-worker`.
+      operationId: getValidatorExplorerContentProvenance
+      parameters:
+        - $ref: '#/components/parameters/ClusterId'
+        - $ref: '#/components/parameters/ContentPath'
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '400':
+          $ref: '#/components/responses/SourceError'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '404':
+          $ref: '#/components/responses/SourceError'
+  /v1/config:
+    get:
+      tags: [Configuration]
+      summary: Effective configuration per PID.
+      description: >-
+        Contract `config.v1`. Every PID with its properties: type, default, effective value (credentials show
+        only `configured`), source (`file`, `env`, `secret` or `default`) and whether it differs from the
+        default, plus the JVM options that stay outside it. Values come from `<PID>.cfg.json` files read at
+        startup; changes apply on restart.
+      operationId: getValidatorConfig
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/events/recent:
+    get:
+      tags: [Events]
+      summary: Recent validator events.
+      operationId: getValidatorEventsRecent
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/events/stats:
+    get:
+      tags: [Events]
+      summary: Event counters and type breakdowns.
+      operationId: getValidatorEventsStats
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/blockchain/config:
+    get:
+      tags: [Configuration]
+      summary: Effective blockchain mode and network contract.
+      operationId: getValidatorBlockchainConfig
+      responses:
+        '200':
+          $ref: '#/components/responses/ContractedOk'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/gc/status:
+    get:
+      tags: [GC]
+      summary: Segment and binary GC state.
+      operationId: getValidatorGcStatus
+      responses:
+        '200':
+          description: Segment and binary GC state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GcStatus'
+        '401':
+          $ref: '#/components/responses/SourceError'
