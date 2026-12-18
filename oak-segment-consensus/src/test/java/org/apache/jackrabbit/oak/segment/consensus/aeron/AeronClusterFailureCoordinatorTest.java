@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import io.aeron.archive.client.ArchiveException;
 import io.aeron.exceptions.AeronException;
 import org.agrona.ErrorHandler;
 import org.agrona.concurrent.Agent;
@@ -61,7 +62,7 @@ public class AeronClusterFailureCoordinatorTest {
             () -> callbackCalls::incrementAndGet
         );
 
-        ErrorHandler handler = coordinator.decorate(throwable -> { });
+        ErrorHandler handler = coordinator.decorate("Clustered Service", throwable -> { });
         handler.onError(new AeronException("boom", FATAL));
         handler.onError(new AeronException("boom-again", FATAL));
 
@@ -104,7 +105,7 @@ public class AeronClusterFailureCoordinatorTest {
                 return "clustered-service";
             }
         };
-        AgentRunner runner = new AgentRunner(new SleepingMillisIdleStrategy(1), coordinator.decorate(t -> { }),
+        AgentRunner runner = new AgentRunner(new SleepingMillisIdleStrategy(1), coordinator.decorate("Clustered Service", t -> { }),
             null, service);
         try {
             AgentRunner.startOnThread(runner);
@@ -113,6 +114,96 @@ public class AeronClusterFailureCoordinatorTest {
         } finally {
             runner.close();
         }
+    }
+
+    /**
+     * R6-05: a truncated snapshot recording fails the service's start with an ERROR-category ArchiveException,
+     * and the consensus module then stops without a cause. Neither is FATAL and Aeron runs no termination hook,
+     * so before this the process kept serving HTTP with no consensus.
+     */
+    @Test
+    public void agentStoppedByANonFatalStartFailureShutsTheNodeDownOnce() {
+        CrashHandler crashHandler = mock(CrashHandler.class);
+        when(crashHandler.shouldStop(org.mockito.ArgumentMatchers.any(AeronException.class))).thenReturn(false);
+        AtomicInteger shutdownCalls = new AtomicInteger();
+        AtomicInteger callbackCalls = new AtomicInteger();
+        AeronClusterFailureCoordinator coordinator = new AeronClusterFailureCoordinator(
+            crashHandler,
+            Runnable::run,
+            new AtomicBoolean(false),
+            millis -> { },
+            shutdownCalls::incrementAndGet,
+            () -> callbackCalls::incrementAndGet
+        );
+
+        coordinator.decorate("Clustered Service", t -> { }).onError(new AgentTerminationException(
+            "failed to start service=0 leadershipTermId=4 logPosition=14912 clusterTime=0 snapshotRecordingId=1",
+            new ArchiveException("ERROR - unexpected end of recording at position=832")));
+        coordinator.decorate("Consensus Module", t -> { }).onError(
+            new AgentTerminationException("failed to start clustered service(s)"));
+
+        assertEquals(1, shutdownCalls.get());
+        assertEquals(1, callbackCalls.get());
+        verify(crashHandler, never()).handleCrash(org.mockito.ArgumentMatchers.any());
+    }
+
+    /** Agrona hands a failed onStart to the error handler and stops the agent; the process must exit. */
+    @Test
+    public void serviceAgentWhoseStartFailsExitsTheProcess() throws Exception {
+        CountDownLatch exited = new CountDownLatch(1);
+        AtomicInteger dutyCycles = new AtomicInteger();
+        AeronClusterFailureCoordinator coordinator = new AeronClusterFailureCoordinator(
+            mock(CrashHandler.class),
+            Runnable::run,
+            new AtomicBoolean(false),
+            millis -> { },
+            () -> { },
+            () -> exited::countDown
+        );
+        Agent service = new Agent() {
+            @Override
+            public void onStart() {
+                throw new AgentTerminationException("failed to start service=0",
+                    new ArchiveException("ERROR - unexpected end of recording"));
+            }
+
+            @Override
+            public int doWork() {
+                dutyCycles.incrementAndGet();
+                return 0;
+            }
+
+            @Override
+            public String roleName() {
+                return "clustered-service";
+            }
+        };
+        AgentRunner runner = new AgentRunner(new SleepingMillisIdleStrategy(1),
+            coordinator.decorate("Clustered Service", t -> { }), null, service);
+        try {
+            AgentRunner.startOnThread(runner);
+            assertTrue(exited.await(5, TimeUnit.SECONDS));
+            assertEquals("the agent never runs", 0, dutyCycles.get());
+        } finally {
+            runner.close();
+        }
+    }
+
+    @Test
+    public void startupResetIsSkippedOnceTheNodeIsShuttingDown() {
+        CrashHandler crashHandler = mock(CrashHandler.class);
+        AeronClusterFailureCoordinator coordinator = new AeronClusterFailureCoordinator(
+            crashHandler,
+            Runnable::run,
+            new AtomicBoolean(true),
+            millis -> { },
+            () -> { },
+            () -> null
+        );
+
+        coordinator.scheduleSuccessfulStartupReset();
+
+        verify(crashHandler, never()).reset();
     }
 
     @Test
@@ -132,7 +223,7 @@ public class AeronClusterFailureCoordinatorTest {
             () -> null
         );
 
-        coordinator.decorate(throwable -> { }).onError(new AeronException("warn"));
+        coordinator.decorate("Clustered Service", throwable -> { }).onError(new AeronException("warn"));
 
         assertEquals(0, shutdownCalls.get());
         assertTrue(!shutdownRequested.get());
@@ -201,7 +292,7 @@ public class AeronClusterFailureCoordinatorTest {
         );
 
         coordinator.onAeronTermination("Clustered Service");
-        ErrorHandler handler = coordinator.decorate(throwable -> { });
+        ErrorHandler handler = coordinator.decorate("Clustered Service", throwable -> { });
         handler.onError(new org.agrona.concurrent.AgentTerminationException(new AeronException("apply failed", FATAL)));
         handler.onError(new AeronException("again", FATAL));
 
