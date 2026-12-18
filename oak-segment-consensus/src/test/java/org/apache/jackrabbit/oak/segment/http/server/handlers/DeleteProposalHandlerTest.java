@@ -94,6 +94,30 @@ public class DeleteProposalHandlerTest {
     }
 
     @Test
+    public void deleteRefusesDotSegmentsInTheContentPath() throws Exception {
+        String shardRoot = WalletPathUtil.getShardRoot(VALID_WALLET);
+        for (String contentPath : new String[] {shardRoot + "/content/../../escape", shardRoot + "/./content",
+                shardRoot + "/.."}) {
+            MemoryNodeStore nodeStore = new MemoryNodeStore();
+            ServerContext context = readyContext(nodeStore);
+            registerClient(context, VALID_WALLET, "client-valid");
+            DeleteProposalHandler handler = new DeleteProposalHandler(context);
+            HttpServletRequest request = request();
+            when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
+            when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
+            when(request.getParameter("contentPath")).thenReturn(contentPath);
+            StringWriter body = new StringWriter();
+            HttpServletResponse response = responseWithBody(body);
+
+            handler.handleDeleteProposal(request, response);
+
+            verify(response).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            assertTrue(contentPath, body.toString().contains("\"code\":\"invalid_content_path\""));
+            assertEquals(1L, context.apiRejectedRequests.get());
+        }
+    }
+
+    @Test
     public void testHandleDeleteProposalRedirectsForeignShardBeforeLocalProcessing() throws Exception {
         ServerContext context = readyContext(new MemoryNodeStore());
         context.setShardingRuntimeConfig(ShardingRuntimeConfig.fromSpecs(

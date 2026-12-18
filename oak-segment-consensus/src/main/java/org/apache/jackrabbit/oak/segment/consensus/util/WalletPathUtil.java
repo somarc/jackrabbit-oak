@@ -16,6 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.util;
 
+import java.util.regex.Pattern;
+
 /**
  * Converts wallet addresses to wallet-scoped Oak paths.
  *
@@ -35,6 +37,7 @@ package org.apache.jackrabbit.oak.segment.consensus.util;
 public class WalletPathUtil {
     
     private static final String OAK_CHAIN_ROOT = "/oak-chain";
+    private static final Pattern PATH_SEGMENT = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     public static final String CONTAINER_TYPE = "oak:Unstructured";
     public static final String RECORD_TYPE = "nt:unstructured";
@@ -138,6 +141,33 @@ public class WalletPathUtil {
         return null; // Valid
     }
     
+    /**
+     * Validate a content type, which becomes the first part of a record's name.
+     *
+     * @return null if it matches {@code [a-zA-Z0-9_-]{1,64}}, otherwise an error message
+     */
+    public static String validateContentType(String contentType) {
+        if (contentType == null || !PATH_SEGMENT.matcher(contentType).matches()) {
+            return "contentType must match [a-zA-Z0-9_-]{1,64}";
+        }
+        return null;
+    }
+
+    /**
+     * Validate a client-supplied content path. The store takes every segment as a literal node name, so a
+     * {@code .} or {@code ..} segment would create a node that path-resolving readers take for traversal.
+     *
+     * @return null if no segment is {@code .} or {@code ..}, otherwise an error message
+     */
+    public static String validateContentPath(String path) {
+        for (String segment : path.split("/")) {
+            if (".".equals(segment) || "..".equals(segment)) {
+                return "contentPath must not contain '.' or '..' segments";
+            }
+        }
+        return null;
+    }
+
     /**
      * Normalize a wallet address (lowercase, remove 0x prefix, validate).
      * 

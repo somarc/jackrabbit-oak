@@ -291,8 +291,15 @@ public class WriteProposalHandler {
                 return;
             }
             boolean envelopeRequest = ProposalRequestSupport.isEnvelopeRequest(envelopeVersion);
-            if (!envelopeRequest && (contentType == null || contentType.isEmpty())) {
-                contentType = "page";
+            if (!envelopeRequest) {
+                if (contentType == null || contentType.isEmpty()) {
+                    contentType = "page";
+                }
+                String contentTypeError = WalletPathUtil.validateContentType(contentType);
+                if (contentTypeError != null) {
+                    reject(response, HttpServletResponse.SC_BAD_REQUEST, "invalid_content_type", contentTypeError);
+                    return;
+                }
             }
 
             // ============================================================
