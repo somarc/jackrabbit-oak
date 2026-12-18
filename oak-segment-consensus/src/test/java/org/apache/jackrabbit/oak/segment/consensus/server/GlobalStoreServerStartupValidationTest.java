@@ -66,6 +66,20 @@ public class GlobalStoreServerStartupValidationTest {
     }
 
     @Test
+    public void testStartRejectsAnUnconfiguredPaymentModeBeforeStorage() throws Exception {
+        Path storeDir = tempFolder.getRoot().toPath().resolve("segmentstore-unconfigured");
+        GlobalStoreServer server = newServer(storeDir);
+        GlobalStoreServerComponentFactory factory = serverFactory(server);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, server::start);
+
+        assertTrue(error.getMessage(), error.getMessage().contains("The payment mode is not configured"));
+        assertFalse("store directory must not be created", Files.exists(storeDir));
+        verify(factory).createEthereumWallet(anyString());
+        verifyNoMoreInteractions(factory);
+    }
+
+    @Test
     public void testStartRejectsUnknownBlockchainModeBeforeStorage() throws Exception {
         config.set(BlockchainConfigTuningConfig.class, "mode", "sepolai");
         BlockchainConfig.reset();
@@ -79,6 +93,7 @@ public class GlobalStoreServerStartupValidationTest {
 
     @Test
     public void testStartRejectsUnsupportedBlobStoreTypeAfterCreatingStoreDirectory() throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         config.set(StorageBackendTuningConfig.class, "blob.backend", "gcs");
         Path storeDir = tempFolder.getRoot().toPath().resolve("segmentstore-missing");
 
@@ -91,6 +106,7 @@ public class GlobalStoreServerStartupValidationTest {
 
     @Test
     public void testStartWrapsS3BlobStoreInitializationFailure() throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         config.set(StorageBackendTuningConfig.class, "blob.backend", "aws");
         config.set(StorageBackendTuningConfig.class, "blob.aws.bucket", "oak-blobs");
         config.set(StorageBackendTuningConfig.class, "blob.aws.endpoint", "http://[malformed");

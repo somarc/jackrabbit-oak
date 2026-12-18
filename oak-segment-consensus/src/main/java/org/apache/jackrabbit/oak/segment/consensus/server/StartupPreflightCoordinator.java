@@ -24,7 +24,10 @@ import java.nio.file.Paths;
 import java.util.function.Supplier;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainRuntimeValidator;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
+import org.apache.jackrabbit.oak.segment.consensus.security.PaymentModeBinding;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -33,25 +36,46 @@ final class StartupPreflightCoordinator {
     private static final Logger log = LoggerFactory.getLogger(StartupPreflightCoordinator.class);
 
     private final Supplier<BlockchainConfig> blockchainConfigSupplier;
+    private final Supplier<ValidatorConfiguration> configurationSupplier;
 
     StartupPreflightCoordinator() {
         this(BlockchainConfig::getInstance);
     }
 
     StartupPreflightCoordinator(Supplier<BlockchainConfig> blockchainConfigSupplier) {
+        this(blockchainConfigSupplier, ValidatorConfiguration::current);
+    }
+
+    StartupPreflightCoordinator(Supplier<BlockchainConfig> blockchainConfigSupplier,
+                                Supplier<ValidatorConfiguration> configurationSupplier) {
         this.blockchainConfigSupplier = blockchainConfigSupplier;
+        this.configurationSupplier = configurationSupplier;
     }
 
     File prepare(String storeDirectory) throws IOException {
         // Fail on a bad blockchain runtime before any storage, HTTP or Aeron resource exists.
-        BlockchainRuntimeValidator.validate(blockchainConfigSupplier.get());
+        requireConfiguredMode(configurationSupplier.get());
+        BlockchainConfig blockchainConfig = blockchainConfigSupplier.get();
+        BlockchainRuntimeValidator.validate(blockchainConfig);
 
         Path storePath = Paths.get(storeDirectory);
         if (!Files.exists(storePath)) {
             Files.createDirectories(storePath);
             log.info("Created store directory: {}", storePath);
         }
+        PaymentModeBinding.bind(storePath, blockchainConfig.getMode());
 
         return new File(storeDirectory);
+    }
+
+    /** The payment mode is never taken from the built-in default: a forgotten setting must not mean mock. */
+    private static void requireConfiguredMode(ValidatorConfiguration configuration) {
+        boolean configured = configuration.pidOf(BlockchainConfigTuningConfig.class).attributes().stream()
+            .anyMatch(attribute -> "mode".equals(attribute.id())
+                && attribute.source() != ValidatorConfiguration.Source.DEFAULT);
+        if (!configured) {
+            throw new IllegalStateException("The payment mode is not configured: set mode of "
+                + ValidatorConfiguration.pid(BlockchainConfigTuningConfig.class) + " to mock, local or sepolia");
+        }
     }
 }
