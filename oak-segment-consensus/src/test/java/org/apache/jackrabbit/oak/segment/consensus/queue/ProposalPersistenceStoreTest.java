@@ -16,6 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.queue;
 
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
+import org.apache.jackrabbit.oak.segment.consensus.security.TestEnvelopes;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -74,5 +76,25 @@ public class ProposalPersistenceStoreTest {
         assertEquals("/oak-chain/22/22/22/0x2222222222222222222222222222222222222222/content/doc", proposal.getPath());
         assertEquals("image/png", proposal.getMimeType());
         assertEquals("0xsig", proposal.getSignature());
+        assertNull("files from before the envelope restore legacy proposals", proposal.getEnvelope());
+    }
+
+    @Test
+    public void theEnvelopeSurvivesARestart() throws Exception {
+        Path dir = folder.newFolder().toPath();
+        OakEnvelope write = TestEnvelopes.binaryWrite("m", new byte[] {1, 2, 3}, "image/png");
+        OakEnvelope delete = TestEnvelopes.delete("/oak-chain/content/x");
+        QueuedProposal first = new QueuedProposal("p1", "0xtx", 1L, 2L, ProposalState.VERIFIED);
+        first.setEnvelope(write);
+        QueuedProposal second = new QueuedProposal("p2", "0xtx", 1L, 2L, ProposalState.PENDING);
+        second.setType(QueuedProposal.ProposalType.DELETE);
+        second.setEnvelope(delete);
+
+        new ProposalPersistenceStore(dir).save(List.of(first, second));
+        List<QueuedProposal> loaded = new ProposalPersistenceStore(dir).load();
+
+        assertEquals(write, loaded.get(0).getEnvelope());
+        assertEquals(write, loaded.get(0).toAuditMetadata().getEnvelope());
+        assertEquals(delete, loaded.get(1).getEnvelope());
     }
 }

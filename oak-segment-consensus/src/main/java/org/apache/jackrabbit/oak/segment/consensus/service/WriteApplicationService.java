@@ -175,7 +175,11 @@ public class WriteApplicationService {
                     "Path: " + path + ", Wallet: " + walletAddress
                 );
             }
-            signatureCheck.require(message != null ? message : "", signature, walletAddress);
+            if (auditMetadata != null && auditMetadata.getEnvelope() != null) {
+                signatureCheck.requireEnvelope(auditMetadata.getEnvelope(), root, proposalId, path, blobId, signature);
+            } else {
+                signatureCheck.require(message != null ? message : "", signature, walletAddress);
+            }
             
             // Build node structure
             NodeBuilder rootBuilder = root.builder();

@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.queue;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.apache.jackrabbit.oak.segment.consensus.eth.BeaconChainClient;
@@ -23,6 +24,8 @@ import org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTr
 import org.apache.jackrabbit.oak.segment.consensus.evm.EvmBridge;
 import org.apache.jackrabbit.oak.segment.consensus.evm.PaymentProof;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueueTestSupport.NoopRaftAppendCallback;
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
+import org.apache.jackrabbit.oak.segment.consensus.security.TestEnvelopes;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.junit.Rule;
 import org.junit.Test;
@@ -152,36 +155,36 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
     }
 
     @Test
-    public void testVerifierAcceptsDeleteSignedOverContentPathInChainBackedMode() throws Exception {
+    public void testVerifierAcceptsLegacyDeleteSignedOverContentPath() throws Exception {
         String proposalId = "0x9999999999999999999999999999999999999999999999999999999999999991";
         String contentPath = shardPath("content/page-delete-signed");
-        assertSignatureCheckpointPasses(proposalId, PaymentProof.ProposalKind.DELETE, queueManager ->
+        assertSignatureCheckpointPasses("mock", proposalId, PaymentProof.ProposalKind.DELETE, queueManager ->
             queueManager.queueDeleteProposal(proposalId, SIGNED_TX_HASH, signerWallet(), contentPath,
                 personalSign(contentPath), ValidatorEarningsTracker.PaymentTier.STANDARD));
     }
 
     @Test
-    public void testVerifierRejectsDeleteSignedOverEmptyMessageInChainBackedMode() throws Exception {
+    public void testVerifierRejectsLegacyDeleteSignedOverEmptyMessage() throws Exception {
         String proposalId = "0x9999999999999999999999999999999999999999999999999999999999999992";
         String contentPath = shardPath("content/page-delete-empty");
-        assertSignatureCheckpointRejects(proposalId, PaymentProof.ProposalKind.DELETE, queueManager ->
+        assertSignatureCheckpointRejects("mock", proposalId, PaymentProof.ProposalKind.DELETE, queueManager ->
             queueManager.queueDeleteProposal(proposalId, SIGNED_TX_HASH, signerWallet(), contentPath,
                 personalSign(""), ValidatorEarningsTracker.PaymentTier.STANDARD));
     }
 
     @Test
-    public void testVerifierRejectsDeleteSignedOverDifferentPathInChainBackedMode() throws Exception {
+    public void testVerifierRejectsLegacyDeleteSignedOverDifferentPath() throws Exception {
         String proposalId = "0x9999999999999999999999999999999999999999999999999999999999999993";
         String contentPath = shardPath("content/page-delete-target");
-        assertSignatureCheckpointRejects(proposalId, PaymentProof.ProposalKind.DELETE, queueManager ->
+        assertSignatureCheckpointRejects("mock", proposalId, PaymentProof.ProposalKind.DELETE, queueManager ->
             queueManager.queueDeleteProposal(proposalId, SIGNED_TX_HASH, signerWallet(), contentPath,
                 personalSign(shardPath("content/page-delete-other")), ValidatorEarningsTracker.PaymentTier.STANDARD));
     }
 
     @Test
-    public void testVerifierAcceptsWriteSignedOverMessageInChainBackedMode() throws Exception {
+    public void testVerifierAcceptsLegacyWriteSignedOverMessage() throws Exception {
         String proposalId = "0x9999999999999999999999999999999999999999999999999999999999999994";
-        assertSignatureCheckpointPasses(proposalId, PaymentProof.ProposalKind.WRITE, queueManager ->
+        assertSignatureCheckpointPasses("mock", proposalId, PaymentProof.ProposalKind.WRITE, queueManager ->
             queueManager.queueProposal(proposalId, SIGNED_TX_HASH, signerWallet(), shardPath("content/page-write-signed"),
                 "page", "signed message", personalSign("signed message"),
                 ValidatorEarningsTracker.PaymentTier.STANDARD));
@@ -214,6 +217,82 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
             assertTrue(waitForCondition(() -> rejectedCount(queueManager) == 1L, 5_000L, 25L));
         });
         verifyNoInteractions(evmBridge);
+    }
+
+    /** A queued legacy proposal (e.g. restored after an upgrade) is refused, never replicated as "legacy". */
+    @Test
+    public void chainBackedVerifierRejectsALegacyProposal() throws Exception {
+        String proposalId = "0x9999999999999999999999999999999999999999999999999999999999999997";
+        runVerification("sepolia", proposalId, signedProof(proposalId, PaymentProof.ProposalKind.WRITE), queueManager -> {
+            queueManager.queueProposal(proposalId, SIGNED_TX_HASH, signerWallet(), shardPath("content/page-legacy"),
+                "page", "signed message", personalSign("signed message"), ValidatorEarningsTracker.PaymentTier.STANDARD);
+            assertTrue(waitForCondition(() -> rejectedCount(queueManager) == 1L, 5_000L, 25L));
+            assertTrue(queueManager.getProposalStatus(proposalId).getRejectionReason()
+                .contains("Admission requires a signed envelope"));
+        });
+    }
+
+    @Test
+    public void chainBackedVerifierAcceptsAnEnvelopeSignedInItsDomain() throws Exception {
+        OakEnvelope envelope = signerEnvelope("signed message");
+        String digest = envelope.digest(OakEnvelope.Domain.of(BlockchainConfig.Mode.SEPOLIA, TestEnvelopes.GENESIS_DIGEST));
+        runVerification("sepolia", digest, signedProof(digest, PaymentProof.ProposalKind.WRITE), queueManager -> {
+            queueManager.setCommittedRootSupplier(TestEnvelopes.storeWithGenesis()::getRoot);
+            queueManager.queueEnvelopeWrite(digest, SIGNED_TX_HASH, signerWallet(), envelope.writePath(digest),
+                "signed message", TestEnvelopes.signDigest(digest, Credentials.create(SIGNER_PRIVATE_KEY)), null, "",
+                envelope);
+            assertTrue(waitForCondition(() -> verifierSuccessCount(queueManager) == 1L, 5_000L, 25L));
+            assertEquals(0L, rejectedCount(queueManager));
+        });
+    }
+
+    @Test
+    public void verifierRejectsAnEnvelopeWhoseMessageOrSignatureOrGenesisDoesNotHold() throws Exception {
+        OakEnvelope envelope = signerEnvelope("signed message");
+        String digest = envelope.digest(TestEnvelopes.mockDomain());
+        String signature = TestEnvelopes.signDigest(digest, Credentials.create(SIGNER_PRIVATE_KEY));
+        String[][] cases = {
+            {"another message", signature, "genesis", "does not match the envelope's messageHash"},
+            {"signed message", personalSign(digest), "genesis", "Envelope signature verification failed"},
+            {"signed message", signature, "none", "before genesis"}};
+        for (String[] c : cases) {
+            runVerification("mock", digest, signedProof(digest, PaymentProof.ProposalKind.WRITE), queueManager -> {
+                queueManager.setCommittedRootSupplier("genesis".equals(c[2])
+                    ? TestEnvelopes.storeWithGenesis()::getRoot : () -> null);
+                queueManager.queueEnvelopeWrite(digest, SIGNED_TX_HASH, signerWallet(), envelope.writePath(digest),
+                    c[0], c[1], null, "", envelope);
+                assertTrue(waitForCondition(() -> rejectedCount(queueManager) == 1L, 5_000L, 25L));
+                assertTrue(queueManager.getProposalStatus(digest).getRejectionReason(),
+                    queueManager.getProposalStatus(digest).getRejectionReason().contains(c[3]));
+            });
+        }
+    }
+
+    @Test
+    public void verifierAcceptsAnEnvelopeDeleteAndRejectsOneUnderAnotherProposalId() throws Exception {
+        OakEnvelope envelope = OakEnvelope.delete(signerWallet(), "", shardPath("content/page-1-0badc0de"),
+            TestEnvelopes.DEADLINE, TestEnvelopes.SALT);
+        String digest = envelope.digest(TestEnvelopes.mockDomain());
+        String signature = TestEnvelopes.signDigest(digest, Credentials.create(SIGNER_PRIVATE_KEY));
+        runVerification("mock", digest, signedProof(digest, PaymentProof.ProposalKind.DELETE), queueManager -> {
+            queueManager.setCommittedRootSupplier(TestEnvelopes.storeWithGenesis()::getRoot);
+            queueManager.queueEnvelopeDelete(digest, SIGNED_TX_HASH, signerWallet(), envelope.contentPath(),
+                signature, envelope);
+            assertTrue(waitForCondition(() -> verifierSuccessCount(queueManager) == 1L, 5_000L, 25L));
+        });
+        String other = "0x9999999999999999999999999999999999999999999999999999999999999998";
+        runVerification("mock", other, signedProof(other, PaymentProof.ProposalKind.DELETE), queueManager -> {
+            queueManager.setCommittedRootSupplier(TestEnvelopes.storeWithGenesis()::getRoot);
+            queueManager.queueEnvelopeDelete(other, SIGNED_TX_HASH, signerWallet(), envelope.contentPath(),
+                signature, envelope);
+            assertTrue(waitForCondition(() -> rejectedCount(queueManager) == 1L, 5_000L, 25L));
+            assertTrue(queueManager.getProposalStatus(other).getRejectionReason().contains("not the envelope digest"));
+        });
+    }
+
+    private static OakEnvelope signerEnvelope(String message) {
+        return OakEnvelope.write(signerWallet(), "", "", "page", OakEnvelope.messageHash(message),
+            OakEnvelope.NO_BINARY, 0L, "", TestEnvelopes.CREATED_AT, TestEnvelopes.DEADLINE, TestEnvelopes.SALT);
     }
 
     private static final String SIGNER_PRIVATE_KEY = "4c0883a6910395bda8e1ab1b5f9f1cc0aa1f4b3f8718abf3483c796f9649b7fd";

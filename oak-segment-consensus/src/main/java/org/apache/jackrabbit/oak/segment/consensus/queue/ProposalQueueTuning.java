@@ -41,7 +41,8 @@ public record ProposalQueueTuning(long confirmationTimeoutMs,
                            long payloadSpillSoftPending,
                            long payloadSpillMaxBytes,
                            long hardMaxPendingProposals,
-                           String payloadSpillDir) {
+                           String payloadSpillDir,
+                           boolean envelopeRequired) {
     public ProposalQueueTuning {
         releaseMode = releaseMode != null ? releaseMode : AdaptiveReleaseMode.ADAPTIVE_ACTIVE;
         payloadSpillDir = payloadSpillDir != null ? payloadSpillDir : "";
@@ -70,6 +71,7 @@ public record ProposalQueueTuning(long confirmationTimeoutMs,
     public static final long DEFAULT_PAYLOAD_SPILL_MAX_BYTES = 2L * 1024L * 1024L * 1024L;
     public static final long DEFAULT_HARD_MAX_PENDING_PROPOSALS = DEFAULT_MAX_PENDING_MESSAGES * 2L;
     public static final String DEFAULT_PAYLOAD_SPILL_DIR = "";
+    public static final String DEFAULT_ADMISSION_ENVELOPE = "both";
 
     private record Cached(ValidatorConfiguration configuration, BlockchainConfig blockchain, ProposalQueueTuning tuning) {
     }
@@ -123,7 +125,8 @@ public record ProposalQueueTuning(long confirmationTimeoutMs,
             clampLong(config.payload_spill_soft_pending(), 1L),
             clampLong(config.payload_spill_max_bytes(), 1L),
             clampLong(config.hard_max_pending_proposals(), 1L),
-            config.payload_spill_dir()
+            config.payload_spill_dir(),
+            !"both".equalsIgnoreCase(config.admission_envelope() != null ? config.admission_envelope().trim() : null)
         );
     }
 

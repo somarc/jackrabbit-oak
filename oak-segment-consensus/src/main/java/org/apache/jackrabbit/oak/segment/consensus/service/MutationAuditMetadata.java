@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.service;
 
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -43,6 +44,7 @@ public final class MutationAuditMetadata {
     private final Long ethereumFinalizedEpoch;
     private final Long appliedAt;
     private final AppliedLogPosition appliedLogPosition;
+    private final OakEnvelope envelope;
 
     public MutationAuditMetadata(@NotNull Operation operation,
                                  @Nullable String transactionId,
@@ -53,7 +55,7 @@ public final class MutationAuditMetadata {
                                  @Nullable Long ethereumObservedEpoch,
                                  @Nullable Long ethereumFinalizedEpoch) {
         this(operation, transactionId, correlationId, proposalId, ethereumTxHash, confirmedBlockNumber,
-            ethereumObservedEpoch, ethereumFinalizedEpoch, null, null);
+            ethereumObservedEpoch, ethereumFinalizedEpoch, null, null, null);
     }
 
     private MutationAuditMetadata(@NotNull Operation operation,
@@ -65,7 +67,8 @@ public final class MutationAuditMetadata {
                                   @Nullable Long ethereumObservedEpoch,
                                   @Nullable Long ethereumFinalizedEpoch,
                                   @Nullable Long appliedAt,
-                                  @Nullable AppliedLogPosition appliedLogPosition) {
+                                  @Nullable AppliedLogPosition appliedLogPosition,
+                                  @Nullable OakEnvelope envelope) {
         this.operation = Objects.requireNonNull(operation, "operation");
         this.transactionId = normalize(transactionId);
         this.correlationId = normalize(correlationId);
@@ -76,6 +79,7 @@ public final class MutationAuditMetadata {
         this.ethereumFinalizedEpoch = ethereumFinalizedEpoch;
         this.appliedAt = appliedAt;
         this.appliedLogPosition = appliedLogPosition;
+        this.envelope = envelope;
     }
 
     @NotNull
@@ -179,7 +183,8 @@ public final class MutationAuditMetadata {
             ethereumObservedEpoch,
             ethereumFinalizedEpoch,
             timestamp,
-            appliedLogPosition
+            appliedLogPosition,
+            envelope
         );
     }
 
@@ -203,7 +208,8 @@ public final class MutationAuditMetadata {
             ethereumObservedEpoch,
             ethereumFinalizedEpoch,
             appliedAt,
-            nextAppliedLogPosition
+            nextAppliedLogPosition,
+            envelope
         );
     }
 
@@ -222,8 +228,22 @@ public final class MutationAuditMetadata {
             ethereumObservedEpoch,
             ethereumFinalizedEpoch,
             appliedAt,
-            appliedLogPosition
+            appliedLogPosition,
+            envelope
         );
+    }
+
+    /** The signed admission envelope of the proposal, or null for a legacy (message-signed) one. */
+    @Nullable
+    public OakEnvelope getEnvelope() {
+        return envelope;
+    }
+
+    @NotNull
+    public MutationAuditMetadata withEnvelope(@Nullable OakEnvelope nextEnvelope) {
+        return new MutationAuditMetadata(operation, transactionId, correlationId, proposalId, ethereumTxHash,
+            confirmedBlockNumber, ethereumObservedEpoch, ethereumFinalizedEpoch, appliedAt, appliedLogPosition,
+            nextEnvelope);
     }
 
     private static String normalize(String value) {

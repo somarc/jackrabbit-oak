@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.AgentTerminationException;
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.apache.jackrabbit.oak.segment.consensus.service.AppliedLogPosition;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
@@ -32,6 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
@@ -112,6 +114,7 @@ public class MessageDispatcher {
     private BinaryReleaseCallback binaryReleaseCallback;
     private LongSupplier termProvider;
     private String paymentMode;
+    private BooleanSupplier envelopeRequired = () -> false;
     private AppliedLogPosition replayFloor = AppliedLogPosition.NONE;
     private static final AtomicBoolean RETIRED_GC_ENTRY_LOGGED = new AtomicBoolean();
     private static final long STALE_TERM_LOG_INTERVAL_MS = 5000;
@@ -142,6 +145,15 @@ public class MessageDispatcher {
      */
     public void setPaymentMode(String paymentMode) {
         this.paymentMode = paymentMode;
+    }
+
+    /**
+     * Whether this member requires the signed admission envelope. While it does, a write or delete stamped
+     * {@code "admission":"legacy"} stops this member instead of being applied, so a leader configured more loosely
+     * cannot weaken admission. Entries without the stamp (written before stamping) are applied.
+     */
+    public void setEnvelopeRequired(BooleanSupplier envelopeRequired) {
+        this.envelopeRequired = envelopeRequired != null ? envelopeRequired : () -> false;
     }
 
     public void setDurabilityCallback(DurabilityCallback durabilityCallback) {
@@ -411,7 +423,15 @@ public class MessageDispatcher {
             return false;
         }
         requireSamePaymentMode(stringField(json, "paymentMode"), what);
+        requireAdmission(stringField(json, "admission"), what);
         if (isStaleTerm(longField(json, "term"))) {
+            return false;
+        }
+        try {
+            auditMetadata = auditMetadata.withEnvelope(readEnvelope(json, OakEnvelope.Kind.WRITE, walletAddress,
+                path, contentType, message, blobId, mimeType));
+        } catch (IllegalArgumentException e) {
+            log.warn("❌ Rejected {} with an invalid envelope: {}", what, e.getMessage());
             return false;
         }
         log.debug("✅ Applying write: wallet={}, path={}", walletAddress, path);
@@ -439,7 +459,15 @@ public class MessageDispatcher {
             return false;
         }
         requireSamePaymentMode(stringField(json, "paymentMode"), what);
+        requireAdmission(stringField(json, "admission"), what);
         if (isStaleTerm(longField(json, "term"))) {
+            return false;
+        }
+        try {
+            auditMetadata = auditMetadata.withEnvelope(readEnvelope(json, OakEnvelope.Kind.DELETE, walletAddress,
+                path, null, null, null, null));
+        } catch (IllegalArgumentException e) {
+            log.warn("❌ Rejected {} with an invalid envelope: {}", what, e.getMessage());
             return false;
         }
         log.info("🗑️  Applying delete: wallet={}, path={}", walletAddress, path);
@@ -532,6 +560,62 @@ public class MessageDispatcher {
             + "payment mode, so it stops; run every member of the cluster in the same mode.";
         log.error("❌ {}", reason);
         throw new ReplicatedApplyException(reason, null);
+    }
+
+    private void requireAdmission(String admittedAs, String what) {
+        if (!OakEnvelope.ADMISSION_LEGACY.equals(admittedAs) || !envelopeRequired.getAsBoolean()) {
+            return;
+        }
+        String reason = "This member requires the signed admission envelope but the " + what + " was admitted "
+            + "without one. A member never applies a command admitted under weaker admission, so it stops; set "
+            + "admission.envelope alike on every member of the cluster.";
+        log.error("❌ {}", reason);
+        throw new ReplicatedApplyException(reason, null);
+    }
+
+    /**
+     * The envelope of an entry, rebuilt from its replicated fields: the message hash from the replicated message,
+     * the mime type only alongside a binary, and a delete's contentPath from its path. Null for a legacy entry.
+     *
+     * @throws IllegalArgumentException if the envelope or its admission stamp is malformed
+     */
+    static OakEnvelope readEnvelope(Map<String, Object> json, OakEnvelope.Kind kind, String wallet, String path,
+                                    String contentType, String message, String blobId, String mimeType) {
+        Object value = json.get("envelope");
+        boolean stampedEnvelope = OakEnvelope.ADMISSION_ENVELOPE.equals(stringField(json, "admission"));
+        if (value == null) {
+            if (stampedEnvelope) {
+                throw new IllegalArgumentException("admitted with an envelope but carries none");
+            }
+            return null;
+        }
+        if (!(value instanceof Map) || (stringField(json, "admission") != null && !stampedEnvelope)) {
+            throw new IllegalArgumentException("malformed envelope or admission stamp");
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> envelope = (Map<String, Object>) value;
+        if (!Long.valueOf(OakEnvelope.VERSION).equals(longField(envelope, "v"))) {
+            throw new IllegalArgumentException("unsupported envelope version " + envelope.get("v"));
+        }
+        String namespace = stringField(envelope, "namespace");
+        long deadline = requiredLong(envelope, "deadline");
+        String salt = stringField(envelope, "salt");
+        if (kind == OakEnvelope.Kind.DELETE) {
+            return OakEnvelope.delete(wallet, namespace, path, deadline, salt);
+        }
+        boolean hasBinary = blobId != null && !blobId.isEmpty();
+        return OakEnvelope.write(wallet, namespace, stringField(envelope, "organization"), contentType,
+            OakEnvelope.messageHash(message), stringField(envelope, "binarySha256"),
+            requiredLong(envelope, "binarySize"), hasBinary && mimeType != null ? mimeType : "",
+            requiredLong(envelope, "createdAt"), deadline, salt);
+    }
+
+    private static long requiredLong(Map<String, Object> json, String field) {
+        Long value = longField(json, field);
+        if (value == null) {
+            throw new IllegalArgumentException("envelope has no " + field);
+        }
+        return value;
     }
 
     private boolean isStaleTerm(Long proposalTerm) {

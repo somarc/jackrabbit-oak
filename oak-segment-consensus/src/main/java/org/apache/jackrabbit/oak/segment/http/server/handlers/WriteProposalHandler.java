@@ -19,7 +19,9 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 import org.apache.jackrabbit.oak.spi.blob.BlobOptions;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueuePolicy;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumSignatureVerifier;
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
+import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
 import org.apache.jackrabbit.oak.segment.consensus.validation.ValidationResult;
 import org.apache.jackrabbit.oak.segment.consensus.validation.WalletValidator;
 import org.apache.jackrabbit.oak.segment.consensus.genesis.CanonicalGenesisContent;
@@ -33,6 +35,10 @@ import org.slf4j.LoggerFactory;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.io.InputStream;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.LongSupplier;
@@ -94,6 +100,12 @@ public class WriteProposalHandler {
             byte[] binaryBytes = null;
             String mimeType = null;
             String fileName = null;
+            // Signed admission envelope (EIP-712): present when envelopeVersion is sent
+            String envelopeVersion = null;
+            String createdAt = null;
+            String deadline = null;
+            String envelopeSalt = null;
+            String signedMimeType = null;
 
             String requestContentType = request.getContentType();
             boolean isMultipart = requestContentType != null && requestContentType.toLowerCase().startsWith("multipart/");
@@ -128,6 +140,11 @@ public class WriteProposalHandler {
                             case "proposalId": clientProposalId = value; break;
                             case "organization": organization = value; break;  // ADR 037
                             case "namespace": rawNamespace = value; break;
+                            case "envelopeVersion": envelopeVersion = value; break;
+                            case "createdAt": createdAt = value; break;
+                            case "deadline": deadline = value; break;
+                            case "salt": envelopeSalt = value; break;
+                            case "mimeType": signedMimeType = value; break;
                             case "ipfsCid": case "intentToken":
                                 if (!value.trim().isEmpty()) {
                                     removedBinaryField = partName;
@@ -149,6 +166,11 @@ public class WriteProposalHandler {
                 clientProposalId = request.getParameter("proposalId");
                 organization = request.getParameter("organization");  // ADR 037
                 rawNamespace = request.getParameter("namespace");
+                envelopeVersion = request.getParameter("envelopeVersion");
+                createdAt = request.getParameter("createdAt");
+                deadline = request.getParameter("deadline");
+                envelopeSalt = request.getParameter("salt");
+                signedMimeType = request.getParameter("mimeType");
                 for (String field : new String[] {"ipfsCid", "intentToken"}) {
                     String value = request.getParameter(field);
                     if (value != null && !value.trim().isEmpty()) {
@@ -268,7 +290,8 @@ public class WriteProposalHandler {
                     "message is required: sign it and send it exactly as signed.");
                 return;
             }
-            if (contentType == null || contentType.isEmpty()) {
+            boolean envelopeRequest = ProposalRequestSupport.isEnvelopeRequest(envelopeVersion);
+            if (!envelopeRequest && (contentType == null || contentType.isEmpty())) {
                 contentType = "page";
             }
 
@@ -321,12 +344,56 @@ public class WriteProposalHandler {
                 return;
             }
 
-            // The client signs the message exactly as submitted (defaulted above when absent)
-            if (!EthereumSignatureVerifier.verifySignature(message, signature, wallet)) {
-                log.warn("❌ API REJECTED: Signature verification failed for wallet {}", wallet);
-                reject(response, HttpServletResponse.SC_UNAUTHORIZED, null,
-                    "Signature verification failed. The signature does not match the claimed wallet address.");
-                return;
+            OakEnvelope envelope = null;
+            String proposalId = null;
+            if (envelopeRequest) {
+                OakEnvelope.Domain domain = ProposalRequestSupport.envelopeDomain(context, envelopeVersion, response);
+                if (domain == null) {
+                    return;
+                }
+                // The binary is hashed as received, before anything is stored.
+                String binarySha256 = OakEnvelope.NO_BINARY;
+                if (hasBinaryPayload) {
+                    MessageDigest digest = OakEnvelope.sha256Digest();
+                    try (InputStream in = new DigestInputStream(binaryPart != null
+                            ? binaryPart.getInputStream() : new java.io.ByteArrayInputStream(binaryBytes), digest)) {
+                        binaryLength = in.transferTo(java.io.OutputStream.nullOutputStream());
+                    }
+                    binarySha256 = "0x" + HexFormat.of().formatHex(digest.digest());
+                }
+                String signedMime = signedMimeType != null ? signedMimeType : "";
+                if (hasBinaryPayload == signedMime.isEmpty()) {
+                    reject(response, HttpServletResponse.SC_BAD_REQUEST, "invalid_envelope",
+                        "mimeType must be signed with a binary and empty without one.");
+                    return;
+                }
+                try {
+                    envelope = OakEnvelope.write(normalizedWallet, rawNamespace, organization, contentType,
+                        OakEnvelope.messageHash(message), binarySha256, binaryLength, signedMime,
+                        OakEnvelope.parseUint64(createdAt, "createdAt"), OakEnvelope.parseUint64(deadline, "deadline"),
+                        envelopeSalt);
+                } catch (IllegalArgumentException e) {
+                    ProposalRequestSupport.rejectInvalidEnvelope(context, response, e.getMessage());
+                    return;
+                }
+                proposalId = ProposalRequestSupport.admitEnvelope(context, envelope, domain, clientProposalId,
+                    signature, clock.getAsLong(), response);
+                if (proposalId == null) {
+                    return;
+                }
+                contentType = envelope.contentType();
+                mimeType = envelope.mimeType();
+            } else {
+                if (ProposalRequestSupport.rejectLegacy(context, response)) {
+                    return;
+                }
+                // The client signs the message exactly as submitted
+                if (!EthereumSignatureVerifier.verifySignature(message, signature, wallet)) {
+                    log.warn("❌ API REJECTED: Signature verification failed for wallet {}", wallet);
+                    reject(response, HttpServletResponse.SC_UNAUTHORIZED, null,
+                        "Signature verification failed. The signature does not match the claimed wallet address.");
+                    return;
+                }
             }
             log.debug("✅ Signature cryptographically verified for wallet {}", wallet);
 
@@ -378,20 +445,24 @@ public class WriteProposalHandler {
             log.debug("🪣 Using wallet shard: {} (org: {}, contentRoot: {})", shardId,
                 organization != null ? organization : "none", contentRoot);
 
-            String proposalIdError = ProposalRequestSupport.proposalIdError(clientProposalId, "authorize/payment contract");
-            if (proposalIdError != null) {
-                reject(response, HttpServletResponse.SC_BAD_REQUEST, null, proposalIdError);
-                return;
+            if (envelope == null) {
+                String proposalIdError = ProposalRequestSupport.proposalIdError(clientProposalId,
+                    "authorize/payment contract");
+                if (proposalIdError != null) {
+                    reject(response, HttpServletResponse.SC_BAD_REQUEST, null, proposalIdError);
+                    return;
+                }
+                proposalId = ProposalRequestSupport.normalizeProposalId(clientProposalId.trim());
             }
-            String proposalId = ProposalRequestSupport.normalizeProposalId(clientProposalId.trim());
             if (ProposalRequestSupport.rejectDuplicate(context, proposalId, response)) {
                 return;
             }
 
             // Millisecond time alone collides for concurrent writes; the proposalId prefix keeps names unique.
-            String contentId = contentType + "-" + clock.getAsLong() + "-"
-                + proposalId.substring(2, 10).toLowerCase(java.util.Locale.ROOT);
-            String fullPath = contentRoot + "/" + contentId;
+            // An envelope write takes its time from the signed createdAt, so every member derives the same path.
+            String fullPath = envelope != null ? envelope.writePath(proposalId)
+                : contentRoot + "/" + contentType + "-" + clock.getAsLong() + "-"
+                    + proposalId.substring(2, 10).toLowerCase(java.util.Locale.ROOT);
 
             // Check if proposal queue manager is available
             if (context.proposalQueueManager == null) {
@@ -421,23 +492,38 @@ public class WriteProposalHandler {
                 }
                 log.debug("✅ Binary stored: {} ({} bytes, mime: {})",
                     blobId, binaryLength, mimeType != null ? mimeType : "unknown");
+                if (envelope != null) {
+                    try {
+                        envelope.requireBinary(blobId);
+                    } catch (MutationRejectedException e) {
+                        log.error("❌ Stored binary {} is not the signed binary: {}", blobId, e.getMessage());
+                        reject(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "binary_upload_failed",
+                            "The stored binary does not match the signed hash, so the write was not queued.");
+                        return;
+                    }
+                }
             }
 
             // Queue proposal (waiting for Ethereum confirmation)
             log.debug("📥 Queuing proposal {} (tx: {}, blobId: {}), waiting for Ethereum confirmation",
                 proposalId, ethereumTxHash, blobId != null ? blobId : "none");
 
-            context.proposalQueueManager.queueProposal(
-                proposalId,
-                ethereumTxHash,
-                normalizedWallet,
-                fullPath,
-                contentType,
-                message,
-                signature, // Already validated - no fallback needed
-                blobId,
-                mimeType != null ? mimeType : "application/octet-stream"
-            );
+            if (envelope != null) {
+                context.proposalQueueManager.queueEnvelopeWrite(proposalId, ethereumTxHash, normalizedWallet,
+                    fullPath, message, signature, blobId, mimeType, envelope);
+            } else {
+                context.proposalQueueManager.queueProposal(
+                    proposalId,
+                    ethereumTxHash,
+                    normalizedWallet,
+                    fullPath,
+                    contentType,
+                    message,
+                    signature, // Already validated - no fallback needed
+                    blobId,
+                    mimeType != null ? mimeType : "application/octet-stream"
+                );
+            }
             if (blobId != null && !blobId.isEmpty()) {
                 log.debug("📎 Binary blob attached to proposal {}: blobId={}, mimeType={}",
                     proposalId, blobId, mimeType);
@@ -454,7 +540,7 @@ public class WriteProposalHandler {
             resultPayload.put("state", "PENDING");
             resultPayload.put("message", "Proposal queued, waiting for Ethereum confirmation");
             resultPayload.put("ethereumTxHash", ethereumTxHash);
-            resultPayload.put("proposalIdSource", "client");
+            resultPayload.put("proposalIdSource", envelope != null ? "envelope" : "client");
             resultPayload.put("timeoutTimestamp", System.currentTimeMillis() + ProposalQueuePolicy.confirmationTimeoutMs());
             resultPayload.put("wallet", wallet);
             resultPayload.put("storagePath", fullPath);

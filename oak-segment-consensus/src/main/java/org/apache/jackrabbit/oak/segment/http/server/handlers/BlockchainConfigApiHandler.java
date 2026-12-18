@@ -19,6 +19,7 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigIntrospection;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningIntrospection;
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
 import org.slf4j.Logger;
@@ -90,6 +91,12 @@ public class BlockchainConfigApiHandler {
 
         if (context.selfUrl != null) {
             json.put("validatorUrl", context.selfUrl);
+        }
+
+        // Clients sign envelopes in this domain; absent until genesis supplies the salt.
+        OakEnvelope.Domain envelopeDomain = OakEnvelope.Domain.current(context.authoritativeRoot());
+        if (envelopeDomain != null) {
+            json.put("envelopeDomain", envelopeDomain.toJson());
         }
 
         Map<String, Object> proposalKinds = new LinkedHashMap<>();

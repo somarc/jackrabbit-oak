@@ -89,7 +89,20 @@ public class EthereumSignatureVerifier {
      * @return true if signature is valid and signer matches expected address
      */
     public static boolean verifySignature(String message, String signatureHex, String expectedAddress) {
-        if (message == null || signatureHex == null || expectedAddress == null) {
+        return verify(message != null ? message.getBytes(StandardCharsets.UTF_8) : null, false, signatureHex,
+            expectedAddress);
+    }
+
+    /**
+     * Verify a signature over a 32-byte digest that is signed as is, without the personal_sign prefix: an EIP-712
+     * typed-data digest ({@code eth_signTypedData_v4}). The same canonical-signature rules apply.
+     */
+    public static boolean verifyDigestSignature(byte[] digest, String signatureHex, String expectedAddress) {
+        return verify(digest != null && digest.length == 32 ? digest : null, true, signatureHex, expectedAddress);
+    }
+
+    private static boolean verify(byte[] payload, boolean isDigest, String signatureHex, String expectedAddress) {
+        if (payload == null || signatureHex == null || expectedAddress == null) {
             log.warn("❌ Signature verification failed: null parameter");
             return false;
         }
@@ -144,8 +157,10 @@ public class EthereumSignatureVerifier {
                 return false;
             }
 
-            BigInteger publicKey = Sign.signedPrefixedMessageToKey(
-                message.getBytes(StandardCharsets.UTF_8), new Sign.SignatureData((byte) v, r, s));
+            Sign.SignatureData signatureData = new Sign.SignatureData((byte) v, r, s);
+            BigInteger publicKey = isDigest
+                ? Sign.signedMessageHashToKey(payload, signatureData)
+                : Sign.signedPrefixedMessageToKey(payload, signatureData);
             String recoveredAddress = Keys.getAddress(publicKey);
             
             // Compare addresses (case-insensitive)

@@ -16,6 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.queue;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+
 /**
  * Public accessors for effective proposal queue runtime policy.
  */
@@ -34,5 +36,11 @@ public final class ProposalQueuePolicy {
 
     public static boolean isValidatorHostedBinaryUploadEnabled() {
         return ProposalQueueTuning.current().validatorHostedBinaryUploadEnabled();
+    }
+
+    /** Writes and deletes need a signed envelope: {@code admission.envelope} is required or the mode is chain-backed. */
+    public static boolean envelopeRequired() {
+        return BlockchainConfig.getInstance().getMode().isChainBacked()
+            || ProposalQueueTuning.current().envelopeRequired();
     }
 }
