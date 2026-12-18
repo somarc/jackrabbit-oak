@@ -47,4 +47,26 @@ public class WalletPathUtilTest {
         assertNotNull(WalletPathUtil.validateOrganization("bad name"));
     }
 
+    @Test
+    public void testValidateContentType() {
+        assertNull(WalletPathUtil.validateContentType("page"));
+        assertNull(WalletPathUtil.validateContentType("supply-chain_2"));
+        assertNotNull(WalletPathUtil.validateContentType(null));
+        assertNotNull(WalletPathUtil.validateContentType(""));
+        assertNotNull(WalletPathUtil.validateContentType(".."));
+        assertNotNull(WalletPathUtil.validateContentType("../../escape"));
+        assertNotNull(WalletPathUtil.validateContentType("a/b"));
+        assertNotNull(WalletPathUtil.validateContentType("x".repeat(65)));
+    }
+
+    @Test
+    public void testValidateContentPath() {
+        String root = WalletPathUtil.getShardRoot(WALLET);
+        assertNull(WalletPathUtil.validateContentPath(root));
+        assertNull(WalletPathUtil.validateContentPath(root + "/content/page-1..2"));
+        assertNotNull(WalletPathUtil.validateContentPath(root + "/.."));
+        assertNotNull(WalletPathUtil.validateContentPath(root + "/content/../../escape"));
+        assertNotNull(WalletPathUtil.validateContentPath(root + "/./content"));
+    }
+
 }

@@ -593,6 +593,31 @@ public class WriteProposalHandlerTest {
     }
 
     @Test
+    public void legacyWriteRefusesAContentTypeThatIsNotOnePathSegment() throws Exception {
+        for (String contentType : new String[] {"../../escape", "a/b", "..", "page:x", "x".repeat(65)}) {
+            ServerContext context = registeredContext();
+            ProposalQueueManagerOptimized queueManager = mock(ProposalQueueManagerOptimized.class);
+            context.proposalQueueManager = queueManager;
+            WriteProposalHandler handler = new WriteProposalHandler(context);
+            HttpServletRequest request = request();
+            when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
+            when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
+            when(request.getParameter("ethereumTxHash")).thenReturn(VALID_TX_HASH);
+            when(request.getParameter("contentType")).thenReturn(contentType);
+            StringWriter body = new StringWriter();
+            HttpServletResponse response = responseWithBody(body);
+
+            handler.handleProposeWrite(request, response);
+
+            verify(response).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            assertTrue(contentType, body.toString().contains("\"code\":\"invalid_content_type\""));
+            verify(queueManager, never()).queueProposal(anyString(), anyString(), anyString(), anyString(),
+                anyString(), anyString(), anyString(), nullable(String.class), anyString());
+            assertEquals(1L, context.apiRejectedRequests.get());
+        }
+    }
+
+    @Test
     public void aMalformedFormOrMultipartBodyIsAGoverned400() throws Exception {
         ServerContext context = registeredContext();
         HttpServletRequest form = request();

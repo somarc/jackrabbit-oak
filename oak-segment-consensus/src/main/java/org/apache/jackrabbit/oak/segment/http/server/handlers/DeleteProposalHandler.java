@@ -77,6 +77,13 @@ public class DeleteProposalHandler {
                 ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "Missing contentPath parameter");
                 return;
             }
+            String contentPathError = WalletPathUtil.validateContentPath(contentPath);
+            if (contentPathError != null) {
+                context.apiRejectedRequests.incrementAndGet();
+                ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "invalid_content_path",
+                    contentPathError);
+                return;
+            }
 
             if (!EthereumSignatureVerifier.isFullVerificationAvailable()) {
                 context.apiRejectedRequests.incrementAndGet();
