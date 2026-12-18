@@ -24,6 +24,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.jackrabbit.oak.segment.http.server.util.ApiErrorUtil;
 import java.io.IOException;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -167,7 +168,7 @@ public class RateLimiter {
             String walletAddress = getWalletAddress(request);
             if (walletAddress != null) {
                 TokenBucket walletBucket = walletWriteBuckets.computeIfAbsent(walletAddress,
-                    k -> new TokenBucket(writeRps, writeRps * 2));
+                    k -> new TokenBucket(writeRps, writeBurst()));
                 
                 if (!walletBucket.tryConsume()) {
                     throttledRequests.incrementAndGet();
@@ -298,6 +299,23 @@ public class RateLimiter {
             clientBuckets.size(),
             walletWriteBuckets.size()
         );
+    }
+
+    /** The limits this instance enforces, as built at startup (not re-read from configuration). */
+    public Map<String, Object> enforcedSettings() {
+        Map<String, Object> settings = new LinkedHashMap<>();
+        settings.put("enabled", enabled);
+        settings.put("requestsPerSecond", requestsPerSecond);
+        settings.put("burstSize", burstSize);
+        settings.put("globalRps", globalRps);
+        settings.put("globalBurst", globalBucket.getCapacity());
+        settings.put("writeRps", writeRps);
+        settings.put("writeBurst", writeBurst());
+        return settings;
+    }
+
+    private int writeBurst() {
+        return writeRps * 2;
     }
     
     /**

@@ -459,11 +459,12 @@ public class AeronConsensusEngine implements ClusteredService {
             scheduleGenesisBootstrapIfMissing("initial leader");
         }
         
-        // The internal ingress client is created lazily on the first write.
+        // Connect the internal ingress client now, on its owner thread, so the first durability ack finds it bound.
+        // Until the cluster accepts the session the owner keeps retrying, as it does after a lost connection.
         if (aeronDirectoryName != null && !aeronDirectoryName.isEmpty()
                 && selfUrl != null && !selfUrl.isEmpty()) {
-            log.info("✈️  Internal AeronCluster client will be created on first write (Aeron directory: {})",
-                aeronDirectoryName);
+            internalIngressClientManager.ensureAvailable("service start", 0L);
+            log.info("✈️  Internal AeronCluster client connecting (Aeron directory: {})", aeronDirectoryName);
         } else {
             log.warn("Aeron directory name or node URLs not set - cannot create internal cluster client");
         }
@@ -587,8 +588,7 @@ public class AeronConsensusEngine implements ClusteredService {
     }
 
     /**
-     * Create internal AeronCluster client lazily (on first write attempt).
-     * This avoids timeout issues during cluster startup.
+     * Waits briefly for the internal AeronCluster client, which connects at service start and reconnects on loss.
      */
     private boolean ensureInternalClusterClient() {
         if (internalIngressClientManager.ensureAvailable("request ingress", INGRESS_CLIENT_REQUEST_WAIT_MS)) {
@@ -907,7 +907,8 @@ public class AeronConsensusEngine implements ClusteredService {
 
         // Term is not changed here: it comes from onNewLeadershipTermEvent, in log order.
 
-        leaderTracker.recordChange(new LeadershipChange(
+        // Before the first log entry cluster.time() is 0: the tracker holds the change until cluster time is known.
+        leaderTracker.recordRoleChange(new LeadershipChange(
             timestamp,
             clusterTime,
             newRole,
@@ -1138,6 +1139,7 @@ public class AeronConsensusEngine implements ClusteredService {
             getCurrentEthereumEpoch()
         );
         state.put("appVersion", logAppVersion);
+        state.put("termSource", getTermSource());
         return state;
     }
 
@@ -1203,6 +1205,11 @@ public class AeronConsensusEngine implements ClusteredService {
      */
     public int getCurrentTerm() {
         return currentTerm;
+    }
+
+    /** {@code aeron-log} once a term event (or a snapshot carrying the term) has been applied, else {@code unknown}. */
+    public String getTermSource() {
+        return leadershipTermKnown ? "aeron-log" : "unknown";
     }
 
     /** Term stamped on proposals sent through ingress; null (accepted as missing) until a term is known. */
@@ -1616,6 +1623,7 @@ public class AeronConsensusEngine implements ClusteredService {
     private void publishPosition(long logPosition, long clusterTime) {
         publishedLogPosition = logPosition;
         publishedClusterTime = clusterTime;
+        leaderTracker.onClusterTime(clusterTime);
     }
 
 }

@@ -16,6 +16,9 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.aeron.Publication;
 import io.aeron.cluster.client.AeronCluster;
 import io.aeron.cluster.codecs.CloseReason;
@@ -23,6 +26,7 @@ import org.agrona.DirectBuffer;
 import org.agrona.concurrent.IdleStrategy;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -347,6 +351,45 @@ public class AeronInternalIngressClientManagerTest {
         } finally {
             manager.close();
         }
+    }
+
+    @Test
+    public void connectFailuresLogAtInfoUntilTheFirstBindAndAtWarnAfterIt() throws Exception {
+        AtomicInteger connectCalls = new AtomicInteger();
+        AeronCluster client = mockBoundClient(66L, null, null);
+        ch.qos.logback.classic.Logger logger =
+            (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(AeronInternalIngressClientManager.class);
+        Level previousLevel = logger.getLevel();
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.setLevel(Level.INFO);
+        logger.addAppender(logs);
+        AeronInternalIngressClientManager manager = newManager(connectCalls, () -> {
+            if (connectCalls.get() == 3) {
+                return client;
+            }
+            throw new IllegalStateException("no leader yet");
+        }, 1000L, 1000L);
+        try {
+            assertTrue(manager.ensureAvailable("service start", 1000L));
+            assertEquals(3, connectCalls.get());
+            assertEquals(2, failures(logs, Level.INFO));
+            assertEquals(0, failures(logs, Level.WARN));
+
+            manager.requestRebind("lost connection");
+
+            assertTrue(waitUntil(() -> failures(logs, Level.WARN) > 0, 1000L));
+        } finally {
+            manager.close();
+            logger.detachAppender(logs);
+            logger.setLevel(previousLevel);
+        }
+    }
+
+    private static long failures(ListAppender<ILoggingEvent> logs, Level level) {
+        return logs.list.stream()
+            .filter(event -> event.getLevel() == level && event.getFormattedMessage().contains("no leader yet"))
+            .count();
     }
 
     private static void assertOfferResultRebinds(long offerResult,

@@ -126,6 +126,21 @@ public class RequestRouterTest {
     }
 
     @Test
+    public void testRouterPublishesTheRateLimitsItEnforces() throws Exception {
+        withRoutingProperties(false, () -> {
+            config.set(RateLimiterTuningConfig.class, "requests.per.second", 7);
+            ServerContext context = newContext();
+            try (RequestRouter router = new RequestRouter(context)) {
+                Map<String, Object> enforced = context.rateLimitStatus.get();
+                assertEquals(false, enforced.get("enabled"));
+                assertEquals(7, enforced.get("requestsPerSecond"));
+                assertEquals(RateLimiter.DEFAULT_BURST_SIZE, enforced.get("burstSize"));
+                assertEquals(RateLimiter.DEFAULT_WRITE_RPS, enforced.get("writeRps"));
+            }
+        });
+    }
+
+    @Test
     public void testCloseShutsDownOwnedServices() throws Exception {
         withRoutingProperties(true, () -> {
             Path storeDirectory = Files.createTempDirectory("router-close-owned-services");

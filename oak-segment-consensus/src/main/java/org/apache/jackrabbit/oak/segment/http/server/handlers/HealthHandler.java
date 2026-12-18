@@ -20,6 +20,7 @@ import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.CrashHandler;
+import org.apache.jackrabbit.oak.segment.consensus.eth.BeaconChainClient;
 import org.apache.jackrabbit.oak.segment.consensus.mount.RemoteMountStatus;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
@@ -40,6 +41,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -243,7 +245,24 @@ public class HealthHandler {
         payload.put("mediaDriver", buildMediaDriverPayload());
         payload.put("metrics", buildMetricsPayload());
         payload.put("sharding", buildShardingPayload());
+        Supplier<Map<String, Object>> rateLimit = context != null ? context.rateLimitStatus : null;
+        payload.put("rateLimit", rateLimit != null ? rateLimit.get() : null);
+        BeaconChainClient beacon = liveBeaconClient();
+        payload.put("beacon", beacon != null ? beacon.getHealthStatus() : null);
         return payload;
+    }
+
+    /** The process-owned Beacon client: the proposal queue's, which reuses the Aeron engine's when there is one. */
+    private BeaconChainClient liveBeaconClient() {
+        if (context == null) {
+            return null;
+        }
+        BeaconChainClient beacon = context.proposalQueueManager != null
+            ? context.proposalQueueManager.getBeaconClient() : null;
+        if (beacon == null && context.aeronConsensusEngine != null) {
+            beacon = context.aeronConsensusEngine.getBeaconClient();
+        }
+        return beacon;
     }
 
     private Map<String, Object> buildOpsStorageData() {

@@ -263,6 +263,72 @@ public class AeronConsensusEngineTest {
     }
 
     @Test
+    public void roleChangeBeforeTheFirstLogEntryIsRecordedWithTheFirstKnownClusterTime() throws Exception {
+        AeronConsensusEngine engine = createQuietEngine();
+        Cluster cluster = mock(Cluster.class);
+        when(cluster.memberId()).thenReturn(2);
+        when(cluster.time()).thenReturn(0L);
+        installCluster(engine, cluster);
+
+        engine.onRoleChange(Cluster.Role.LEADER);
+
+        assertTrue("no entry without cluster time", engine.getLeadershipHistory(0).isEmpty());
+
+        engine.onNewLeadershipTermEvent(1L, 64L, 5_000L, 0L, 2, 1, java.util.concurrent.TimeUnit.MILLISECONDS, 1);
+
+        List<LeadershipChange> history = engine.getLeadershipHistory(0);
+        assertEquals(1, history.size());
+        assertEquals(5_000L, history.get(0).clusterTime);
+        assertTrue(history.get(0).timestamp > 0L);
+        assertEquals(Cluster.Role.LEADER, history.get(0).newRole);
+        assertEquals(2, history.get(0).memberId);
+    }
+
+    @Test
+    public void termSourceIsUnknownUntilATermEventIsApplied() throws Exception {
+        AeronConsensusEngine engine = createQuietEngine();
+        Cluster cluster = mock(Cluster.class);
+        when(cluster.role()).thenReturn(Cluster.Role.FOLLOWER);
+        installCluster(engine, cluster);
+
+        assertEquals("unknown", engine.getTermSource());
+        assertEquals("unknown", engine.getNativeClusterState().get("termSource"));
+
+        applyTermEvent(engine, 2);
+
+        assertEquals("aeron-log", engine.getTermSource());
+        assertEquals("aeron-log", engine.getNativeClusterState().get("termSource"));
+        assertEquals(2, engine.getCurrentTerm());
+    }
+
+    @Test
+    public void onStartConnectsTheInternalIngressClientBeforeAnyWrite() throws Exception {
+        Cluster cluster = mock(Cluster.class, RETURNS_DEEP_STUBS);
+        when(cluster.role()).thenReturn(Cluster.Role.FOLLOWER);
+        when(cluster.idleStrategy()).thenReturn(mock(IdleStrategy.class));
+        AeronConsensusEngine engine = createEngine(mock(FileStore.class, RETURNS_DEEP_STUBS), new SnapshotService(),
+            new AeronBackgroundCoordinator(new RecordingTaskScheduler(), 2000L, 3000L, 5000L), new MemoryNodeStore());
+        io.aeron.cluster.client.AeronCluster client = mock(io.aeron.cluster.client.AeronCluster.class);
+        when(client.isClosed()).thenReturn(false);
+        when(client.sendKeepAlive()).thenReturn(true);
+        when(client.clusterSessionId()).thenReturn(42L);
+        AeronInternalClusterClientConnector connector = mock(AeronInternalClusterClientConnector.class);
+        when(connector.connectOnce(any(), any(), any(), any()))
+            .thenReturn(AeronInternalClusterClientConnector.ConnectAttemptResult.success(client));
+        setField(engine, "internalClusterClientConnector", connector);
+        engine.setAeronDirectoryName(storeDirectory.getAbsolutePath() + "/aeron-test");
+        try {
+            engine.onStart(cluster, null);
+
+            assertTrue(waitUntil(() -> ingressManager(engine).isHealthy(), 1500L));
+            assertEquals(42L, boundSessionId(engine));
+            verify(client, never()).offer(any(), anyInt(), anyInt());
+        } finally {
+            ingressManager(engine).close();
+        }
+    }
+
+    @Test
     public void timerEventOnlyPublishesTheLogPosition() throws Exception {
         AeronConsensusEngine engine = createEngine();
         Cluster cluster = mock(Cluster.class);

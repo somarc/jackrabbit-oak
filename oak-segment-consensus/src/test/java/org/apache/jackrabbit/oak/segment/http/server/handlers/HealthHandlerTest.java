@@ -20,6 +20,7 @@ import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.CrashHandler;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.MediaDriverHealthMonitor;
+import org.apache.jackrabbit.oak.segment.consensus.eth.BeaconChainClient;
 import org.apache.jackrabbit.oak.segment.consensus.federation.FederationCoordinator;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcConfig;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcMonitor;
@@ -27,8 +28,10 @@ import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcScheduler;
 import org.apache.jackrabbit.oak.segment.consensus.leader.ValidatorRole;
 import org.apache.jackrabbit.oak.segment.consensus.mount.RemoteMountStatus;
 import org.apache.jackrabbit.oak.segment.consensus.mount.RemoteMounts;
+import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueManagerOptimized;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
+import org.apache.jackrabbit.oak.segment.http.server.RateLimiter;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.model.ClientRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.model.ValidatorRegistration;
@@ -44,6 +47,7 @@ import java.io.StringWriter;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -564,6 +568,31 @@ public class HealthHandlerTest {
         assertTrue(json.contains("\"aeron\":"));
         assertTrue(json.contains("\"mediaDriver\":"));
         assertTrue(json.contains("\"metrics\":"));
+    }
+
+    @Test
+    public void testOpsRuntimeSnapshotReportsEnforcedRateLimitsAndBeaconEpochSource() throws Exception {
+        ServerContext context = newContext(Files.createTempDirectory("health-ops-runtime-limits"));
+        RateLimiter limiter = new RateLimiter(false, 7, 14, 70, 3);
+        context.rateLimitStatus = limiter::enforcedSettings;
+        BeaconChainClient beacon = mock(BeaconChainClient.class);
+        Map<String, Object> beaconHealth = new LinkedHashMap<>();
+        beaconHealth.put("epochSource", "local-clock");
+        beaconHealth.put("externalNetworkPolling", false);
+        when(beacon.getHealthStatus()).thenReturn(beaconHealth);
+        ProposalQueueManagerOptimized queue = mock(ProposalQueueManagerOptimized.class);
+        when(queue.getBeaconClient()).thenReturn(beacon);
+        context.proposalQueueManager = queue;
+        try {
+            StringWriter body = new StringWriter();
+            newHandler(context).handleGetOpsRuntimeSnapshot(responseWithBody(body));
+
+            String json = body.toString();
+            assertTrue(json, json.contains("\"rateLimit\":{\"enabled\":false,\"requestsPerSecond\":7,\"burstSize\":14"));
+            assertTrue(json, json.contains("\"beacon\":{\"epochSource\":\"local-clock\",\"externalNetworkPolling\":false}"));
+        } finally {
+            limiter.shutdown();
+        }
     }
 
     @Test

@@ -98,6 +98,8 @@ final class AeronInternalIngressClientManager implements AutoCloseable {
     private volatile long lastKeepAliveAtMs;
     private volatile boolean closed;
     private volatile boolean clientOpen;
+    /** Until the first bind, connect failures are expected (the client connects while the cluster elects). */
+    private volatile boolean everBound;
 
     /** Accessed only on the owner (executor) thread. */
     private AeronCluster client;
@@ -505,6 +507,7 @@ final class AeronInternalIngressClientManager implements AutoCloseable {
 
         client = boundClient;
         clientOpen = true;
+        everBound = true;
         long sessionId = boundClient.clusterSessionId();
         synchronized (monitor) {
             clusterSessionId = sessionId;
@@ -536,7 +539,11 @@ final class AeronInternalIngressClientManager implements AutoCloseable {
             reconnectInProgress = false;
             notifyWaiters();
         }
-        log.warn("⚠️  Internal ingress client connect failed: {}", reason);
+        if (everBound) {
+            log.warn("⚠️  Internal ingress client connect failed: {}", reason);
+        } else {
+            log.info("Internal ingress client not connected yet, retrying: {}", reason);
+        }
     }
 
     private void ensureServiceLoop() {

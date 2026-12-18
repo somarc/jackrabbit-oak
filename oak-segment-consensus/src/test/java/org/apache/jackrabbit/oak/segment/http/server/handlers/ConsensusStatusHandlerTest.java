@@ -64,6 +64,7 @@ public class ConsensusStatusHandlerTest {
         when(engine.getReachableValidatorCount()).thenReturn(3);
         when(engine.getAllFollowers()).thenReturn(Arrays.asList("http://validator-2:8090"));
         when(engine.getCurrentEthereumEpoch()).thenReturn(1024);
+        when(engine.getTermSource()).thenReturn("unknown");
 
         new ConsensusStatusHandler(newContext(engine)).handleGetConsensusStatus(response);
 
@@ -73,6 +74,7 @@ public class ConsensusStatusHandlerTest {
         assertTrue(json.contains("\"currentRole\":\"FOLLOWER\""));
         assertTrue(json.contains("\"isLeader\":false"));
         assertTrue(json.contains("\"currentEpoch\":12"));
+        assertTrue(json.contains("\"termSource\":\"unknown\""));
         assertFalse(json.contains("\"currentLeader\""));
     }
 
@@ -85,6 +87,7 @@ public class ConsensusStatusHandlerTest {
         when(engine.isLeader()).thenReturn(false);
         when(engine.getCurrentLeader()).thenReturn("http://validator-1:8090");
         when(engine.getCurrentTerm()).thenReturn(9);
+        when(engine.getTermSource()).thenReturn("aeron-log");
 
         new ConsensusStatusHandler(newContext(engine)).handleGetConsensusLeader(response);
 
@@ -94,6 +97,7 @@ public class ConsensusStatusHandlerTest {
         assertTrue(json.contains("\"currentLeader\":\"http://validator-1:8090\""));
         assertTrue(json.contains("\"leaderKnown\":true"));
         assertTrue(json.contains("\"currentTerm\":9"));
+        assertTrue(json.contains("\"termSource\":\"aeron-log\""));
     }
 
     @Test

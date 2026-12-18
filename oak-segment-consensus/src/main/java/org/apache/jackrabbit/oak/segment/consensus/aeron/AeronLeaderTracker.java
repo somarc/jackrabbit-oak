@@ -30,6 +30,8 @@ public class AeronLeaderTracker {
 
     private final LeaderDiscoveryService leaderDiscoveryService;
     private final List<LeadershipChange> leadershipHistory = new CopyOnWriteArrayList<>();
+    /** Role changes seen before Aeron cluster time existed; touched only on the clustered service thread. */
+    private final List<LeadershipChange> awaitingClusterTime = new ArrayList<>();
 
     public AeronLeaderTracker(LeaderDiscoveryService leaderDiscoveryService) {
         this.leaderDiscoveryService = leaderDiscoveryService;
@@ -52,6 +54,31 @@ public class AeronLeaderTracker {
         if (leadershipHistory.size() > MAX_HISTORY_ENTRIES) {
             leadershipHistory.remove(0);
         }
+    }
+
+    /**
+     * Records a role change observed on the clustered service thread. A change seen before any log entry carries
+     * no cluster time yet, so it is held and recorded by {@link #onClusterTime} with the first known cluster time.
+     */
+    public void recordRoleChange(LeadershipChange change) {
+        if (change.clusterTime <= 0L) {
+            awaitingClusterTime.add(change);
+            return;
+        }
+        onClusterTime(change.clusterTime);
+        recordChange(change);
+    }
+
+    /** Called on the clustered service thread with each published cluster time. */
+    public void onClusterTime(long clusterTime) {
+        if (clusterTime <= 0L || awaitingClusterTime.isEmpty()) {
+            return;
+        }
+        for (LeadershipChange held : awaitingClusterTime) {
+            recordChange(new LeadershipChange(held.timestamp, clusterTime, held.newRole, held.previousRole,
+                held.term, held.memberId, held.memberUrl));
+        }
+        awaitingClusterTime.clear();
     }
 
     public List<LeadershipChange> getLeadershipHistory(int limit) {
