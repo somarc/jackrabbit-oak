@@ -36,7 +36,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import org.apache.jackrabbit.oak.cache.api.CacheBuilder;
 import org.apache.jackrabbit.oak.spi.blob.data.DataRecord;
 import org.apache.jackrabbit.oak.plugins.blob.BlobGCMBean;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
@@ -83,7 +82,7 @@ public class SegmentNodeStoreServiceTest {
         Set<String> names = Arrays.stream(context.getServices(FeatureToggle.class, null))
                 .map(FeatureToggle::getName)
                 .collect(Collectors.toSet());
-        assertEquals(Set.of(SegmentCache.FT_OAK_12214, CacheBuilder.FT_OAK_12290), names);
+        assertEquals(Set.of(SegmentCache.FT_OAK_12214, SegmentCacheMaintenance.FT_OAK_12290), names);
     }
 
     /**

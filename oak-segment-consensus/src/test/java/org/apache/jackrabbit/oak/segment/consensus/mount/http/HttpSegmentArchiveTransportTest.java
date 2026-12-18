@@ -16,7 +16,6 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.mount.http;
 
-import org.apache.jackrabbit.oak.commons.Buffer;
 import org.apache.jackrabbit.oak.segment.consensus.mount.MountReadFailures;
 import org.apache.jackrabbit.oak.segment.spi.monitor.IOMonitorAdapter;
 import org.apache.jackrabbit.oak.segment.spi.persistence.SegmentArchiveReader;
@@ -24,6 +23,7 @@ import org.apache.jackrabbit.oak.segment.spi.persistence.SegmentArchiveWriter;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -55,7 +55,7 @@ public class HttpSegmentArchiveTransportTest {
             pool
         );
 
-        Buffer buffer = reader.readSegment(uuid.getMostSignificantBits(), uuid.getLeastSignificantBits());
+        ByteBuffer buffer = reader.readSegment(uuid.getMostSignificantBits(), uuid.getLeastSignificantBits());
         byte[] actual = new byte[expected.length];
         buffer.get(actual);
 
@@ -131,7 +131,7 @@ public class HttpSegmentArchiveTransportTest {
             pool
         );
 
-        Buffer target = Buffer.allocate(8);
+        ByteBuffer target = ByteBuffer.allocate(8);
         reader.doReadSegmentToBuffer("000123." + uuid, target);
         byte[] actual = new byte[3];
         target.get(actual);
@@ -154,7 +154,7 @@ public class HttpSegmentArchiveTransportTest {
             pool
         );
 
-        Buffer target = Buffer.allocate(8);
+        ByteBuffer target = ByteBuffer.allocate(8);
         reader.doReadSegmentToBuffer(uuid, target);
         byte[] actual = new byte[3];
         target.get(actual);
@@ -176,7 +176,7 @@ public class HttpSegmentArchiveTransportTest {
         );
 
         try {
-            reader.doReadSegmentToBuffer(UUID.randomUUID().toString(), Buffer.allocate(8));
+            reader.doReadSegmentToBuffer(UUID.randomUUID().toString(), ByteBuffer.allocate(8));
             fail("Expected IOException");
         } catch (IOException e) {
             assertTrue(e.getMessage().contains("Failed to fetch segment via HTTP/2"));

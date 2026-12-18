@@ -16,7 +16,6 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.mount.http;
 
-import org.apache.jackrabbit.oak.commons.Buffer;
 import org.apache.jackrabbit.oak.segment.consensus.mount.MountReadFailures;
 import org.apache.jackrabbit.oak.segment.remote.AbstractRemoteSegmentArchiveReader;
 import org.apache.jackrabbit.oak.segment.spi.monitor.IOMonitor;
@@ -25,6 +24,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.UUID;
 
@@ -69,7 +69,7 @@ public class HttpSegmentArchiveReader extends AbstractRemoteSegmentArchiveReader
     }
 
     @Override
-    public Buffer readSegment(long msb, long lsb) throws IOException {
+    public ByteBuffer readSegment(long msb, long lsb) throws IOException {
         UUID uuid = new UUID(msb, lsb);
         String segmentUrl = baseUrl + "/segments/" + uuid.toString();
         log.debug("Fetching segment via HTTP/2: {}", segmentUrl);
@@ -77,7 +77,7 @@ public class HttpSegmentArchiveReader extends AbstractRemoteSegmentArchiveReader
         try {
             byte[] segmentData = http2ClientPool.get(segmentUrl);
             log.debug("Fetched segment {} ({} bytes) via HTTP/2", uuid, segmentData.length);
-            return Buffer.wrap(segmentData);
+            return ByteBuffer.wrap(segmentData);
         } catch (Exception e) {
             if (e.getMessage() != null && e.getMessage().contains("404")) {
                 log.debug("Segment {} not found", uuid);
@@ -115,7 +115,7 @@ public class HttpSegmentArchiveReader extends AbstractRemoteSegmentArchiveReader
     }
 
     @Override
-    protected void doReadSegmentToBuffer(String segmentFileName, Buffer buffer) throws IOException {
+    protected void doReadSegmentToBuffer(String segmentFileName, ByteBuffer buffer) throws IOException {
         // AbstractRemoteSegmentArchiveReader passes names like
         // "position.uuid"; only the UUID portion is part of the HTTP contract.
         String uuidPart = segmentFileName;
@@ -142,7 +142,7 @@ public class HttpSegmentArchiveReader extends AbstractRemoteSegmentArchiveReader
     }
 
     @Override
-    protected Buffer doReadDataFile(String extension) throws IOException {
+    protected ByteBuffer doReadDataFile(String extension) throws IOException {
         // The remote endpoint does not currently expose archive sidecar files.
         // Returning null lets the base class fall back to its on-demand logic.
         log.debug("POC mode: No archive metadata file for extension {}", extension);
