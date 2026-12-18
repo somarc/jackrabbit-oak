@@ -70,6 +70,21 @@ public class StartupPreflightCoordinatorTest {
     }
 
     @Test
+    public void testPrepareRefusesABlankPaymentModeFromAConfigFile() throws Exception {
+        Path storeDir = tempFolder.getRoot().toPath().resolve("blank-mode");
+        ValidatorConfiguration blank = ValidatorConfiguration.of(
+            Map.of(BlockchainConfigTuningConfig.class, Map.of("mode", "  ")));
+
+        try {
+            new StartupPreflightCoordinator(BlockchainConfig::getInstance, () -> blank).prepare(storeDir.toString());
+            fail("Expected IllegalStateException");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("The payment mode is not configured"));
+        }
+        assertFalse(Files.exists(storeDir));
+    }
+
+    @Test
     public void testPrepareRefusesAStoreCreatedInAnotherMode() throws Exception {
         Path storeDir = tempFolder.newFolder("mock-store").toPath();
         PaymentModeBinding.bind(storeDir, BlockchainConfig.Mode.MOCK);

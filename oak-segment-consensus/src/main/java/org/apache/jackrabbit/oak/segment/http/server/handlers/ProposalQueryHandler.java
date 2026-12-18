@@ -157,6 +157,7 @@ public class ProposalQueryHandler {
         payload.put("path", applied.path());
         payload.put("durabilityState", durabilityState(decision));
         payload.put("durableHead", decision != null ? decision.durableHead : null);
+        payload.put("settlement", BlockchainConfig.getInstance().getMode().settlement());
         payload.put("error", null);
         return payload;
     }
@@ -182,6 +183,7 @@ public class ProposalQueryHandler {
             payload.put("durableHead", decision.durableHead);
         }
         payload.put("answeredFrom", "replicated-state");
+        payload.put("settlement", BlockchainConfig.getInstance().getMode().settlement());
         return payload;
     }
 

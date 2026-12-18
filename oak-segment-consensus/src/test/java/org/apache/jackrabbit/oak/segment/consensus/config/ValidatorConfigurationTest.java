@@ -104,6 +104,7 @@ public class ValidatorConfigurationTest {
         ValidatorConfiguration.Attribute token = attribute(loaded.pidOf(TokenAuthTuningConfig.class), "auth.token");
         assertEquals(ValidatorConfiguration.Source.SECRET, token.source());
         assertTrue(token.sensitive());
+        assertTrue(ValidatorConfiguration.isSensitive("rpc.url"));
         assertNull(loaded.pidOf(RevisionGcTuningConfig.class).file());
     }
 

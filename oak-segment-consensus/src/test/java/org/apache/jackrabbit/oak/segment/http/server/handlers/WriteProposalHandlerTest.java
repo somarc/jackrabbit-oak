@@ -681,6 +681,31 @@ public class WriteProposalHandlerTest {
     }
 
     @Test
+    public void anEmptyMessageIsRejectedInsteadOfReplacedWithTextNobodySigned() throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
+        BlockchainConfig.reset();
+        ServerContext context = registeredContext();
+        context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
+        WriteProposalHandler handler = new WriteProposalHandler(context);
+        for (String message : new String[] {null, ""}) {
+            HttpServletRequest request = request();
+            when(request.getParameter("walletAddress")).thenReturn(VALID_WALLET);
+            when(request.getParameter("signature")).thenReturn(VALID_SIGNATURE);
+            when(request.getParameter("message")).thenReturn(message);
+            when(request.getParameter("ethereumTxHash")).thenReturn(VALID_TX_HASH);
+            StringWriter body = new StringWriter();
+            HttpServletResponse response = responseWithBody(body);
+
+            handler.handleProposeWrite(request, response);
+
+            verify(response).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            assertTrue(body.toString(), body.toString().contains("message_required"));
+        }
+        verify(context.proposalQueueManager, never()).queueProposal(
+            anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), nullable(String.class), anyString());
+    }
+
+    @Test
     public void testHandleProposeWriteRejectsWalletMismatchForExplicitClientId() throws Exception {
         ServerContext context = readyContext();
         context.registeredClients.put("client-1", new ClientRegistration("client-1", "http://author", "0x2222222222222222222222222222222222222222"));

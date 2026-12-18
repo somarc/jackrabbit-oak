@@ -105,12 +105,14 @@ public class BlockchainConfig {
         }
 
         /**
-         * Parses a configured mode. An unset (null or blank) value means {@link #MOCK}; any other unknown value
-         * is rejected so that a typo cannot silently disable chain verification.
+         * Parses a configured mode. A blank or unknown value is rejected so that neither a forgotten nor a
+         * mistyped setting can silently disable chain verification.
          */
         public static Mode fromString(String str) {
             if (str == null || str.trim().isEmpty()) {
-                return MOCK;
+                throw new IllegalArgumentException("The blockchain mode is blank (mode of "
+                    + ValidatorConfiguration.pid(BlockchainConfigTuningConfig.class) + "); allowed values: "
+                    + allowedValues());
             }
             String lower = str.toLowerCase(Locale.ROOT).trim();
             for (Mode mode : values()) {

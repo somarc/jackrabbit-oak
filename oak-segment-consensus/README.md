@@ -260,7 +260,7 @@ The main settings, by PID (`…` is `org.apache.jackrabbit.oak.segment.`):
 | | `force.timeout.seconds` | `0` (no forced compaction) | How long Oak may block writers to finish a compaction that cannot catch up with concurrent commits. Keep it at `0` or a few seconds: replicated writes apply on Aeron's service thread and wait for the store. |
 | | `estimation.size.delta.bytes`, `memory.threshold.percent` | `1073741824`, `15` | Oak's guards: a run compacts only when the store grew by more than the delta since the last full GC (`0` always compacts), and stops when free heap drops below the threshold (`0` turns the check off). |
 | `…consensus.config.BlockchainConfigTuningConfig` | `mode` | none: must be set | `mock` simulates payments; every other check is the same as in the chain-backed modes. `local` (chain id 31337, epochs from the local clock) and `sepolia` (chain id 11155111) verify payments on chain and need the RPC URL and contract address. `mainnet` (chain id 1) is rejected in this version. Any other value, or none, fails startup. The first start records the mode and chain id in `<store>/payment-mode.properties`; a later start in another mode fails. Checked before the store, HTTP or Aeron start. |
-| | `rpc.url` | none | Absolute `http(s)`/`ws(s)` URL with a host. At bridge start `eth_chainId` must equal the mode's chain id; a mismatch or an unreachable endpoint fails startup. |
+| | `rpc.url` | none | Absolute `http(s)`/`ws(s)` URL with a host. At bridge start `eth_chainId` must equal the mode's chain id; a mismatch or an unreachable endpoint fails startup. Reported only as set or unset: provider URLs carry API keys. |
 | | `contract.address` | example address | Deployed Oak payment contract. The zero and example addresses are rejected; the address must hold code. Only logs emitted by this address are accepted. Ignored in `mock`, whose simulated payments name the zero address; every payment response and `/v1/blockchain/config` carry `"settlement": "simulated"` in mock and `"chain"` otherwise. |
 | | `contract.codehash` | none | keccak256 of the contract's deployed code (`eth_getCode`). A mismatch fails startup. Optional for `local` and `sepolia` (a warning prints the observed hash); required for `mainnet`. |
 | `…consensus.queue.ProposalQueueTuningConfig` | `required.confirmations` | `0` (mode default) | Payment confirmations, counted against the latest block. `0` uses the mode default: `local` 1, `sepolia` 3; `mainnet` counts only blocks at or below the `finalized` tag. |
@@ -446,7 +446,7 @@ A member whose settings differ refuses writes (`503 charter_mismatch`).
 | `mode` | `mock`, `local`, `sepolia` or `mainnet`; empty means the payment mode |
 | `chain.id` | `-1` means the mode's: 0, 31337, 11155111, 1 (sepolia and mainnet are enforced) |
 | `registry` | the EnterpriseRegistry address, or `static` (mock and local only) |
-| `rpc.url` | RPC endpoint for the registry; empty means the payment `rpc.url` |
+| `rpc.url` | RPC endpoint for the registry; empty means the payment `rpc.url`. Reported only as set or unset |
 | `registry.codehash` | keccak256 of the registry's runtime code; required on mainnet |
 | `directory.file` | static directory JSON (`directoryEpoch`, `entries`) for a `static` registry |
 | `poll.ms` | how often the directory is checked (default 10000) |

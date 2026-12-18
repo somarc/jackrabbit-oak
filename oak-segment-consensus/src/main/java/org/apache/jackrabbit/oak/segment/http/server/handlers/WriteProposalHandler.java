@@ -262,9 +262,11 @@ public class WriteProposalHandler {
             long binaryLength = binaryPart != null ? binaryPart.getSize() : binaryBytes != null ? binaryBytes.length : 0;
             boolean hasBinaryPayload = binaryLength > 0;
 
-            // Default values for optional parameters
+            // The signature covers the message as submitted, so the validator never supplies one.
             if (message == null || message.isEmpty()) {
-                message = "Test content at " + System.currentTimeMillis();
+                reject(response, HttpServletResponse.SC_BAD_REQUEST, "message_required",
+                    "message is required: sign it and send it exactly as signed.");
+                return;
             }
             if (contentType == null || contentType.isEmpty()) {
                 contentType = "page";
