@@ -109,9 +109,16 @@ public class BlockchainConfigTest {
     }
 
     @Test
-    public void testBlankModeMeansUnsetAndDefaultsToMock() {
-        assertEquals(BlockchainConfig.Mode.MOCK, BlockchainConfig.Mode.fromString(null));
-        assertEquals(BlockchainConfig.Mode.MOCK, BlockchainConfig.Mode.fromString("  "));
+    public void testBlankModeIsRejectedRatherThanMeaningMock() {
+        for (String blank : new String[] {null, "", "  "}) {
+            try {
+                BlockchainConfig.Mode.fromString(blank);
+                fail("A blank mode must not fall back to mock");
+            } catch (IllegalArgumentException e) {
+                assertTrue(e.getMessage(), e.getMessage().contains("blank"));
+                assertTrue(e.getMessage(), e.getMessage().contains("mock, local, sepolia, mainnet"));
+            }
+        }
         assertEquals(BlockchainConfig.Mode.LOCAL, BlockchainConfig.Mode.fromString(" LOCAL "));
     }
 

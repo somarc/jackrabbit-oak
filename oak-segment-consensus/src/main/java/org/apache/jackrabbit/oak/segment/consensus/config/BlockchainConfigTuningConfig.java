@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.consensus.config;
 
 import org.osgi.service.metatype.annotations.AttributeDefinition;
+import org.osgi.service.metatype.annotations.AttributeType;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
@@ -35,8 +36,9 @@ public @interface BlockchainConfigTuningConfig {
         description = "Deployed Oak payment contract. Empty: the mode's example address, which chain-backed modes reject.")
     String contract_address() default "";
 
-    @AttributeDefinition(name = "RPC URL",
-        description = "Absolute http(s) or ws(s) URL; eth_chainId must equal the mode's chain id.")
+    @AttributeDefinition(name = "RPC URL", type = AttributeType.PASSWORD,
+        description = "Absolute http(s) or ws(s) URL; eth_chainId must equal the mode's chain id. Never reported: "
+            + "provider URLs carry API keys.")
     String rpc_url() default "";
 
     @AttributeDefinition(name = "Contract Code Hash",

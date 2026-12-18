@@ -68,11 +68,12 @@ final class StartupPreflightCoordinator {
         return new File(storeDirectory);
     }
 
-    /** The payment mode is never taken from the built-in default: a forgotten setting must not mean mock. */
+    /** The payment mode is never taken from the built-in default or a blank value: neither may mean mock. */
     private static void requireConfiguredMode(ValidatorConfiguration configuration) {
         boolean configured = configuration.pidOf(BlockchainConfigTuningConfig.class).attributes().stream()
             .anyMatch(attribute -> "mode".equals(attribute.id())
-                && attribute.source() != ValidatorConfiguration.Source.DEFAULT);
+                && attribute.source() != ValidatorConfiguration.Source.DEFAULT
+                && attribute.value() != null && !attribute.value().toString().trim().isEmpty());
         if (!configured) {
             throw new IllegalStateException("The payment mode is not configured: set mode of "
                 + ValidatorConfiguration.pid(BlockchainConfigTuningConfig.class) + " to mock, local or sepolia");

@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.consensus.federation;
 
 import org.osgi.service.metatype.annotations.AttributeDefinition;
+import org.osgi.service.metatype.annotations.AttributeType;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
 @ObjectClassDefinition(
@@ -41,7 +42,8 @@ public @interface FederationTuningConfig {
         description = "EnterpriseRegistry address, or static (mock and local only). Empty: static in mock and local mode.")
     String registry() default "";
 
-    @AttributeDefinition(name = "RPC URL", description = "RPC endpoint of the registry. Empty: the payment RPC URL.")
+    @AttributeDefinition(name = "RPC URL", type = AttributeType.PASSWORD,
+        description = "RPC endpoint of the registry. Empty: the payment RPC URL. Never reported.")
     String rpc_url() default "";
 
     @AttributeDefinition(name = "Registry Code Hash",

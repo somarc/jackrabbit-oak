@@ -240,7 +240,7 @@ public class EvmBridgeTest {
     }
 
     @Test
-    public void testMockModeSettlementLookupForRegisteredProposalStillResolves() {
+    public void testMockModeSettlementLookupNeverSimulatesAPayment() {
         bridge.stop();
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         bridge = new SimpleEvmBridge("mock", "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0");
@@ -250,8 +250,12 @@ public class EvmBridgeTest {
         String walletAddress = "0x1234567890123456789012345678901234567890";
         bridge.registerProposalWallet(proposalId, walletAddress);
 
+        assertNull("A read must not simulate the payment the verifier has not made yet",
+                bridge.getSettlementDetailsByProposalId(proposalId));
+
+        PaymentProof verified = bridge.verifyPayment(proposalId);
         PaymentProof details = bridge.getSettlementDetailsByProposalId(proposalId);
-        assertNotNull("Registered proposal should still resolve settlement details in mock mode", details);
+        assertSame(verified, details);
         assertEquals(proposalId, details.getProposalId());
         assertEquals(walletAddress, details.getFromAddress());
     }

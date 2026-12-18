@@ -81,7 +81,7 @@ public final class ValidatorConfiguration {
 
     /** Attributes whose value is never reported or logged. */
     private static final Pattern SENSITIVE = Pattern.compile(
-        "(?i).*(token|password|passphrase|secret|connection\\.string|access\\.key).*|keys");
+        "(?i).*(token|password|passphrase|secret|connection\\.string|access\\.key|rpc\\.url).*|keys");
 
     /**
      * Validator settings once read from {@code -D} options: a prefix ends with a dot. Oak's and Aeron's own

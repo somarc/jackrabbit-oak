@@ -512,6 +512,7 @@ public class ProposalQueryHandlerTest {
         assertTrue(json, json.contains("\"path\":\"" + path + "\""));
         assertTrue(json, json.contains("\"completedAtMs\":" + AppliedProposals.APPLIED_AT));
         assertTrue(json, json.contains("\"durabilityState\":\"ACKED\""));
+        assertTrue(json, json.contains("\"settlement\":\"" + BlockchainConfig.getInstance().getMode().settlement() + "\""));
     }
 
     @Test
@@ -557,6 +558,7 @@ public class ProposalQueryHandlerTest {
         assertTrue(json, json.contains("\"durabilityState\":\"ACKED\""));
         assertTrue(json, json.contains("\"durableHead\":\"head-9\""));
         assertTrue(json, json.contains("\"answeredFrom\":\"replicated-state\""));
+        assertTrue(json, json.contains("\"settlement\":\"" + BlockchainConfig.getInstance().getMode().settlement() + "\""));
     }
 
     @Test

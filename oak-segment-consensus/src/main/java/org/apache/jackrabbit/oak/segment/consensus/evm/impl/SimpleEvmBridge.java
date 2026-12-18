@@ -30,6 +30,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Mock-mode EVM bridge: every queued proposal gets a simulated payment from its registered wallet, kept in memory.
@@ -42,7 +43,7 @@ public class SimpleEvmBridge implements EvmBridge {
     private final String contractAddress;
     private final Map<String, PaymentProof> payments = new ConcurrentHashMap<>();
     private final Map<String, String> proposalToWalletMapping = new ConcurrentHashMap<>(); // proposalId -> walletAddress
-    private long currentBlock = 1000000;
+    private final AtomicLong currentBlock = new AtomicLong(1000000);
     
     /**
      * @param networkName the network name reported by the bridge (e.g. "mock")
@@ -78,7 +79,7 @@ public class SimpleEvmBridge implements EvmBridge {
 
         PaymentProof mockPayment = new PaymentProof(
             buildMockTransactionHash(proposalId),
-            currentBlock++,
+            currentBlock.getAndIncrement(),
             walletAddress,
             contractAddress,
             proposalId,
@@ -92,14 +93,8 @@ public class SimpleEvmBridge implements EvmBridge {
     @Override
     @Nullable
     public PaymentProof getSettlementDetailsByProposalId(@NotNull String proposalId) {
-        // Read path: a proposal this bridge never registered (or no longer retains)
-        // is a lookup miss, not a security violation. verifyPayment() keeps its
-        // fail-hard registerProposalWallet() enforcement for the queue/settlement path.
-        PaymentProof proof = payments.get(proposalId);
-        if (proof == null && proposalToWalletMapping.containsKey(proposalId)) {
-            proof = verifyPayment(proposalId);
-        }
-        return proof;
+        // A read never simulates a payment: until the verifier has, the proposal is a lookup miss.
+        return payments.get(proposalId);
     }
 
     @Override
