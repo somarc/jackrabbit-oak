@@ -413,6 +413,14 @@ See the repository [security policy](../SECURITY.md).
 | `GET /v1/gc/status` | This member's segment GC state; see [Garbage collection](#garbage-collection). |
 | `GET /metrics` | Prometheus metrics. |
 
+Every refusal is JSON: `success` `false`, `error`, `code`, `status` and
+`timestamp`. That includes requests Jetty refuses before routing, such as an
+ambiguous or malformed URI (`400 bad_request`). A form, multipart body or query
+string that cannot be parsed is answered `400 malformed_request`, or
+`413 request_too_large` over the size limit, never `500`. A download-URL id
+that is not `[A-Za-z0-9._-]{1,256}` is answered `400 invalid_blob_id` before the
+signing configuration is checked.
+
 ### Signed admission envelope
 
 A write or delete can be admitted with an EIP-712 envelope that the wallet signs

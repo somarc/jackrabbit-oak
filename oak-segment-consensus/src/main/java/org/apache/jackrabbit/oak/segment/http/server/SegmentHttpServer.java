@@ -97,6 +97,7 @@ public class SegmentHttpServer {
         // Create server - TLS will be configured in start() if enabled
         this.server = new Server();
         this.server.setHandler(createServerHandler());
+        this.server.setErrorHandler(new JsonErrorHandler());
         
         // With TLS, --port serves HTTPS and http.port adds an optional plain-HTTP connector.
         try {
@@ -287,8 +288,7 @@ public class SegmentHttpServer {
             } catch (Exception e) {
                 log.error("Error handling request {} {}", method, path, e);
                 if (!response.isCommitted()) {
-                    ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                        "Internal server error: " + e.getMessage());
+                    ApiErrorUtil.sendFailure(response, e, "Internal server error");
                 }
             }
         }

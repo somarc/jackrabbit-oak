@@ -19,6 +19,7 @@ package org.apache.jackrabbit.oak.segment.http.server.util;
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.jackrabbit.oak.segment.consensus.mount.MountReadFailures;
 import org.apache.jackrabbit.oak.segment.consensus.mount.RemoteMounts;
+import org.eclipse.jetty.http.BadMessageException;
 import org.junit.After;
 import org.junit.Test;
 
@@ -73,6 +74,43 @@ public class ApiErrorUtilTest {
         verify(local).setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
         verify(local, never()).setHeader(anyString(), anyString());
         assertTrue(body.toString().contains("local failure"));
+    }
+
+    @Test
+    public void aRequestJettyCannotParseIsAnsweredWithJettys4xx() throws Exception {
+        StringWriter form = new StringWriter();
+        HttpServletResponse formResponse = response(form);
+        ApiErrorUtil.sendFailure(formResponse, new BadMessageException("Unable to parse form content"), "Write failed");
+        verify(formResponse).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        assertTrue(form.toString(), form.toString().contains("\"code\":\"malformed_request\""));
+        assertTrue(form.toString(), form.toString().contains("Malformed request: Unable to parse form content"));
+
+        StringWriter multipart = new StringWriter();
+        HttpServletResponse multipartResponse = response(multipart);
+        ApiErrorUtil.sendFailure(multipartResponse,
+            new jakarta.servlet.ServletException(new BadMessageException("bad multipart")), "Write failed");
+        verify(multipartResponse).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        assertTrue(multipart.toString(), multipart.toString().contains("\"code\":\"malformed_request\""));
+
+        StringWriter tooLarge = new StringWriter();
+        HttpServletResponse tooLargeResponse = response(tooLarge);
+        ApiErrorUtil.sendFailure(tooLargeResponse, new BadMessageException(413, "Form is larger than max length"), null);
+        verify(tooLargeResponse).setStatus(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
+        assertTrue(tooLarge.toString(), tooLarge.toString().contains("\"code\":\"request_too_large\""));
+    }
+
+    @Test
+    public void anyOtherFailureIsStillA500() throws Exception {
+        StringWriter prefixed = new StringWriter();
+        HttpServletResponse prefixedResponse = response(prefixed);
+        ApiErrorUtil.sendFailure(prefixedResponse, new IllegalStateException("store closed"), "Write failed");
+        verify(prefixedResponse).setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+        assertTrue(prefixed.toString(), prefixed.toString().contains("\"error\":\"Write failed: store closed\""));
+
+        StringWriter bare = new StringWriter();
+        HttpServletResponse bareResponse = response(bare);
+        ApiErrorUtil.sendFailure(bareResponse, new IllegalStateException("store closed"), null);
+        assertTrue(bare.toString(), bare.toString().contains("\"error\":\"store closed\""));
     }
 
     private static HttpServletResponse response(StringWriter body) throws Exception {
