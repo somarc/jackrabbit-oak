@@ -33,8 +33,10 @@ import org.junit.Test;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.file.Files;
 import java.nio.file.Paths;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -43,7 +45,10 @@ import static org.mockito.Mockito.when;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 public class DashboardHandlerTest {
 
@@ -436,6 +441,38 @@ public class DashboardHandlerTest {
 
         config.set(TokenAuthTuningConfig.class, "auth.browserSession.enabled", false);
         assertFalse(renderDashboard(new DashboardHandler(newContext())).contains(signOut));
+    }
+
+    @Test
+    public void theSourceSpecDocumentsExactlyTheCataloguedSourceRoutes() throws Exception {
+        Set<String> catalogued = new TreeSet<>();
+        for (Map<String, Object> entry : DashboardHandler.apiCatalog()) {
+            if ("source".equals(entry.get("surfaceClass"))) {
+                catalogued.add(operation((String) entry.get("method"), (String) entry.get("path")));
+            }
+        }
+        Set<String> documented = new TreeSet<>();
+        boolean inPaths = false;
+        String path = null;
+        for (String line : Files.readAllLines(Paths.get(System.getProperty("basedir", "."), "docs", "openapi-validator-source.yaml"))) {
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (!line.startsWith(" ")) {
+                inPaths = line.equals("paths:");
+            } else if (inPaths && line.startsWith("  /")) {
+                path = line.trim().substring(0, line.trim().length() - 1);
+            } else if (inPaths && line.matches("    (get|post|put|patch|delete):")) {
+                documented.add(operation(line.trim().substring(0, line.trim().length() - 1), path));
+            }
+        }
+        assertEquals(catalogued, documented);
+    }
+
+    private static String operation(String method, String path) {
+        int query = path.indexOf('?');
+        String bare = query < 0 ? path : path.substring(0, query);
+        return method.toUpperCase(Locale.ROOT) + " " + bare.replaceAll("\\{[^}]+}", "{}");
     }
 
     @Test
