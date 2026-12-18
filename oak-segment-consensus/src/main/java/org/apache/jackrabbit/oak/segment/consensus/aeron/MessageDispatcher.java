@@ -111,6 +111,7 @@ public class MessageDispatcher {
     private FederationCallback federationCallback;
     private BinaryReleaseCallback binaryReleaseCallback;
     private LongSupplier termProvider;
+    private String paymentMode;
     private AppliedLogPosition replayFloor = AppliedLogPosition.NONE;
     private static final AtomicBoolean RETIRED_GC_ENTRY_LOGGED = new AtomicBoolean();
     private static final long STALE_TERM_LOG_INTERVAL_MS = 5000;
@@ -134,6 +135,15 @@ public class MessageDispatcher {
         this.durabilityCallback = null;
     }
     
+    /**
+     * The payment mode of this member. A write or delete stamped with another mode stops this member instead of
+     * being applied: content admitted under one payment mode must not become the state of a member in another.
+     * Entries without a stamp (written before stamping) are applied. Null turns the check off.
+     */
+    public void setPaymentMode(String paymentMode) {
+        this.paymentMode = paymentMode;
+    }
+
     public void setDurabilityCallback(DurabilityCallback durabilityCallback) {
         this.durabilityCallback = durabilityCallback;
         log.info("✅ MessageDispatcher durability callback set");
@@ -400,6 +410,7 @@ public class MessageDispatcher {
                 walletAddress != null, path != null);
             return false;
         }
+        requireSamePaymentMode(stringField(json, "paymentMode"), what);
         if (isStaleTerm(longField(json, "term"))) {
             return false;
         }
@@ -427,6 +438,7 @@ public class MessageDispatcher {
             log.warn("Invalid {}: missing required fields", what);
             return false;
         }
+        requireSamePaymentMode(stringField(json, "paymentMode"), what);
         if (isStaleTerm(longField(json, "term"))) {
             return false;
         }
@@ -511,6 +523,17 @@ public class MessageDispatcher {
         }
     }
     
+    private void requireSamePaymentMode(String admittedIn, String what) {
+        if (paymentMode == null || admittedIn == null || paymentMode.equals(admittedIn)) {
+            return;
+        }
+        String reason = "This member runs in payment mode '" + paymentMode + "' but the " + what
+            + " was admitted in mode '" + admittedIn + "'. A member never applies a command admitted under another "
+            + "payment mode, so it stops; run every member of the cluster in the same mode.";
+        log.error("❌ {}", reason);
+        throw new ReplicatedApplyException(reason, null);
+    }
+
     private boolean isStaleTerm(Long proposalTerm) {
         if (termProvider == null) {
             return false;

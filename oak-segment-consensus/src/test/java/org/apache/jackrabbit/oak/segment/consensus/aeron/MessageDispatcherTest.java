@@ -18,6 +18,8 @@ package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.AgentTerminationException;
+import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalState;
+import org.apache.jackrabbit.oak.segment.consensus.queue.QueuedProposal;
 import org.apache.jackrabbit.oak.segment.consensus.service.AppliedLogPosition;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
@@ -47,6 +49,75 @@ public class MessageDispatcherTest {
             () -> dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_DELETE_PROPOSAL, proposal));
         assertThrows(MessageDispatcher.ReplicatedApplyException.class,
             () -> dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_WRITE_BATCH, "{\"batch\":[" + proposal + "]}"));
+    }
+
+    @Test
+    public void aMemberInAnotherPaymentModeStopsInsteadOfApplying() {
+        List<String> applied = new ArrayList<>();
+        MessageDispatcher dispatcher = new MessageDispatcher(recording(applied));
+        dispatcher.setPaymentMode("sepolia");
+        AeronIngressWritePayloadBuilder mockLeader = new AeronIngressWritePayloadBuilder("mock");
+
+        for (AeronEncodedMessage command : mockAdmittedCommands(mockLeader)) {
+            MessageDispatcher.ReplicatedApplyException error = assertThrows(MessageDispatcher.ReplicatedApplyException.class,
+                () -> dispatch(dispatcher, command.templateId, command.json));
+            assertTrue(error.getMessage(), error.getMessage().contains("runs in payment mode 'sepolia'"));
+            assertTrue(error.getMessage(), error.getMessage().contains("admitted in mode 'mock'"));
+        }
+        assertTrue("nothing admitted in another mode is applied", applied.isEmpty());
+    }
+
+    @Test
+    public void commandsAdmittedInTheSameModeOrUnstampedAreApplied() {
+        List<String> applied = new ArrayList<>();
+        MessageDispatcher dispatcher = new MessageDispatcher(recording(applied));
+        dispatcher.setPaymentMode("mock");
+
+        for (AeronEncodedMessage command : mockAdmittedCommands(new AeronIngressWritePayloadBuilder("mock"))) {
+            assertTrue(dispatch(dispatcher, command.templateId, command.json));
+        }
+        for (AeronEncodedMessage command : mockAdmittedCommands(new AeronIngressWritePayloadBuilder())) {
+            assertTrue("entries from before stamping are applied", dispatch(dispatcher, command.templateId, command.json));
+        }
+        assertEquals(List.of("write", "delete", "write", "write", "delete", "write"), applied);
+    }
+
+    @Test
+    public void withoutAPaymentModeTheStampIsNotChecked() {
+        List<String> applied = new ArrayList<>();
+        MessageDispatcher dispatcher = new MessageDispatcher(recording(applied));
+
+        for (AeronEncodedMessage command : mockAdmittedCommands(new AeronIngressWritePayloadBuilder("sepolia"))) {
+            assertTrue(dispatch(dispatcher, command.templateId, command.json));
+        }
+        assertEquals(3, applied.size());
+    }
+
+    private static List<AeronEncodedMessage> mockAdmittedCommands(AeronIngressWritePayloadBuilder leader) {
+        QueuedProposal item = new QueuedProposal("p3", "0xtx", 1L, 2L, ProposalState.PENDING);
+        item.setWalletAddress("0xabc");
+        item.setPath("/oak-chain/test/c");
+        return List.of(
+            leader.buildWriteProposal("0xabc", "/oak-chain/test/a", "page", "m", "0xsig", null,
+                MutationAuditMetadata.write(null, null, "p1", null, null, null, null)),
+            leader.buildDeleteProposal("0xabc", "/oak-chain/test/b", "0xsig", null,
+                MutationAuditMetadata.delete(null, null, "p2", null, null, null, null)),
+            leader.buildWriteBatch(List.of(item), null));
+    }
+
+    private static MessageDispatcher.WriteCallback recording(List<String> applied) {
+        return new MessageDispatcher.WriteCallback() {
+            @Override
+            public void applyWrite(String wallet, String path, String contentType, String message, String signature,
+                                   String blobId, String mimeType, MutationAuditMetadata audit) {
+                applied.add("write");
+            }
+
+            @Override
+            public void applyDelete(String walletAddress, String path, String signature, MutationAuditMetadata audit) {
+                applied.add("delete");
+            }
+        };
     }
 
     @Test
