@@ -228,7 +228,8 @@ public class AeronConsensusEngine implements ClusteredService {
         this.backgroundCoordinator = backgroundCoordinator != null
             ? backgroundCoordinator
             : new AeronBackgroundCoordinator();
-        this.ingressWritePayloadBuilder = new AeronIngressWritePayloadBuilder();
+        String paymentMode = BlockchainConfig.getInstance().getMode().getKey();
+        this.ingressWritePayloadBuilder = new AeronIngressWritePayloadBuilder(paymentMode);
         this.ingressControlPayloadBuilder = new AeronIngressControlPayloadBuilder();
         this.clusterStateView = new AeronClusterStateView(selfUrl, peerUrls, nodeIdToUrl, this::isSameUrlByPort);
         this.internalIngressEndpointPlanner = AeronIngressEndpointPlanner.systemFromUrls(selfUrl, peerUrls);
@@ -271,6 +272,7 @@ public class AeronConsensusEngine implements ClusteredService {
                 }
             }
         );
+        this.messageDispatcher.setPaymentMode(paymentMode);
         FederationApplicationService federationApplier = new FederationApplicationService(() -> nodeStore);
         this.messageDispatcher.setFederationCallback(new MessageDispatcher.FederationCallback() {
             @Override

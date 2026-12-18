@@ -26,6 +26,18 @@ import static org.apache.jackrabbit.oak.segment.consensus.aeron.AeronIngressPayl
 
 final class AeronIngressWritePayloadBuilder {
 
+    // The payment mode this member admits writes in, stamped on every write and delete so that a member in another
+    // mode stops instead of applying them (MessageDispatcher). Null stamps nothing.
+    private final String paymentMode;
+
+    AeronIngressWritePayloadBuilder() {
+        this(null);
+    }
+
+    AeronIngressWritePayloadBuilder(String paymentMode) {
+        this.paymentMode = paymentMode;
+    }
+
     AeronEncodedMessage buildWriteProposal(String walletAddress,
                                            String path,
                                            String contentType,
@@ -57,6 +69,7 @@ final class AeronIngressWritePayloadBuilder {
             json,
             auditMetadata != null ? auditMetadata.withOperation(MutationAuditMetadata.Operation.WRITE) : null
         );
+        appendOptional(json, "paymentMode", paymentMode);
         json.append("}");
         return AeronIngressPayloadSupport.encode(SimpleMessageHeader.TEMPLATE_ID_WRITE_PROPOSAL, json.toString());
     }
@@ -78,6 +91,7 @@ final class AeronIngressWritePayloadBuilder {
             json,
             auditMetadata != null ? auditMetadata.withOperation(MutationAuditMetadata.Operation.DELETE) : null
         );
+        appendOptional(json, "paymentMode", paymentMode);
         json.append("}");
         return AeronIngressPayloadSupport.encode(SimpleMessageHeader.TEMPLATE_ID_DELETE_PROPOSAL, json.toString());
     }
@@ -103,6 +117,7 @@ final class AeronIngressWritePayloadBuilder {
             appendBinary(json, proposal.getBlobId(), proposal.getMimeType());
 
             appendAuditMetadata(json, proposal.toAuditMetadata());
+            appendOptional(json, "paymentMode", paymentMode);
 
             json.append("}");
         }
