@@ -77,6 +77,13 @@ public class DeleteProposalHandler {
                 ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "Missing contentPath parameter");
                 return;
             }
+            String contentPathError = WalletPathUtil.validateContentPath(contentPath);
+            if (contentPathError != null) {
+                context.apiRejectedRequests.incrementAndGet();
+                ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "invalid_content_path",
+                    contentPathError);
+                return;
+            }
 
             if (!EthereumSignatureVerifier.isFullVerificationAvailable()) {
                 context.apiRejectedRequests.incrementAndGet();
@@ -262,7 +269,7 @@ public class DeleteProposalHandler {
 
         } catch (Exception e) {
             log.error("❌ Delete proposal failed", e);
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Delete proposal failed: " + e.getMessage());
+            ApiErrorUtil.sendFailure(response, e, "Delete proposal failed");
         }
     }
 }

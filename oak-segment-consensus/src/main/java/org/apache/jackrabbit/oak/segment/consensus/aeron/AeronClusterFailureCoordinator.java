@@ -70,10 +70,18 @@ final class AeronClusterFailureCoordinator {
         this.shutdownCallbackSupplier = shutdownCallbackSupplier;
     }
 
-    ErrorHandler decorate(ErrorHandler handler) {
+    /**
+     * Agrona's AgentRunner stops an agent that throws {@link AgentTerminationException}, also when its start fails
+     * (Aeron wraps a snapshot that cannot be loaded, or a failing {@code ClusteredService.onStart}, in one), and
+     * Aeron runs no termination hook for that. The node then stops as it does for {@link #onAeronTermination}.
+     */
+    ErrorHandler decorate(String component, ErrorHandler handler) {
         return throwable -> {
             handler.onError(throwable);
             maybeScheduleFatalShutdown(throwable);
+            if (throwable instanceof AgentTerminationException) {
+                onAeronTermination(component);
+            }
         };
     }
 
@@ -98,6 +106,9 @@ final class AeronClusterFailureCoordinator {
         executor.execute(() -> {
             try {
                 sleeper.sleep(STARTUP_RESET_DELAY_MS);
+                if (shutdownRequested.get()) {
+                    return;
+                }
                 if (crashHandler != null) {
                     crashHandler.reset();
                     log.info("✅ Startup successful - crash markers reset");

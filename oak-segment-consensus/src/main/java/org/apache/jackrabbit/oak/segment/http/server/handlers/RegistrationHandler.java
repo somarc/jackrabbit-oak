@@ -191,7 +191,7 @@ public class RegistrationHandler {
             ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_CONFLICT, e.getMessage());
         } catch (Exception e) {
             log.error("Failed to register client", e);
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Registration failed: " + e.getMessage());
+            ApiErrorUtil.sendFailure(response, e, "Registration failed");
         }
     }
     
