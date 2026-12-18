@@ -60,6 +60,40 @@ public class AeronLeaderTrackerTest {
     }
 
     @Test
+    public void roleChangeWithoutClusterTimeIsHeldUntilClusterTimeIsKnown() {
+        AeronLeaderTracker tracker = new AeronLeaderTracker(null);
+
+        tracker.recordRoleChange(new LeadershipChange(1000L, 0L, Cluster.Role.LEADER, Cluster.Role.FOLLOWER, 0, 1, "node-1"));
+        tracker.onClusterTime(0L);
+        assertTrue(tracker.getLeadershipHistory(0).isEmpty());
+
+        tracker.onClusterTime(5000L);
+        tracker.onClusterTime(6000L);
+
+        List<LeadershipChange> all = tracker.getLeadershipHistory(0);
+        assertEquals(1, all.size());
+        assertEquals(1000L, all.get(0).timestamp);
+        assertEquals(5000L, all.get(0).clusterTime);
+        assertEquals(Cluster.Role.LEADER, all.get(0).newRole);
+        assertEquals(Cluster.Role.FOLLOWER, all.get(0).previousRole);
+        assertEquals("node-1", all.get(0).memberUrl);
+    }
+
+    @Test
+    public void heldRoleChangeIsRecordedBeforeALaterChangeThatCarriesClusterTime() {
+        AeronLeaderTracker tracker = new AeronLeaderTracker(null);
+
+        tracker.recordRoleChange(new LeadershipChange(1000L, 0L, Cluster.Role.LEADER, Cluster.Role.FOLLOWER, 0, 1, "node-1"));
+        tracker.recordRoleChange(new LeadershipChange(2000L, 7000L, Cluster.Role.FOLLOWER, Cluster.Role.LEADER, 1, 1, "node-1"));
+
+        List<LeadershipChange> all = tracker.getLeadershipHistory(0);
+        assertEquals(2, all.size());
+        assertEquals(2000L, all.get(0).timestamp);
+        assertEquals(1000L, all.get(1).timestamp);
+        assertEquals(7000L, all.get(1).clusterTime);
+    }
+
+    @Test
     public void delegatesInvalidateAndLeadershipNotifications() {
         LeaderDiscoveryService service = mock(LeaderDiscoveryService.class);
         AeronLeaderTracker tracker = new AeronLeaderTracker(service);

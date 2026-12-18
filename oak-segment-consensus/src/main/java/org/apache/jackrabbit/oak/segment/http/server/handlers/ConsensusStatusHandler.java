@@ -84,6 +84,7 @@ public class ConsensusStatusHandler {
 
             status.put("currentEpoch", context.aeronConsensusEngine.getCurrentEpoch());
             status.put("currentTerm", context.aeronConsensusEngine.getCurrentTerm());
+            status.put("termSource", context.aeronConsensusEngine.getTermSource());
             status.put("reachableValidators", context.aeronConsensusEngine.getReachableValidatorCount());
             status.put("allFollowers", context.aeronConsensusEngine.getAllFollowers());
             status.put("ethereumEpoch", context.aeronConsensusEngine.getCurrentEthereumEpoch());
@@ -107,6 +108,7 @@ public class ConsensusStatusHandler {
             leader.put("currentRole", context.aeronConsensusEngine.getCurrentRole().name());
             leader.put("isLeader", context.aeronConsensusEngine.isLeader());
             leader.put("currentTerm", context.aeronConsensusEngine.getCurrentTerm());
+            leader.put("termSource", context.aeronConsensusEngine.getTermSource());
             leader.put("currentLeader", currentLeader);
             leader.put("leaderKnown", currentLeader != null && !currentLeader.isEmpty());
         } else {

@@ -70,6 +70,7 @@ public class ServerContext {
     public volatile FederationCoordinator federationCoordinator; // Charter/directory status; null until Aeron starts
     public volatile Supplier<RevisionGcStatus> segmentGcStatus; // Member-local segment GC; null until the store is built
     public volatile Supplier<Map<String, Object>> binaryGcStatus; // Binary GC; null until binary GC is wired
+    public volatile Supplier<Map<String, Object>> rateLimitStatus; // Enforced HTTP rate limits; null until routed
 
     /** {@code {"segment": ..., "binary": ...}}, as served by {@code GET /v1/gc/status}; null where not wired. */
     public Map<String, Object> gcStatusPayload() {

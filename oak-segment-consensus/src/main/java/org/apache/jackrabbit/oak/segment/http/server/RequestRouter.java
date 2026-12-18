@@ -116,6 +116,7 @@ public class RequestRouter implements AutoCloseable {
         this.authValidator = new AuthTokenValidator();
         this.blobUrlSigner = BlobUrlSigner.fromConfig();
         this.rateLimiter = new RateLimiter();
+        context.rateLimitStatus = rateLimiter::enforcedSettings;
         this.browserUiEnabled = ValidatorConfiguration.current().get(RuntimeUiTuningConfig.class).browser_ui_enabled();
         
         // Initialize all handlers

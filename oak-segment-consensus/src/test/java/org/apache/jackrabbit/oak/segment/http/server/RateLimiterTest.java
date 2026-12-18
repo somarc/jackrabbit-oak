@@ -22,6 +22,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -43,6 +44,23 @@ public class RateLimiterTest {
             assertEquals(0L, metrics.throttledRequests);
             assertEquals(0, metrics.activeClients);
             assertEquals(0, metrics.activeWallets);
+        } finally {
+            limiter.shutdown();
+        }
+    }
+
+    @Test
+    public void testEnforcedSettingsReportTheLimitsInUse() {
+        RateLimiter limiter = new RateLimiter(true, 5, 6, 70, 3);
+        try {
+            Map<String, Object> enforced = limiter.enforcedSettings();
+            assertEquals(true, enforced.get("enabled"));
+            assertEquals(5, enforced.get("requestsPerSecond"));
+            assertEquals(6, enforced.get("burstSize"));
+            assertEquals(70, enforced.get("globalRps"));
+            assertEquals(140, enforced.get("globalBurst"));
+            assertEquals(3, enforced.get("writeRps"));
+            assertEquals(6, enforced.get("writeBurst"));
         } finally {
             limiter.shutdown();
         }

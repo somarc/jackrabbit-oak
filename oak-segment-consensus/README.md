@@ -402,8 +402,8 @@ See the repository [security policy](../SECURITY.md).
 |---|---|
 | `GET /v1/index` | Live list of every route this validator serves. |
 | `GET /health`, `/health/local` | The only routes served without a token: cluster verdict for load balancers, and local liveness for the validators' peer probe. |
-| `GET /v1/ops/snapshots/{health,runtime,storage,cluster,replication,queue}` | Cached operator snapshots (health with quorum and sharding, runtime, storage, cluster, replication lag, queue). |
-| `GET /v1/consensus/status`, `/v1/consensus/leader`, `/v1/aeron/cluster-state` | Role, leader and Aeron cluster state with quorum and recent leadership changes. |
+| `GET /v1/ops/snapshots/{health,runtime,storage,cluster,replication,queue}` | Cached operator snapshots (health with quorum and sharding, runtime, storage, cluster, replication lag, queue); runtime also reports the enforced `rateLimit` and the `beacon` epoch source. |
+| `GET /v1/consensus/status`, `/v1/consensus/leader`, `/v1/aeron/cluster-state` | Role, leader and Aeron cluster state with quorum and recent leadership changes; `termSource` is `aeron-log` once a term event is applied, `unknown` before. |
 | `POST /v1/propose-write`, `/v1/propose-delete` | Submit signed operations, preferably with a [signed admission envelope](#signed-admission-envelope); returns `202`, a `307` redirect to the leader, or `409` `duplicate_proposal` for a `proposalId` already applied or in flight. |
 | `GET /v1/blockchain/config` | Payment mode, chain id, pricing and, once genesis exists, `envelopeDomain` (`name`, `version`, `chainId` except in mock, `salt`). |
 | `GET /v1/ops/operations/{id}` | Operation state through to `COMMITTED`, `FAILED` or `TIMED_OUT`; an applied proposal is reported `COMMITTED` from replicated state by any validator. |
