@@ -20,7 +20,10 @@ import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.queue.DurabilityState;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalState;
+import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueuePolicy;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueuedProposal;
+import org.apache.jackrabbit.oak.segment.consensus.security.EthereumSignatureVerifier;
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.apache.jackrabbit.oak.segment.consensus.service.AppliedProposalIndex;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardWriteAuthorityEnforcer;
 import org.apache.jackrabbit.oak.segment.consensus.validation.ValidationResult;
@@ -36,6 +39,7 @@ import org.slf4j.LoggerFactory;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -182,6 +186,87 @@ final class ProposalRequestSupport {
         payload.put("links", links);
         JsonOutputUtil.write(response, HttpServletResponse.SC_CONFLICT, payload);
         return true;
+    }
+
+    /** Whether the request carries a signed envelope ({@code envelopeVersion}). */
+    static boolean isEnvelopeRequest(String envelopeVersion) {
+        return envelopeVersion != null && !envelopeVersion.trim().isEmpty();
+    }
+
+    /**
+     * Sends {@code 400 envelope_required} and returns true when a legacy (message-signed) request is not admitted:
+     * {@code admission.envelope} is required, or the payment mode is chain-backed.
+     */
+    static boolean rejectLegacy(ServerContext context, HttpServletResponse response) throws IOException {
+        if (!ProposalQueuePolicy.envelopeRequired()) {
+            return false;
+        }
+        reject(context, response, HttpServletResponse.SC_BAD_REQUEST, "envelope_required",
+            "This validator admits writes and deletes only with a signed EIP-712 envelope (envelopeVersion=1); "
+                + "see envelopeDomain in /v1/blockchain/config.");
+        return true;
+    }
+
+    /**
+     * The domain envelopes are signed in, or null after sending {@code 400 unsupported_envelope_version} or, before
+     * genesis supplies the salt, {@code 503 genesis_pending}.
+     */
+    static OakEnvelope.Domain envelopeDomain(ServerContext context, String envelopeVersion,
+                                             HttpServletResponse response) throws IOException {
+        if (!Integer.toString(OakEnvelope.VERSION).equals(envelopeVersion.trim())) {
+            reject(context, response, HttpServletResponse.SC_BAD_REQUEST, "unsupported_envelope_version",
+                "envelopeVersion must be " + OakEnvelope.VERSION + ".");
+            return null;
+        }
+        OakEnvelope.Domain domain = OakEnvelope.Domain.current(context.authoritativeRoot());
+        if (domain == null) {
+            reject(context, response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "genesis_pending",
+                "The cluster has no genesis yet, so its envelope domain has no salt. Retry once genesis is written.");
+        }
+        return domain;
+    }
+
+    /** Sends {@code 400 invalid_envelope} for an envelope field that does not parse. */
+    static void rejectInvalidEnvelope(ServerContext context, HttpServletResponse response, String error)
+            throws IOException {
+        reject(context, response, HttpServletResponse.SC_BAD_REQUEST, "invalid_envelope", error);
+    }
+
+    /**
+     * The proposal id of an envelope request, its digest, once the deadline has not passed, a client-sent proposalId
+     * equals the digest and the wallet signed the digest; null after sending {@code 400 envelope_expired},
+     * {@code 400 proposal_id_mismatch} or {@code 401}.
+     */
+    static String admitEnvelope(ServerContext context, OakEnvelope envelope, OakEnvelope.Domain domain,
+                                String clientProposalId, String signature, long nowMs,
+                                HttpServletResponse response) throws IOException {
+        if (envelope.deadline() < nowMs / 1000L) {
+            reject(context, response, HttpServletResponse.SC_BAD_REQUEST, "envelope_expired",
+                "The envelope's deadline " + envelope.deadline() + " has passed.");
+            return null;
+        }
+        String digest = envelope.digest(domain);
+        if (clientProposalId != null && !clientProposalId.trim().isEmpty()
+                && !digest.equalsIgnoreCase(clientProposalId.trim())) {
+            reject(context, response, HttpServletResponse.SC_BAD_REQUEST, "proposal_id_mismatch",
+                "proposalId must be the envelope's EIP-712 digest " + digest + ".");
+            return null;
+        }
+        if (!EthereumSignatureVerifier.verifyDigestSignature(
+                HexFormat.of().parseHex(digest.substring(2)), signature, envelope.wallet())) {
+            log.warn("❌ API REJECTED: Envelope signature verification failed for wallet {}", envelope.wallet());
+            reject(context, response, HttpServletResponse.SC_UNAUTHORIZED, "signature_invalid",
+                "Signature verification failed. The signature must be the claimed wallet's EIP-712 signature "
+                    + "over the envelope.");
+            return null;
+        }
+        return digest;
+    }
+
+    private static void reject(ServerContext context, HttpServletResponse response, int status, String code,
+                               String message) throws IOException {
+        context.apiRejectedRequests.incrementAndGet();
+        ApiErrorUtil.sendJsonError(response, status, code, message);
     }
 
     /** Queued and not finished without effect: neither rejected nor failed after it reached the log. */

@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueuePolicy;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumSignatureVerifier;
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.consensus.validation.ValidationResult;
 import org.apache.jackrabbit.oak.segment.consensus.validation.WalletValidator;
@@ -100,8 +101,8 @@ public class DeleteProposalHandler {
                 return;
             }
 
-            String namespace = ProposalRequestSupport.resolveNamespace(
-                request.getParameter("namespace"), normalizedWallet, response);
+            String rawNamespace = request.getParameter("namespace");
+            String namespace = ProposalRequestSupport.resolveNamespace(rawNamespace, normalizedWallet, response);
             if (namespace == null || !ProposalRequestSupport.allowShardAndLeader(
                     context, normalizedWallet, namespace, "/v1/propose-delete", response)) {
                 return;
@@ -181,20 +182,46 @@ public class DeleteProposalHandler {
             }
 
             String clientProposalId = request.getParameter("proposalId");
-            String proposalIdError = ProposalRequestSupport.proposalIdError(clientProposalId, "settlement contract");
-            if (proposalIdError != null) {
-                ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, proposalIdError);
-                return;
-            }
-            String proposalId = ProposalRequestSupport.normalizeProposalId(clientProposalId.trim());
+            String envelopeVersion = request.getParameter("envelopeVersion");
+            OakEnvelope envelope = null;
+            String proposalId;
+            if (ProposalRequestSupport.isEnvelopeRequest(envelopeVersion)) {
+                OakEnvelope.Domain domain = ProposalRequestSupport.envelopeDomain(context, envelopeVersion, response);
+                if (domain == null) {
+                    return;
+                }
+                try {
+                    envelope = OakEnvelope.delete(normalizedWallet, rawNamespace, contentPath,
+                        OakEnvelope.parseUint64(request.getParameter("deadline"), "deadline"),
+                        request.getParameter("salt"));
+                } catch (IllegalArgumentException e) {
+                    ProposalRequestSupport.rejectInvalidEnvelope(context, response, e.getMessage());
+                    return;
+                }
+                proposalId = ProposalRequestSupport.admitEnvelope(context, envelope, domain, clientProposalId,
+                    signature, System.currentTimeMillis(), response);
+                if (proposalId == null) {
+                    return;
+                }
+            } else {
+                if (ProposalRequestSupport.rejectLegacy(context, response)) {
+                    return;
+                }
+                String proposalIdError = ProposalRequestSupport.proposalIdError(clientProposalId, "settlement contract");
+                if (proposalIdError != null) {
+                    ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, proposalIdError);
+                    return;
+                }
+                proposalId = ProposalRequestSupport.normalizeProposalId(clientProposalId.trim());
 
-            // A delete signature is an EIP-191 personal_sign over exactly the contentPath.
-            if (!EthereumSignatureVerifier.verifySignature(contentPath, signature, normalizedWallet)) {
-                context.apiRejectedRequests.incrementAndGet();
-                log.warn("❌ API REJECTED: Delete signature verification failed for wallet {}", normalizedWallet);
-                ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_UNAUTHORIZED,
-                    "Signature verification failed. The signature must be a personal_sign over contentPath by the claimed wallet.");
-                return;
+                // A legacy delete signature is an EIP-191 personal_sign over exactly the contentPath.
+                if (!EthereumSignatureVerifier.verifySignature(contentPath, signature, normalizedWallet)) {
+                    context.apiRejectedRequests.incrementAndGet();
+                    log.warn("❌ API REJECTED: Delete signature verification failed for wallet {}", normalizedWallet);
+                    ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_UNAUTHORIZED,
+                        "Signature verification failed. The signature must be a personal_sign over contentPath by the claimed wallet.");
+                    return;
+                }
             }
             if (ProposalRequestSupport.rejectDuplicate(context, proposalId, response)) {
                 return;
@@ -206,18 +233,23 @@ public class DeleteProposalHandler {
             log.debug("📥 Queuing DELETE proposal {} (tx: {}), waiting for Ethereum confirmation",
                 proposalId, ethereumTxHash);
 
-            context.proposalQueueManager.queueDeleteProposal(
-                proposalId,
-                ethereumTxHash,
-                normalizedWallet,
-                contentPath,
-                signature
-            );
+            if (envelope != null) {
+                context.proposalQueueManager.queueEnvelopeDelete(proposalId, ethereumTxHash, normalizedWallet,
+                    contentPath, signature, envelope);
+            } else {
+                context.proposalQueueManager.queueDeleteProposal(
+                    proposalId,
+                    ethereumTxHash,
+                    normalizedWallet,
+                    contentPath,
+                    signature
+                );
+            }
 
             // Return 202 Accepted (queued for processing)
             response.setContentType("application/json");
             Map<String, Object> payload = ProposalRequestSupport.acceptedEnvelope(proposalId);
-            payload.put("proposalIdSource", "client");
+            payload.put("proposalIdSource", envelope != null ? "envelope" : "client");
             payload.put("type", "DELETE");
             payload.put("state", "PENDING");
             payload.put("message", "Delete proposal queued, waiting for Ethereum confirmation");

@@ -239,7 +239,7 @@ The main settings, by PID (`…` is `org.apache.jackrabbit.oak.segment.`):
 | | `snapshotIntervalMs`, `snapshotEntryInterval` | `600000`, `10000` | The leader requests an Aeron snapshot after this long or this many applied entries; `0` disables either. |
 | `…consensus.config.NodeRuntimeTuningConfig` | `http.bind.host` | all interfaces | Bind address for every HTTP connector. |
 | | `wallet.keystore.path`, `wallet.passphrase` | `<store>/validator-keystore.properties`, none | Node wallet keystore and the passphrase that seals it (`$[env:VALIDATOR_WALLET_PASSPHRASE]`). |
-| | `verify.signatures.on.apply` | `true` | Every member checks, when it applies a write or delete, that the wallet signed it (a write's `message`, a delete's path), in every blockchain mode. Use the same value on every validator. See [Security](#security). |
+| | `verify.signatures.on.apply` | `true` | Every member checks, when it applies a write or delete, that the wallet signed it (the envelope digest, or a legacy write's `message` and delete's path), in every blockchain mode. Use the same value on every validator. See [Security](#security). |
 | | `consensus.safety.enabled` | `true` | `false` stops the validator from starting; genesis v2 requires the safety invariants on every member. |
 | `…consensus.config.TokenAuthTuningConfig` | `auth.token` | required | API token; every validator of a cluster needs the same one. Set it as `$[env:OAK_VALIDATOR_AUTH_TOKEN]`. See [Security](#security). |
 | | `auth.required` | `true` | Without a token the validator refuses to start. `false` runs it without authentication. |
@@ -263,7 +263,8 @@ The main settings, by PID (`…` is `org.apache.jackrabbit.oak.segment.`):
 | | `rpc.url` | none | Absolute `http(s)`/`ws(s)` URL with a host. At bridge start `eth_chainId` must equal the mode's chain id; a mismatch or an unreachable endpoint fails startup. Reported only as set or unset: provider URLs carry API keys. |
 | | `contract.address` | example address | Deployed Oak payment contract. The zero and example addresses are rejected; the address must hold code. Only logs emitted by this address are accepted. Ignored in `mock`, whose simulated payments name the zero address; every payment response and `/v1/blockchain/config` carry `"settlement": "simulated"` in mock and `"chain"` otherwise. |
 | | `contract.codehash` | none | keccak256 of the contract's deployed code (`eth_getCode`). A mismatch fails startup. Optional for `local` and `sepolia` (a warning prints the observed hash); required for `mainnet`. |
-| `…consensus.queue.ProposalQueueTuningConfig` | `required.confirmations` | `0` (mode default) | Payment confirmations, counted against the latest block. `0` uses the mode default: `local` 1, `sepolia` 3; `mainnet` counts only blocks at or below the `finalized` tag. |
+| `…consensus.queue.ProposalQueueTuningConfig` | `admission.envelope` | `both` | `both` admits writes and deletes with a [signed envelope](#signed-admission-envelope) or the legacy signed message; `required` admits only envelopes and makes this member stop on a replicated entry admitted without one. Any other value is treated as `required`. The chain-backed modes always require the envelope. Use the same value on every validator. |
+| | `required.confirmations` | `0` (mode default) | Payment confirmations, counted against the latest block. `0` uses the mode default: `local` 1, `sepolia` 3; `mainnet` counts only blocks at or below the `finalized` tag. |
 
 The other PIDs are `…http.server.RateLimiterTuningConfig`,
 `…consensus.config.RuntimeUiTuningConfig`, `…consensus.config.FileStoreFlushTuningConfig`,
@@ -340,11 +341,12 @@ waited, and the process exits. Stop that process instead of deleting the file.
   never carry it. Run on a three-member mock cluster with a token: one leader, no
   peer 401s.
 - **Every member verifies write signatures.** A replicated write or delete applies
-  only if its wallet's EIP-191 signature matches the signed text: a write's
-  `message`, a delete's path. A bad signature is rejected the same way on every
-  member and the operation ends `FAILED`; a member that cannot verify signatures
-  stops rather than skip what the others apply. The signature does not cover the
-  proposal id, the write path or a binary.
+  only if its wallet signed it: the EIP-712 envelope, whose digest covers the
+  proposal id, the write path and the binary, or, for a legacy entry, an EIP-191
+  signature over a write's `message` or a delete's path, which covers neither the
+  proposal id, the path nor a binary. A bad signature is rejected the same way on
+  every member and the operation ends `FAILED`; a member that cannot verify
+  signatures stops rather than skip what the others apply.
 - **Cluster ingress can require post-quantum member authentication.** With
   `ingressAuth` set to `ml-dsa-65` the consensus module admits an Aeron
   ingress session only from a member listed in the trusted keys file, after it
@@ -375,11 +377,13 @@ waited, and the process exits. Stop that process instead of deleting the file.
   details are logged.
 - **Bind to loopback for local work** with `"http.bind.host": "127.0.0.1"`. Do not
   expose a validator without a token to an untrusted network.
-- **Mock mode is not payment verification.** Only the payment is simulated. Everything
-  else is checked as in the chain-backed modes: the wallet must be registered, the
-  `proposalId` must be 32-byte hex, and the signature is verified at entry, in the queue
-  and when members apply it. Production use needs a reviewed security boundary, not
-  just a different payment `mode`.
+- **Mock mode is not payment verification.** Only the payment is simulated, and the
+  legacy signed-message form stays admitted unless `admission.envelope` is
+  `required`. Everything else is checked as in the chain-backed modes: the wallet
+  must be registered, the `proposalId` must be 32-byte hex (the envelope digest for
+  an envelope), and the signature is verified at entry, in the queue and when
+  members apply it. Production use needs a reviewed security boundary, not just a
+  different payment `mode`.
 - **A store keeps the payment mode it was created in.** The mode must be configured
   explicitly; an unset mode is refused rather than read as `mock`. The first start
   writes `<store>/payment-mode.properties` (mode and chain id), and a start in any other
@@ -397,13 +401,66 @@ See the repository [security policy](../SECURITY.md).
 | `GET /health`, `/health/local` | The only routes served without a token: cluster verdict for load balancers, and local liveness for the validators' peer probe. |
 | `GET /v1/ops/snapshots/{health,runtime,storage,cluster,replication,queue}` | Cached operator snapshots (health with quorum and sharding, runtime, storage, cluster, replication lag, queue). |
 | `GET /v1/consensus/status`, `/v1/consensus/leader`, `/v1/aeron/cluster-state` | Role, leader and Aeron cluster state with quorum and recent leadership changes. |
-| `POST /v1/propose-write`, `/v1/propose-delete` | Submit signed operations; returns `202`, a `307` redirect to the leader, or `409` `duplicate_proposal` for a `proposalId` already applied or in flight. |
+| `POST /v1/propose-write`, `/v1/propose-delete` | Submit signed operations, preferably with a [signed admission envelope](#signed-admission-envelope); returns `202`, a `307` redirect to the leader, or `409` `duplicate_proposal` for a `proposalId` already applied or in flight. |
+| `GET /v1/blockchain/config` | Payment mode, chain id, pricing and, once genesis exists, `envelopeDomain` (`name`, `version`, `chainId` except in mock, `salt`). |
 | `GET /v1/ops/operations/{id}` | Operation state through to `COMMITTED`, `FAILED` or `TIMED_OUT`; an applied proposal is reported `COMMITTED` from replicated state by any validator. |
 | `GET /v1/wallets/content?wallet=…`, `/v1/explorer/*` | Read and browse repository content. |
 | `GET /api/blob/{blobId}`, `/v1/binary/download-url/{blobId}` | Download a binary, and issue a signed, expiring URL for it. |
 | `GET /v1/config` | Every configuration property: type, default, value, source and whether it changed; then the JVM settings. |
 | `GET /v1/gc/status` | This member's segment GC state; see [Garbage collection](#garbage-collection). |
 | `GET /metrics` | Prometheus metrics. |
+
+### Signed admission envelope
+
+A write or delete can be admitted with an EIP-712 envelope that the wallet signs
+with `eth_signTypedData_v4`. Its digest is the `proposalId`, so a captured
+signature cannot be resubmitted under another id, with another binary or at
+another path.
+
+```
+EIP712Domain(string name, string version, uint256 chainId, bytes32 salt)   // local, sepolia, mainnet
+EIP712Domain(string name, string version, bytes32 salt)                    // mock: no chainId
+OakWrite(address wallet, string namespace, string organization, string contentType, bytes32 messageHash,
+         bytes32 binarySha256, uint64 binarySize, string mimeType, uint64 createdAt, uint64 deadline, bytes32 salt)
+OakDelete(address wallet, string namespace, string contentPath, uint64 deadline, bytes32 salt)
+```
+
+The domain is `name` `"Oak Chain"`, `version` `"1"`, the payment mode's chain id
+(omitted in mock) and the cluster's genesis `integrityDigest` as `salt`; read it
+from `envelopeDomain` in `GET /v1/blockchain/config`. Before genesis, envelope
+requests answer `503 genesis_pending`.
+
+A request sends `envelopeVersion=1`, `walletAddress`, `signature`,
+`ethereumTxHash` and the signed fields as form or multipart fields: for a write
+`namespace` (empty for the wallet's own), `organization`, `contentType`
+(`[a-zA-Z0-9_-]{1,64}`), `mimeType` (required with a binary, empty without one),
+`createdAt` (ms), `deadline` (seconds), `salt` and `message`, with the binary as
+the multipart file or `binaryData`; for a delete `namespace`, `contentPath`,
+`deadline` and `salt`. The validator computes `messageHash` as keccak256 of the
+UTF-8 `message` and `binarySha256`/`binarySize` from the bytes it receives,
+before it stores them. A `proposalId`, if sent, must equal the digest
+(`400 proposal_id_mismatch`). Other refusals: `400 envelope_expired` once
+`deadline` has passed (checked at admission only), `400 invalid_envelope`,
+`400 unsupported_envelope_version`, and `401 signature_invalid`. A write is
+stored at `<namespace content root>/<contentType>-<createdAt>-<proposalId[2..10]>`,
+derived from signed fields; the response reports `"proposalIdSource":"envelope"`.
+
+The queue's verifier checks the envelope again. Each replicated write and delete
+carries `envelope` (`v`, `namespace`, `organization`, `createdAt`, `deadline`,
+`salt`, `binarySha256`, `binarySize`), a top-level `proposalId`, and an
+`admission` stamp, `envelope-v1` or `legacy`, next to `paymentMode`. Every member
+recomputes the digest from the replicated fields and the message, checks the
+binary against the `blobId` (`<sha256>#<length>`, or the inlined bytes of a small
+binary) without reading it, the path against the derived one, and the
+`proposalId` against the digest, all without a clock; `verify.signatures.on.apply`
+turns off only the signature recovery. A member that requires envelopes stops on
+an entry stamped `legacy`, as on a payment-mode mismatch. Entries without the
+stamp, written by older versions, still apply with the legacy check.
+
+The legacy form (a `personal_sign` over the write's `message` or the delete's
+`contentPath`, and a client-chosen `proposalId`) is admitted only while
+`admission.envelope` is `both`, and only in mock; otherwise it is refused with
+`400 envelope_required`.
 
 Writes and deletes are paid through the payment contract; garbage collection is not
 paid and cannot be triggered over HTTP. A delete removes the content node, and Oak's

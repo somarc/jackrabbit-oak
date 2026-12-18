@@ -31,6 +31,7 @@ import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.ConsensusSafety;
 import org.apache.jackrabbit.oak.segment.consensus.eth.BeaconChainClient;
 import org.apache.jackrabbit.oak.segment.consensus.leader.ValidatorRole;
+import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueuePolicy;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ReplicatedDurability;
 import org.apache.jackrabbit.oak.segment.consensus.service.AppliedLogPosition;
 import org.apache.jackrabbit.oak.segment.consensus.service.BinaryReleaseApplicationService;
@@ -273,6 +274,7 @@ public class AeronConsensusEngine implements ClusteredService {
             }
         );
         this.messageDispatcher.setPaymentMode(paymentMode);
+        this.messageDispatcher.setEnvelopeRequired(ProposalQueuePolicy::envelopeRequired);
         FederationApplicationService federationApplier = new FederationApplicationService(() -> nodeStore);
         this.messageDispatcher.setFederationCallback(new MessageDispatcher.FederationCallback() {
             @Override

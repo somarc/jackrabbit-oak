@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.queue;
 
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -124,6 +125,7 @@ final class ProposalPersistenceStore {
         private final String durabilityError;
         private final String durableHead;
         private boolean appendedToLog;
+        private OakEnvelope envelope;
 
         private StoredProposal(String proposalId,
                                String ethereumTxHash,
@@ -209,6 +211,7 @@ final class ProposalPersistenceStore {
                 proposal.getDurableHead()
             );
             stored.appendedToLog = proposal.isAppendedToLog();
+            stored.envelope = proposal.getEnvelope();
             return stored;
         }
 
@@ -231,6 +234,7 @@ final class ProposalPersistenceStore {
             proposal.setTier(tier);
             proposal.setBlobId(blobId);
             proposal.setMimeType(mimeType);
+            proposal.setEnvelope(envelope);
             proposal.setPayloadRef(payloadRef);
             proposal.setPayloadSizeBytes(payloadSizeBytes);
             proposal.setPayloadSha256(payloadSha256);

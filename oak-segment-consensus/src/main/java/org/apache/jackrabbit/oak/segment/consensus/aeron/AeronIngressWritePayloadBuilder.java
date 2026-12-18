@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueuedProposal;
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 
 import java.util.List;
@@ -27,7 +28,8 @@ import static org.apache.jackrabbit.oak.segment.consensus.aeron.AeronIngressPayl
 final class AeronIngressWritePayloadBuilder {
 
     // The payment mode this member admits writes in, stamped on every write and delete so that a member in another
-    // mode stops instead of applying them (MessageDispatcher). Null stamps nothing.
+    // mode stops instead of applying them (MessageDispatcher), together with how the entry was admitted
+    // ("envelope-v1" or "legacy"), on which a member requiring envelopes stops. Null stamps neither.
     private final String paymentMode;
 
     AeronIngressWritePayloadBuilder() {
@@ -60,6 +62,7 @@ final class AeronIngressWritePayloadBuilder {
                                                      MutationAuditMetadata auditMetadata) {
         StringBuilder json = new StringBuilder();
         json.append("{");
+        appendProposalId(json, auditMetadata != null ? auditMetadata.getProposalId() : null);
         appendWriteFields(json, walletAddress, path, contentType, message, signature);
         if (term != null) {
             json.append(",\"term\":").append(term.intValue());
@@ -69,7 +72,7 @@ final class AeronIngressWritePayloadBuilder {
             json,
             auditMetadata != null ? auditMetadata.withOperation(MutationAuditMetadata.Operation.WRITE) : null
         );
-        appendOptional(json, "paymentMode", paymentMode);
+        appendAdmission(json, auditMetadata != null ? auditMetadata.getEnvelope() : null);
         json.append("}");
         return AeronIngressPayloadSupport.encode(SimpleMessageHeader.TEMPLATE_ID_WRITE_PROPOSAL, json.toString());
     }
@@ -81,6 +84,7 @@ final class AeronIngressWritePayloadBuilder {
                                             MutationAuditMetadata auditMetadata) {
         StringBuilder json = new StringBuilder();
         json.append("{");
+        appendProposalId(json, auditMetadata != null ? auditMetadata.getProposalId() : null);
         json.append("\"walletAddress\":\"").append(escapeJson(walletAddress)).append("\",");
         json.append("\"path\":\"").append(escapeJson(path)).append("\",");
         json.append("\"signature\":\"").append(escapeJson(signature != null ? signature : "")).append("\"");
@@ -91,7 +95,7 @@ final class AeronIngressWritePayloadBuilder {
             json,
             auditMetadata != null ? auditMetadata.withOperation(MutationAuditMetadata.Operation.DELETE) : null
         );
-        appendOptional(json, "paymentMode", paymentMode);
+        appendAdmission(json, auditMetadata != null ? auditMetadata.getEnvelope() : null);
         json.append("}");
         return AeronIngressPayloadSupport.encode(SimpleMessageHeader.TEMPLATE_ID_DELETE_PROPOSAL, json.toString());
     }
@@ -108,7 +112,7 @@ final class AeronIngressWritePayloadBuilder {
             first = false;
 
             json.append("{");
-            json.append("\"proposalId\":\"").append(escapeJson(proposal.getProposalId())).append("\",");
+            appendProposalId(json, proposal.getProposalId());
             if (term != null) {
                 json.append("\"term\":").append(term.intValue()).append(",");
             }
@@ -117,7 +121,7 @@ final class AeronIngressWritePayloadBuilder {
             appendBinary(json, proposal.getBlobId(), proposal.getMimeType());
 
             appendAuditMetadata(json, proposal.toAuditMetadata());
-            appendOptional(json, "paymentMode", paymentMode);
+            appendAdmission(json, proposal.getEnvelope());
 
             json.append("}");
         }
@@ -150,11 +154,43 @@ final class AeronIngressWritePayloadBuilder {
         json.append(",\"operation\":\"").append(auditMetadata.getOperation().name()).append("\"");
         appendOptional(json, "transactionId", auditMetadata.getTransactionId());
         appendOptional(json, "correlationId", auditMetadata.getCorrelationId());
-        appendOptional(json, "proposalId", auditMetadata.getProposalId());
         appendOptional(json, "ethereumTxHash", auditMetadata.getEthereumTxHash());
         appendLongField(json, "confirmedBlockNumber", auditMetadata.getConfirmedBlockNumber());
         appendLongField(json, "ethereumObservedEpoch", auditMetadata.getEthereumObservedEpoch());
         appendLongField(json, "ethereumFinalizedEpoch", auditMetadata.getEthereumFinalizedEpoch());
+    }
+
+    private static void appendProposalId(StringBuilder json, String proposalId) {
+        if (proposalId != null && !proposalId.isEmpty()) {
+            json.append("\"proposalId\":\"").append(escapeJson(proposalId)).append("\",");
+        }
+    }
+
+    /**
+     * The envelope's own fields; the wallet, contentType, mimeType, message and (a delete's contentPath) path are the
+     * entry's top-level fields.
+     */
+    private void appendAdmission(StringBuilder json, OakEnvelope envelope) {
+        if (envelope != null) {
+            json.append(",\"envelope\":{\"v\":").append(OakEnvelope.VERSION);
+            appendOptional(json, "namespace", envelope.namespace());
+            if (envelope.kind() == OakEnvelope.Kind.WRITE) {
+                appendOptional(json, "organization", envelope.organization());
+                json.append(",\"createdAt\":").append(envelope.createdAt());
+            }
+            json.append(",\"deadline\":").append(envelope.deadline());
+            appendOptional(json, "salt", envelope.salt());
+            if (envelope.kind() == OakEnvelope.Kind.WRITE) {
+                appendOptional(json, "binarySha256", envelope.binarySha256());
+                json.append(",\"binarySize\":").append(envelope.binarySize());
+            }
+            json.append("}");
+        }
+        if (paymentMode != null) {
+            appendOptional(json, "paymentMode", paymentMode);
+            appendOptional(json, "admission",
+                envelope != null ? OakEnvelope.ADMISSION_ENVELOPE : OakEnvelope.ADMISSION_LEGACY);
+        }
     }
 
     private void appendLongField(StringBuilder json, String field, Long value) {

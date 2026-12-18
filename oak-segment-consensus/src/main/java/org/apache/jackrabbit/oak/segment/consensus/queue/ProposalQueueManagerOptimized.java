@@ -30,6 +30,7 @@ import org.apache.jackrabbit.oak.segment.consensus.federation.DirectorySnapshot;
 import org.apache.jackrabbit.oak.segment.consensus.federation.NamespaceAuthority;
 import org.apache.jackrabbit.oak.segment.consensus.genesis.CanonicalGenesisContent;
 import org.apache.jackrabbit.oak.segment.consensus.security.EthereumSignatureVerifier;
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
@@ -40,6 +41,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -1196,6 +1198,32 @@ public class ProposalQueueManagerOptimized {
             ValidatorEarningsTracker.PaymentTier tier,
             String blobId,
             String mimeType) {
+        return enqueueWrite(proposalId, ethereumTxHash, walletAddress, path, contentType, message, signature, tier,
+            blobId, mimeType, null);
+    }
+
+    /**
+     * Queue a write admitted with a signed envelope; its proposal id is the envelope's digest, and the verifier
+     * checks the envelope instead of a signed message.
+     */
+    public QueuedProposal queueEnvelopeWrite(
+            String proposalId,
+            String ethereumTxHash,
+            String walletAddress,
+            String path,
+            String message,
+            String signature,
+            String blobId,
+            String mimeType,
+            OakEnvelope envelope) {
+        return enqueueWrite(proposalId, ethereumTxHash, walletAddress, path, envelope.contentType(), message,
+            signature, ValidatorEarningsTracker.PaymentTier.STANDARD, blobId, mimeType, envelope);
+    }
+
+    private QueuedProposal enqueueWrite(String proposalId, String ethereumTxHash, String walletAddress, String path,
+                                        String contentType, String message, String signature,
+                                        ValidatorEarningsTracker.PaymentTier tier, String blobId, String mimeType,
+                                        OakEnvelope envelope) {
         long epoch = resolveCurrentEpoch();
         CanonicalGenesisContent.requireMutable(walletAddress, path);
         enforceAdmissionCapacity();
@@ -1204,6 +1232,7 @@ public class ProposalQueueManagerOptimized {
         proposal.setContentType(contentType);
         proposal.setBlobId(blobId);
         proposal.setMimeType(mimeType);
+        proposal.setEnvelope(envelope);
         attachPayloadState(proposal, message, pendingCount);
         admit(proposal);
         log.debug("📥 Queued proposal {} for EVM verification in epoch {} (queue size: {})",
@@ -1231,12 +1260,31 @@ public class ProposalQueueManagerOptimized {
             String path,
             String signature,
             ValidatorEarningsTracker.PaymentTier tier) {
+        return enqueueDelete(proposalId, ethereumTxHash, walletAddress, path, signature, tier, null);
+    }
+
+    /** Queue a delete admitted with a signed envelope, whose digest is the proposal id. */
+    public QueuedProposal queueEnvelopeDelete(
+            String proposalId,
+            String ethereumTxHash,
+            String walletAddress,
+            String path,
+            String signature,
+            OakEnvelope envelope) {
+        return enqueueDelete(proposalId, ethereumTxHash, walletAddress, path, signature,
+            ValidatorEarningsTracker.PaymentTier.STANDARD, envelope);
+    }
+
+    private QueuedProposal enqueueDelete(String proposalId, String ethereumTxHash, String walletAddress, String path,
+                                         String signature, ValidatorEarningsTracker.PaymentTier tier,
+                                         OakEnvelope envelope) {
         CanonicalGenesisContent.requireMutable(walletAddress, path);
         enforceAdmissionCapacity();
         long currentEpoch = resolveCurrentEpoch();
         QueuedProposal proposal =
             newPendingProposal(proposalId, ethereumTxHash, walletAddress, path, signature, currentEpoch, tier);
         proposal.setType(QueuedProposal.ProposalType.DELETE);
+        proposal.setEnvelope(envelope);
         proposal.setContentType("delete");
         proposal.setMessage("");
         admit(proposal);
@@ -1385,6 +1433,38 @@ public class ProposalQueueManagerOptimized {
             proposal.clearMessage();
             payloadDiskOnlyCount.incrementAndGet();
         }
+    }
+
+    /**
+     * Null when the proposal's admission holds: a legacy proposal while the policy admits it, or an envelope whose
+     * digest in this cluster's domain is the proposal id and whose signature is the wallet's. A write's message hash
+     * is recomputed from the queued message.
+     */
+    private String envelopeError(QueuedProposal proposal) {
+        OakEnvelope envelope = proposal.getEnvelope();
+        if (envelope == null) {
+            return ProposalQueuePolicy.envelopeRequired()
+                ? "Admission requires a signed envelope; legacy proposal " + proposal.getProposalId() + " refused"
+                : null;
+        }
+        Supplier<NodeState> rootSupplier = committedRoot;
+        OakEnvelope.Domain domain = OakEnvelope.Domain.current(rootSupplier != null ? rootSupplier.get() : null);
+        if (domain == null) {
+            return "Envelope cannot be verified before genesis";
+        }
+        if (envelope.kind() == OakEnvelope.Kind.WRITE
+                && !envelope.messageHash().equals(OakEnvelope.messageHash(resolveProposalMessage(proposal)))) {
+            return "Queued message does not match the envelope's messageHash";
+        }
+        String digest = envelope.digest(domain);
+        if (!digest.equalsIgnoreCase(proposal.getProposalId())) {
+            return "proposalId is not the envelope digest " + digest;
+        }
+        if (!EthereumSignatureVerifier.verifyDigestSignature(HexFormat.of().parseHex(digest.substring(2)),
+                proposal.getSignature(), proposal.getWalletAddress())) {
+            return "Envelope signature verification failed for wallet " + proposal.getWalletAddress();
+        }
+        return null;
     }
 
     /**
@@ -2050,7 +2130,13 @@ public class ProposalQueueManagerOptimized {
                     }
 
                     long signatureStartNs = System.nanoTime();
-                    boolean signatureValid = EthereumSignatureVerifier
+                    String envelopeError = envelopeError(proposal);
+                    if (envelopeError != null) {
+                        verifierRejectedCount.incrementAndGet();
+                        rejectProposal(proposal, envelopeError);
+                        continue;
+                    }
+                    boolean signatureValid = proposal.getEnvelope() != null || EthereumSignatureVerifier
                         .verifySignature(signedMessage, proposalSignature, proposal.getWalletAddress());
                     long signatureNanos = System.nanoTime() - signatureStartNs;
                     verifierSignatureNanos.addAndGet(signatureNanos);

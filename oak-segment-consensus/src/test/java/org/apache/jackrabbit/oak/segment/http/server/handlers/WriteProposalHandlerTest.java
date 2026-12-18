@@ -310,10 +310,10 @@ public class WriteProposalHandlerTest {
     }
 
     @Test
-    public void testHandleProposeWriteRejectsCryptographicallyInvalidSignatureInChainBackedMode() throws Exception {
+    public void testHandleProposeWriteRejectsCryptographicallyInvalidLegacySignature() throws Exception {
         Assume.assumeTrue("Requires full Ethereum signature verification", EthereumSignatureVerifier.isFullVerificationAvailable());
 
-        withChainBackedMode();
+        withLegacyAdmission();
         SignedRequest signedRequest = signedRequest("signed message");
         ServerContext context = readyContext();
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
@@ -472,8 +472,8 @@ public class WriteProposalHandlerTest {
     }
 
     @Test
-    public void testHandleProposeWriteRejectsMissingProposalIdInSepoliaMode() throws Exception {
-        withChainBackedMode();
+    public void testHandleProposeWriteRejectsMissingLegacyProposalId() throws Exception {
+        withLegacyAdmission();
         SignedRequest signedRequest = signedRequest("chain-backed message");
         ServerContext context = readyContext();
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
@@ -496,8 +496,8 @@ public class WriteProposalHandlerTest {
     }
 
     @Test
-    public void testHandleProposeWriteRejectsUuidProposalIdInSepoliaMode() throws Exception {
-        withChainBackedMode();
+    public void testHandleProposeWriteRejectsUuidLegacyProposalId() throws Exception {
+        withLegacyAdmission();
         SignedRequest signedRequest = signedRequest("chain-backed uuid message");
         ServerContext context = readyContext();
         context.proposalQueueManager = mock(ProposalQueueManagerOptimized.class);
@@ -1208,6 +1208,12 @@ public class WriteProposalHandlerTest {
         config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
         config.set(BlockchainConfigTuningConfig.class, "rpc.url", "https://rpc.example.invalid");
         config.set(BlockchainConfigTuningConfig.class, "contract.address", "0x1111111111111111111111111111111111111112");
+        BlockchainConfig.reset();
+    }
+
+    /** Legacy (message-signed) admission: mock with the default admission.envelope=both; chain modes refuse it. */
+    private void withLegacyAdmission() {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();
     }
 

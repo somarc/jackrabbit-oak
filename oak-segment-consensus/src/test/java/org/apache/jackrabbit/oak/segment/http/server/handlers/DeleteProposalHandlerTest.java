@@ -284,8 +284,8 @@ public class DeleteProposalHandlerTest {
     }
 
     @Test
-    public void testHandleDeleteProposalRejectsMissingProposalIdInChainBackedMode() throws Exception {
-        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
+    public void testHandleDeleteProposalRejectsMissingLegacyProposalId() throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
 
         MemoryNodeStore nodeStore = new MemoryNodeStore();
@@ -338,8 +338,8 @@ public class DeleteProposalHandlerTest {
     }
 
     @Test
-    public void testHandleDeleteProposalQueuesChainBackedDeleteWithClientProposalId() throws Exception {
-        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
+    public void testHandleDeleteProposalQueuesLegacyDeleteWithClientProposalId() throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
 
         String proposalId = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -403,8 +403,8 @@ public class DeleteProposalHandlerTest {
     }
 
     @Test
-    public void testHandleDeleteProposalRejectsChainBackedDeleteNotSignedOverContentPath() throws Exception {
-        config.set(BlockchainConfigTuningConfig.class, "mode", "sepolia");
+    public void testHandleDeleteProposalRejectsLegacyDeleteNotSignedOverContentPath() throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig.reset();
 
         Credentials credentials = Credentials.create(TEST_PRIVATE_KEY);

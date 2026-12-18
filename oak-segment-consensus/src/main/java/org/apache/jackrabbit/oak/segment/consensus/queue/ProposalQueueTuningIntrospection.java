@@ -53,6 +53,7 @@ public final class ProposalQueueTuningIntrospection {
         values.put("payload_spill_max_bytes", tuning.payloadSpillMaxBytes());
         values.put("hard_max_pending_proposals", tuning.hardMaxPendingProposals());
         values.put("payload_spill_dir", tuning.payloadSpillDir());
+        values.put("admission_envelope", tuning.envelopeRequired() ? "required" : "both");
         return values;
     }
 }

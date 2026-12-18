@@ -166,6 +166,14 @@ public @interface ProposalQueueTuningConfig {
     String payload_spill_dir() default ProposalQueueTuning.DEFAULT_PAYLOAD_SPILL_DIR;
 
     @AttributeDefinition(
+        name = "Envelope Admission",
+        description = "both: writes and deletes are admitted with a signed EIP-712 envelope or the legacy signed "
+            + "message. required: only with an envelope; a member then also stops on a replicated entry admitted "
+            + "without one. Any other value is treated as required. The chain-backed modes always require it."
+    )
+    String admission_envelope() default ProposalQueueTuning.DEFAULT_ADMISSION_ENVELOPE;
+
+    @AttributeDefinition(
         name = "Persistence Directory",
         description = "Where the leader persists queued proposals. Empty: <store>/proposal-queue."
     )

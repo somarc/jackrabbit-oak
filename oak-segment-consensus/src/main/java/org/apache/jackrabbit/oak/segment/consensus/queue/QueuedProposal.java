@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.queue;
 
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 
 /**
@@ -53,6 +54,7 @@ public class QueuedProposal implements java.io.Serializable {
         org.apache.jackrabbit.oak.segment.consensus.economics.ValidatorEarningsTracker.PaymentTier.STANDARD; // Payment tier for priority handling
     private volatile String blobId; // Oak blob ID for eager binary upload
     private volatile String mimeType; // MIME type for binary
+    private volatile OakEnvelope envelope; // Signed admission envelope; null for a legacy proposal
     private volatile int retryCount = 0; // Number of times this proposal has been retried
     private volatile long lastRetryTimestamp = 0; // Timestamp of last retry attempt
     private volatile long verifiedTimestampMs = 0; // Timestamp when proposal entered verified release scheduling
@@ -262,6 +264,14 @@ public class QueuedProposal implements java.io.Serializable {
         this.mimeType = mimeType;
     }
 
+    public OakEnvelope getEnvelope() {
+        return envelope;
+    }
+
+    public void setEnvelope(OakEnvelope envelope) {
+        this.envelope = envelope;
+    }
+
     public MutationAuditMetadata toAuditMetadata() {
         return new MutationAuditMetadata(
             type == ProposalType.DELETE ? MutationAuditMetadata.Operation.DELETE : MutationAuditMetadata.Operation.WRITE,
@@ -272,7 +282,7 @@ public class QueuedProposal implements java.io.Serializable {
             confirmedBlock,
             null,
             null
-        );
+        ).withEnvelope(envelope);
     }
 
     /**

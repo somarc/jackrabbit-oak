@@ -143,7 +143,11 @@ public class DeleteApplicationService {
             if (signature == null) {
                 throw new MutationRejectedException("Missing signature in replicated delete");
             }
-            signatureCheck.require(path, signature, walletAddress);
+            if (auditMetadata != null && auditMetadata.getEnvelope() != null) {
+                signatureCheck.requireEnvelope(auditMetadata.getEnvelope(), root, proposalId, path, null, signature);
+            } else {
+                signatureCheck.require(path, signature, walletAddress);
+            }
             
             // Validate path format
             String[] pathParts = path.split("/");
