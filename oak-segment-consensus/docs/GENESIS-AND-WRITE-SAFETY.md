@@ -118,6 +118,11 @@ callback). Later callbacks cannot continue applying commands. Health reports fai
 and ordinary HTTP routes return 503 until restart and repair. Startup is not
 write-ready until canonical genesis is verified.
 
+Any Aeron agent that stops, including one whose start fails (a snapshot recording
+that cannot be read, or a store that does not match the log), takes the same
+shutdown and process-exit path without a crash record. A member never keeps
+serving HTTP with no consensus service behind it.
+
 Every replicated write, delete, batch item, genesis, charter, directory update and
 binary release records its applied-log watermark (Aeron log position, batch item, and term) under the hidden root node
 `:consensus` in the same Oak merge as the mutation. Replay skips entries at or below
