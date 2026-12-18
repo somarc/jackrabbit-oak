@@ -2,7 +2,7 @@
 
 [![Oak Segment Consensus](https://github.com/somarc/jackrabbit-oak/actions/workflows/build.yml/badge.svg?branch=trunk)](https://github.com/somarc/jackrabbit-oak/actions/workflows/build.yml)
 
-The validator runtime for [Oak Chain](https://somarc.github.io/oak-chain-docs/). A
+The validator runtime for [Oak Chain](https://oakchain.net/). A
 group of validators replicates one Apache Jackrabbit Oak content repository:
 [Aeron Cluster](https://aeron.io/) orders every write, and each validator applies
 the ordered writes to its own Oak Segment (TAR) store. Large binaries are stored
@@ -481,7 +481,7 @@ paid and cannot be triggered over HTTP. A delete removes the content node, and O
 own revision GC reclaims the space; see [Garbage collection](#garbage-collection).
 
 The governed read routes are published as an
-[OpenAPI contract](https://somarc.github.io/oak-chain-docs/openapi-validator-source.yaml).
+[OpenAPI contract](docs/openapi-validator-source.yaml).
 The built-in dashboard (`/`), `/explorer`, `/api-browser` and `/console/configMgr`
 are local diagnostic pages; integrations should use the API rather than dashboard
 badges.
