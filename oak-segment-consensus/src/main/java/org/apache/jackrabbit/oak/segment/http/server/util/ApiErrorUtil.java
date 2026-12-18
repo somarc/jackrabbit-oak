@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.http.server.util;
 
 import jakarta.servlet.http.HttpServletResponse;
 import org.apache.jackrabbit.oak.segment.consensus.mount.MountReadFailures;
+import org.eclipse.jetty.http.HttpException;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -50,21 +51,45 @@ public final class ApiErrorUtil {
         response.setCharacterEncoding("UTF-8");
         response.setStatus(statusCode);
 
-        String safeMessage = escapeJson(message);
-        String safeCode = escapeJson(code != null ? code : defaultCode(statusCode));
-
-        StringBuilder json = new StringBuilder();
-        json.append("{");
-        json.append("\"success\":false,");
-        json.append("\"error\":\"").append(safeMessage).append("\",");
-        json.append("\"code\":\"").append(safeCode).append("\",");
-        json.append("\"status\":").append(statusCode).append(",");
-        json.append("\"timestamp\":").append(System.currentTimeMillis());
-        json.append("}");
-
         try (PrintWriter writer = response.getWriter()) {
-            writer.write(json.toString());
+            writer.write(errorJson(statusCode, code, message));
         }
+    }
+
+    /** The JSON body of an error response; a null code is derived from the status. */
+    public static String errorJson(int statusCode, String code, String message) {
+        return "{\"success\":false,"
+            + "\"error\":\"" + escapeJson(message) + "\","
+            + "\"code\":\"" + escapeJson(code != null ? code : defaultCode(statusCode)) + "\","
+            + "\"status\":" + statusCode + ","
+            + "\"timestamp\":" + System.currentTimeMillis()
+            + "}";
+    }
+
+    /**
+     * Answers a request that failed with {@code e}: with Jetty's 4xx when Jetty could not parse the request (a
+     * malformed form, multipart body or query string), anywhere in the cause chain, otherwise 500 with
+     * {@code failure} (if not null) before the exception's message.
+     */
+    public static void sendFailure(HttpServletResponse response, Throwable e, String failure) throws IOException {
+        HttpException malformed = malformedRequest(e);
+        if (malformed != null) {
+            sendJsonError(response, malformed.getCode(), malformed.getCode() == HttpServletResponse.SC_BAD_REQUEST
+                ? "malformed_request" : null, "Malformed request: " + malformed.getReason());
+        } else {
+            sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                failure != null ? failure + ": " + e.getMessage() : e.getMessage());
+        }
+    }
+
+    /** Jetty's exception for a request it could not parse, found in the cause chain, or null. */
+    public static HttpException malformedRequest(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof HttpException && ((HttpException) t).getCode() >= 400 && ((HttpException) t).getCode() < 500) {
+                return (HttpException) t;
+            }
+        }
+        return null;
     }
 
     private static String defaultCode(int statusCode) {
@@ -81,6 +106,8 @@ public final class ApiErrorUtil {
                 return "conflict";
             case HttpServletResponse.SC_GONE:
                 return "gone";
+            case HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE:
+                return "request_too_large";
             case HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE:
                 return "unsupported_media_type";
             case HttpServletResponse.SC_SERVICE_UNAVAILABLE:

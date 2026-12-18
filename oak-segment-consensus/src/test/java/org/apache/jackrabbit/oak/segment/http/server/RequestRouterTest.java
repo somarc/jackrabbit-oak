@@ -1474,6 +1474,19 @@ public class RequestRouterTest {
         });
     }
 
+    @Test
+    public void aMalformedDownloadUrlIdIsRefusedBeforeTheSigningConfiguration() throws Exception {
+        withRoutingProperties(true, () -> {
+            RequestRouter router = new RequestRouter(newContext());
+            HttpServletResponse response = responseWithBody();
+
+            router.route(attributedRequest("GET", "/v1/binary/download-url/not~an~id", Map.of()), response);
+
+            verify(response).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            assertTrue(body.toString(), body.toString().contains("\"code\":\"invalid_blob_id\""));
+        });
+    }
+
     private HttpServletRequest attributedRequest(String method, String uri, Map<String, String> parameters) {
         HttpServletRequest request = request(method, uri);
         Map<String, Object> attributes = new HashMap<>();

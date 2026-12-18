@@ -561,7 +561,7 @@ public class WriteProposalHandler {
                 "Proposal queue overloaded. Retry in a few seconds.");
         } catch (Exception e) {
             log.error("❌ Test write failed", e);
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Test write failed: " + e.getMessage());
+            ApiErrorUtil.sendFailure(response, e, "Test write failed");
         }
     }
 

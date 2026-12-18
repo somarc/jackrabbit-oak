@@ -47,6 +47,7 @@ import org.apache.jackrabbit.oak.segment.http.server.util.ApiErrorUtil;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
 import org.apache.jackrabbit.oak.segment.http.server.sse.EventBroadcaster;
 import org.apache.jackrabbit.oak.spi.state.NodeState;
+import org.eclipse.jetty.http.HttpException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -416,9 +417,11 @@ public class RequestRouter implements AutoCloseable {
         } catch (Exception e) {
             log.error("Error routing request: " + path, e);
             if (isApiPath(path)) {
-                ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, e.getMessage());
+                ApiErrorUtil.sendFailure(response, e, null);
             } else {
-                response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, e.getMessage());
+                HttpException malformed = ApiErrorUtil.malformedRequest(e);
+                response.sendError(malformed != null ? malformed.getCode() : HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    e.getMessage());
             }
         }
     }
@@ -469,6 +472,11 @@ public class RequestRouter implements AutoCloseable {
      */
     private void handleDownloadUrl(HttpServletRequest request, HttpServletResponse response, String blobId)
             throws IOException {
+        if (BlobUrlSigner.normalizeBlobId(blobId) == null) {
+            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "invalid_blob_id",
+                "blobId must match [A-Za-z0-9._-]{1,256}, optionally with a #length suffix");
+            return;
+        }
         if (!blobUrlSigner.enabled()) {
             ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE,
                 "blob_url_signing_not_configured", "Set keys of " + ValidatorConfiguration.pid(BlobUrlTuningConfig.class) + " to issue signed blob URLs");

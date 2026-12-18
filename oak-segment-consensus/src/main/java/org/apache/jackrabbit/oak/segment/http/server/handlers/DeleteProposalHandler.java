@@ -269,7 +269,7 @@ public class DeleteProposalHandler {
 
         } catch (Exception e) {
             log.error("❌ Delete proposal failed", e);
-            ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Delete proposal failed: " + e.getMessage());
+            ApiErrorUtil.sendFailure(response, e, "Delete proposal failed");
         }
     }
 }

@@ -618,6 +618,33 @@ public class WriteProposalHandlerTest {
     }
 
     @Test
+    public void aMalformedFormOrMultipartBodyIsAGoverned400() throws Exception {
+        ServerContext context = registeredContext();
+        HttpServletRequest form = request();
+        when(form.getParameter(anyString())).thenThrow(new org.eclipse.jetty.http.BadMessageException(
+            "Unable to parse form content"));
+        StringWriter formBody = new StringWriter();
+        HttpServletResponse formResponse = responseWithBody(formBody);
+
+        new WriteProposalHandler(context).handleProposeWrite(form, formResponse);
+
+        verify(formResponse).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        assertTrue(formBody.toString(), formBody.toString().contains("\"code\":\"malformed_request\""));
+
+        HttpServletRequest multipart = request();
+        when(multipart.getContentType()).thenReturn("multipart/form-data; boundary=x");
+        when(multipart.getParts()).thenThrow(new jakarta.servlet.ServletException(
+            new org.eclipse.jetty.http.BadMessageException("bad multipart")));
+        StringWriter multipartBody = new StringWriter();
+        HttpServletResponse multipartResponse = responseWithBody(multipartBody);
+
+        new WriteProposalHandler(context).handleProposeWrite(multipart, multipartResponse);
+
+        verify(multipartResponse).setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        assertTrue(multipartBody.toString(), multipartBody.toString().contains("Malformed request: bad multipart"));
+    }
+
+    @Test
     public void testHandleProposeWriteRejectsInvalidOrganizationName() throws Exception {
         config.set(BlockchainConfigTuningConfig.class, "mode", "mock");
         BlockchainConfig.reset();

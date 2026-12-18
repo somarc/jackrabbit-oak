@@ -30,6 +30,7 @@ import java.net.URI;
 import java.nio.file.Paths;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -40,6 +41,16 @@ public class SegmentHttpServerTest {
 
     @Rule
     public final ValidatorConfigurationRule config = ValidatorConfigurationRule.withoutAuth();
+
+    @Test
+    public void jettyRefusalsAreAnsweredAsJsonErrors() throws Exception {
+        SegmentHttpServer httpServer = new SegmentHttpServer(Paths.get("/tmp").toFile(), 0, mock(FileStore.class),
+            mock(NodeStore.class));
+        java.lang.reflect.Field field = SegmentHttpServer.class.getDeclaredField("server");
+        field.setAccessible(true);
+
+        assertTrue(((Server) field.get(httpServer)).getErrorHandler() instanceof JsonErrorHandler);
+    }
 
     @Test
     public void testBindHostLeavesDefaultUnchanged() {
