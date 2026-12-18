@@ -41,6 +41,7 @@ import org.apache.jackrabbit.oak.segment.SegmentBlob;
 import org.apache.jackrabbit.oak.segment.SegmentNodeStore;
 import org.apache.jackrabbit.oak.segment.SegmentNodeStoreBuilders;
 import org.apache.jackrabbit.oak.segment.SegmentNotFoundException;
+import org.apache.jackrabbit.oak.segment.spi.SegmentReadInterruptedException;
 import org.apache.jackrabbit.oak.segment.file.JournalEntry;
 import org.apache.jackrabbit.oak.segment.file.ReadOnlyFileStore;
 import org.apache.jackrabbit.oak.spi.state.ChildNodeEntry;
@@ -69,6 +70,22 @@ public class ConsistencyChecker {
             this.path = path;
         }
 
+    }
+
+    /**
+     * Whether the traversal of a tree should go on after an inconsistency is
+     * found, so that every inconsistent node is reported through
+     * {@link #onCheckNodeError(String, Exception)} and
+     * {@link #onCheckTreeError(String, Exception)}. By default the traversal
+     * stops at the first inconsistency. When enabled, inconsistent paths found
+     * in newer revisions are not probed first and every tree is traversed in
+     * full, so that each revision reports every inconsistent node that can be
+     * reached.
+     *
+     * @return {@code true} to continue after an inconsistency.
+     */
+    protected boolean continueOnError() {
+        return false;
     }
 
     protected void onCheckRevision(String revision) {
@@ -188,8 +205,7 @@ public class ConsistencyChecker {
         NodeState node = getDescendantOrNull(root, path);
 
         if (node == null) {
-            onPathNotFound(path);
-            return true;
+            return false;
         }
 
         return checkNode(node, path, binaries) != null;
@@ -216,7 +232,7 @@ public class ConsistencyChecker {
     }
 
     private String checkTreeConsistency(NodeState root, String path, Set<String> corruptedPaths, boolean binaries, boolean head) {
-        String corruptedPath = findFirstCorruptedPathInSet(root, corruptedPaths, binaries);
+        String corruptedPath = continueOnError() ? null : findFirstCorruptedPathInSet(root, corruptedPaths, binaries);
 
         if (corruptedPath != null) {
             return corruptedPath;
@@ -326,7 +342,9 @@ public class ConsistencyChecker {
     /**
      * Check the consistency of a given subtree and returns the first
      * inconsistent path. If provided, this method probes a set of inconsistent
-     * paths before performing a full traversal of the subtree.
+     * paths before performing a full traversal of the subtree, unless
+     * {@link #continueOnError()} is enabled, in which case the probing is
+     * skipped.
      *
      * @param root           The root node of the subtree.
      * @param corruptedPaths A set of possibly inconsistent paths.
@@ -490,6 +508,8 @@ public class ConsistencyChecker {
             }
 
             return null;
+        } catch (SegmentReadInterruptedException e) {
+            throw e;
         } catch (RuntimeException | IOException e) {
             onCheckNodeError(path, e);
             return path;
@@ -505,28 +525,40 @@ public class ConsistencyChecker {
      * @param checkBinaries if {@code true} full content of binary properties
      *                      will be scanned
      * @return {@code null}, if the node is consistent, or the path of the first
-     * inconsistency otherwise.
+     * inconsistency otherwise. If {@link #continueOnError()} is enabled, the
+     * traversal does not stop at the first inconsistency and the others are
+     * reported through the callbacks.
      */
     private String checkNodeAndDescendants(NodeState node, String path, boolean checkBinaries) {
-        String result = checkNode(node, path, checkBinaries);
-        if (result != null) {
-            return result;
+        String firstError = checkNode(node, path, checkBinaries);
+        if (firstError != null && !continueOnError()) {
+            return firstError;
         }
 
         try {
             for (ChildNodeEntry cne : node.getChildNodeEntries()) {
                 String childName = cne.getName();
                 NodeState child = cne.getNodeState();
-                result = checkNodeAndDescendants(child, concat(path, childName), checkBinaries);
+                String result = checkNodeAndDescendants(child, concat(path, childName), checkBinaries);
                 if (result != null) {
-                    return result;
+                    if (!continueOnError()) {
+                        return result;
+                    }
+                    if (firstError == null) {
+                        firstError = result;
+                    }
                 }
             }
 
-            return null;
+            return firstError;
+        } catch (SegmentReadInterruptedException e) {
+            throw e;
         } catch (RuntimeException e) {
-            onCheckTreeError(path, e);
-            return path;
+            // checkNode already reported this path when its own record is unreadable
+            if (!path.equals(firstError)) {
+                onCheckTreeError(path, e);
+            }
+            return firstError != null ? firstError : path;
         }
     }
 

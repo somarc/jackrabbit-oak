@@ -67,6 +67,21 @@ public class QueryEngineSettings implements QueryEngineSettingsMBean, QueryLimit
 
     public static final String FT_IGNORE_LIMIT_IN_INDEX_SELECTION = "FT_OAK-12057";
 
+    public static final String FT_DISABLE_WARN_SLASH_PROPERTY_NAME = "FT_OAK-12370";
+
+    public static final String FT_OP_FUNCTION = "FT_OAK-12406";
+
+    public static final String OAK_QUERY_OP_FUNCTION = "oak.query.opFunction";
+
+    public static final String FT_XML_NAME_CHARS_IN_PATH = "FT_OAK-12364";
+
+    public static final String FT_QUERY_OPTIMIZER = "FT_QUERY_OPTIMIZER_OAK-12489";
+
+    public static final String OAK_QUERY_OPTIMIZER = "oak.query.optimizer";
+
+    public static final String FT_EMPTY_NODE_NAME_RESTRICTION_LEGACY_MODE =
+            "FT_OAK-12494";
+
     public static final int DEFAULT_PREFETCH_COUNT = Integer.getInteger(OAK_QUERY_PREFETCH_COUNT, -1);
 
     public static final String OAK_QUERY_FAIL_TRAVERSAL = "oak.queryFailTraversal";
@@ -112,6 +127,8 @@ public class QueryEngineSettings implements QueryEngineSettingsMBean, QueryLimit
 
     private final QueryValidator queryValidator = new QueryValidator();
 
+    private final QueryOptimizer queryOptimizer = new QueryOptimizer();
+
     private String[] classNamesIgnoredInCallTrace = new String[] {};
 
 
@@ -125,6 +142,11 @@ public class QueryEngineSettings implements QueryEngineSettingsMBean, QueryLimit
     private Feature sortUnionQueryLegacyModeFeature;
     private Feature optimizeXPathUnion;
     private Feature ignoreLimitInIndexSelectionFeature;
+    private Feature disableWarnSlashPropertyNameFeature;
+    private Feature opFunctionFeature;
+    private Feature xmlNameCharsInPathFeature;
+    private Feature queryOptimizerFeature;
+    private Feature emptyNodeNameRestrictionLegacyModeFeature;
 
     private String autoOptionsMappingJson = "{}";
     private QueryOptions.AutomaticQueryOptionsMapping autoOptionsMapping = new QueryOptions.AutomaticQueryOptionsMapping(autoOptionsMappingJson);
@@ -255,6 +277,57 @@ public class QueryEngineSettings implements QueryEngineSettingsMBean, QueryLimit
     public boolean isIgnoreLimitInIndexSelection() {
         // enabled if the feature toggle is not used
         return ignoreLimitInIndexSelectionFeature == null || ignoreLimitInIndexSelectionFeature.isEnabled();
+    }
+
+    public void setDisableWarnSlashPropertyNameFeature(@Nullable Feature feature) {
+        this.disableWarnSlashPropertyNameFeature = feature;
+    }
+
+    public boolean isWarnOnSlashInPropertyNameEnabled() {
+        // The warning is on by default; enabling this opt-out toggle suppresses it.
+        return disableWarnSlashPropertyNameFeature == null || !disableWarnSlashPropertyNameFeature.isEnabled();
+    }
+
+    public void setOpFunctionFeature(@Nullable Feature feature) {
+        this.opFunctionFeature = feature;
+    }
+
+    public boolean isOpFunctionEnabled() {
+        // the op(a, operator, b) function is disabled by default;
+        // it is enabled by either the feature toggle or the system property
+        return Boolean.getBoolean(OAK_QUERY_OP_FUNCTION) ||
+                (opFunctionFeature != null && opFunctionFeature.isEnabled());
+    }
+
+    public void setXmlNameCharsInPathFeature(@Nullable Feature feature) {
+        this.xmlNameCharsInPathFeature = feature;
+    }
+
+    public boolean isXmlNameCharsInPathEnabled() {
+        // enabled if the feature toggle is not used
+        return xmlNameCharsInPathFeature == null || xmlNameCharsInPathFeature.isEnabled();
+    }
+
+    public void setQueryOptimizerFeature(@Nullable Feature feature) {
+        this.queryOptimizerFeature = feature;
+    }
+
+    public boolean isQueryOptimizerEnabled() {
+        return Boolean.getBoolean(OAK_QUERY_OPTIMIZER)
+                || (queryOptimizerFeature != null && queryOptimizerFeature.isEnabled());
+    }
+
+    public QueryOptimizer getQueryOptimizer() {
+        return queryOptimizer;
+    }
+
+    public void setEmptyNodeNameRestrictionLegacyModeFeature(@Nullable Feature feature) {
+        this.emptyNodeNameRestrictionLegacyModeFeature = feature;
+    }
+
+    public boolean isEmptyNodeNameRestrictionEnabled() {
+        return emptyNodeNameRestrictionLegacyModeFeature == null
+                || !emptyNodeNameRestrictionLegacyModeFeature.isEnabled();
     }
 
     public String getStrictPathRestriction() {

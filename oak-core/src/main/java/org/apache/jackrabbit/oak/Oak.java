@@ -69,6 +69,8 @@ import org.apache.jackrabbit.oak.plugins.commit.ConflictValidatorProvider;
 import org.apache.jackrabbit.oak.plugins.index.AsyncIndexUpdate;
 import org.apache.jackrabbit.oak.plugins.index.CompositeIndexEditorProvider;
 import org.apache.jackrabbit.oak.plugins.index.IndexConstants;
+import org.apache.jackrabbit.oak.plugins.index.IndexManagerMBean;
+import org.apache.jackrabbit.oak.plugins.index.IndexManagerMBeanImpl;
 import org.apache.jackrabbit.oak.plugins.index.IndexEditorProvider;
 import org.apache.jackrabbit.oak.plugins.index.IndexMBeanRegistration;
 import org.apache.jackrabbit.oak.plugins.index.IndexUpdateProvider;
@@ -589,6 +591,28 @@ public class Oak {
             LOG.info("Registered ignore limit in index selection feature: " + QueryEngineSettings.FT_IGNORE_LIMIT_IN_INDEX_SELECTION);
             closer.register(ignoreLimitInIndexSelection);
             queryEngineSettings.setIgnoreLimitInIndexSelectionFeature(ignoreLimitInIndexSelection);
+            Feature disableWarnSlashPropertyName = newFeature(QueryEngineSettings.FT_DISABLE_WARN_SLASH_PROPERTY_NAME, whiteboard);
+            LOG.info("Registered disable warn slash property name feature: " + QueryEngineSettings.FT_DISABLE_WARN_SLASH_PROPERTY_NAME);
+            closer.register(disableWarnSlashPropertyName);
+            queryEngineSettings.setDisableWarnSlashPropertyNameFeature(disableWarnSlashPropertyName);
+            Feature opFunctionFeature = newFeature(QueryEngineSettings.FT_OP_FUNCTION, whiteboard);
+            LOG.info("Registered op(a, operator, b) function feature: " + QueryEngineSettings.FT_OP_FUNCTION);
+            closer.register(opFunctionFeature);
+            queryEngineSettings.setOpFunctionFeature(opFunctionFeature);
+            Feature xmlNameCharsInPath = newFeature(QueryEngineSettings.FT_XML_NAME_CHARS_IN_PATH, whiteboard);
+            LOG.info("Registered XML name characters in path feature: " + QueryEngineSettings.FT_XML_NAME_CHARS_IN_PATH);
+            closer.register(xmlNameCharsInPath);
+            queryEngineSettings.setXmlNameCharsInPathFeature(xmlNameCharsInPath);
+            Feature queryOptimizer = newFeature(QueryEngineSettings.FT_QUERY_OPTIMIZER, whiteboard);
+            LOG.info("Registered query optimizer feature: " + QueryEngineSettings.FT_QUERY_OPTIMIZER);
+            closer.register(queryOptimizer);
+            queryEngineSettings.unwrap().setQueryOptimizerFeature(queryOptimizer);
+            Feature emptyNodeNameRestrictionLegacyMode =
+                    newFeature(QueryEngineSettings.FT_EMPTY_NODE_NAME_RESTRICTION_LEGACY_MODE, whiteboard);
+            LOG.info("Registered empty node name restriction legacy mode feature: "
+                    + QueryEngineSettings.FT_EMPTY_NODE_NAME_RESTRICTION_LEGACY_MODE);
+            closer.register(emptyNodeNameRestrictionLegacyMode);
+            queryEngineSettings.setEmptyNodeNameRestrictionLegacyModeFeature(emptyNodeNameRestrictionLegacyMode);
         }
 
         return this;
@@ -777,13 +801,21 @@ public class Oak {
         regs.add(registerMBean(whiteboard, QueryEngineSettingsMBean.class,
                 queryEngineSettings, QueryEngineSettingsMBean.TYPE, "settings"));
 
+        Feature indexDefinitionAudit = newFeature(IndexUpdateProvider.FT_OAK_12458, whiteboard);
+        closer.register(indexDefinitionAudit);
+        regs.add(registerMBean(whiteboard, IndexManagerMBean.class,
+                new IndexManagerMBeanImpl(store, indexEditors, indexDefinitionAudit), IndexManagerMBean.TYPE, "Index Manager"));
+
         regs.add(registerMBean(whiteboard, QueryStatsMBean.class,
                 queryEngineSettings.getQueryStats(), QueryStatsMBean.TYPE, "Oak Query Statistics (Extended)"));
 
         queryEngineSettings.unwrap().getQueryValidator().init(store);
+        queryEngineSettings.unwrap().getQueryOptimizer().init(store);
 
         // add index hooks later to prevent the OakInitializer to do excessive indexing
-        commitHooks.add(new EditorHook(new IndexUpdateProvider(indexEditors, failOnMissingIndexProvider)));
+        IndexUpdateProvider indexUpdateProvider = new IndexUpdateProvider(indexEditors, failOnMissingIndexProvider);
+        indexUpdateProvider.setIndexDefinitionAuditFeature(indexDefinitionAudit);
+        commitHooks.add(new EditorHook(indexUpdateProvider));
 
         // Register observer last to prevent sending events while initialising
         for (Observer observer : observers) {
@@ -806,8 +838,7 @@ public class Oak {
                 queryEngineSettings.unwrap(),
                 indexProvider,
                 securityProvider,
-                new AggregatingDescriptors(t),
-                newFeature("FT_CLASSIC_MOVE_OAK-10147", whiteboard)) {
+                new AggregatingDescriptors(t)) {
             @Override
             public void close() throws IOException {
                 super.close();
@@ -1007,6 +1038,22 @@ public class Oak {
 
         public void setIgnoreLimitInIndexSelectionFeature(@Nullable Feature feature) {
             settings.setIgnoreLimitInIndexSelectionFeature(feature);
+        }
+
+        public void setDisableWarnSlashPropertyNameFeature(@Nullable Feature feature) {
+            settings.setDisableWarnSlashPropertyNameFeature(feature);
+        }
+
+        public void setOpFunctionFeature(@Nullable Feature feature) {
+            settings.setOpFunctionFeature(feature);
+        }
+
+        public void setXmlNameCharsInPathFeature(@Nullable Feature feature) {
+            settings.setXmlNameCharsInPathFeature(feature);
+        }
+
+        public void setEmptyNodeNameRestrictionLegacyModeFeature(@Nullable Feature feature) {
+            settings.setEmptyNodeNameRestrictionLegacyModeFeature(feature);
         }
 
         @Override

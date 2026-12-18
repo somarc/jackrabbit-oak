@@ -60,6 +60,7 @@ import org.apache.jackrabbit.oak.api.jmx.CacheStatsMBean;
 import org.apache.jackrabbit.oak.api.jmx.CheckpointMBean;
 import org.apache.jackrabbit.oak.api.jmx.PersistentCacheStatsMBean;
 import org.apache.jackrabbit.oak.cache.AbstractCacheStats;
+import org.apache.jackrabbit.oak.cache.CacheStats;
 import org.apache.jackrabbit.oak.commons.pio.Closer;
 import org.apache.jackrabbit.oak.plugins.document.VersionGarbageCollector.VersionGCStats;
 import org.apache.jackrabbit.oak.plugins.document.mongo.MongoDocumentNodeStoreBuilder;
@@ -198,11 +199,6 @@ public class DocumentNodeStoreService {
     static final long DEFAULT_BLOB_SNAPSHOT_INTERVAL = 0L;
 
     /**
-     * Feature toggle name to enable document store throttling for Mongo Document Store
-     */
-    private static final String FT_NAME_DOC_STORE_THROTTLING = "FT_THROTTLING_OAK-9909";
-
-    /**
      * Feature toggle name to enable invalidation on cancel (due to a merge collision)
      */
     private static final String FT_NAME_CANCEL_INVALIDATION = "FT_CANCELINVALIDATION_OAK-10595";
@@ -226,6 +222,18 @@ public class DocumentNodeStoreService {
      * prev-no-prop refers to previous document not containing a particular property key.
      */
     private static final String FT_NAME_PREV_NO_PROP_CACHE = "FT_PREV_NO_PROP_OAK-11184";
+
+    /**
+     * Feature toggle name to restore the legacy computation of the last
+     * revision of a node when the most recent change of a cluster node cannot
+     * be resolved to a committed revision. The fix is enabled by default,
+     * enabling this toggle reverts to the previous behavior.
+     * <p>
+     * The toggle is evaluated when a node state is computed from its document.
+     * Node states already in the node cache are not recomputed when the toggle
+     * changes. See also {@link DocumentNodeStore#SYS_PROP_LEGACY_UNRESOLVED_LAST_REV}.
+     */
+    static final String FT_NAME_LEGACY_UNRESOLVED_LAST_REV = "FT_LEGACY_UNRESOLVED_LAST_REV_OAK-12557";
 
     // property name constants - values can come from framework properties or OSGi config
     public static final String CUSTOM_BLOB_STORE = "customBlobStore";
@@ -264,10 +272,10 @@ public class DocumentNodeStoreService {
     private DocumentNodeStore nodeStore;
     private ObserverTracker observerTracker;
     private JournalPropertyHandlerFactory journalPropertyHandlerFactory = new JournalPropertyHandlerFactory();
-    private Feature docStoreThrottlingFeature;
     private Feature cancelInvalidationFeature;
     private Feature docStoreAvoidMergeLockFeature;
     private Feature prevNoPropCacheFeature;
+    private Feature legacyUnresolvedLastRevFeature;
     private ComponentContext context;
     private Whiteboard whiteboard;
     private long deactivationTimestamp = 0;
@@ -302,10 +310,10 @@ public class DocumentNodeStoreService {
         executor.start(whiteboard);
         customBlobStore = this.config.customBlobStore();
         documentStoreType = DocumentStoreType.fromString(this.config.documentStoreType());
-        docStoreThrottlingFeature = Feature.newFeature(FT_NAME_DOC_STORE_THROTTLING, whiteboard);
         cancelInvalidationFeature = Feature.newFeature(FT_NAME_CANCEL_INVALIDATION, whiteboard);
         docStoreAvoidMergeLockFeature = Feature.newFeature(FT_NAME_AVOID_MERGE_LOCK, whiteboard);
         prevNoPropCacheFeature = Feature.newFeature(FT_NAME_PREV_NO_PROP_CACHE, whiteboard);
+        legacyUnresolvedLastRevFeature = Feature.newFeature(FT_NAME_LEGACY_UNRESOLVED_LAST_REV, whiteboard);
 
         registerNodeStoreIfPossible();
     }
@@ -540,10 +548,10 @@ public class DocumentNodeStoreService {
                 setBundlingDisabled(config.bundlingDisabled()).
                 setJournalPropertyHandlerFactory(journalPropertyHandlerFactory).
                 setLeaseCheckMode(ClusterNodeInfo.DEFAULT_LEASE_CHECK_DISABLED ? LeaseCheckMode.DISABLED : LeaseCheckMode.valueOf(config.leaseCheckMode())).
-                setDocStoreThrottlingFeature(docStoreThrottlingFeature).
                 setCancelInvalidationFeature(cancelInvalidationFeature).
                 setDocStoreAvoidMergeLockFeature(docStoreAvoidMergeLockFeature).
                 setPrevNoPropCacheFeature(prevNoPropCacheFeature).
+                setLegacyUnresolvedLastRevFeature(legacyUnresolvedLastRevFeature).
                 setThrottlingEnabled(config.throttlingEnabled()).
                 setThrottlingTimeMillis(config.throttlingTimeMillis()).
                 setThrottlingJobSchedulePeriodSecs(config.throttlingJobSchedulePeriodSecs()).
@@ -702,8 +710,8 @@ public class DocumentNodeStoreService {
             journalPropertyHandlerFactory.stop();
         }
 
-        closeFeatures(docStoreThrottlingFeature, cancelInvalidationFeature, prevNoPropCacheFeature,
-                docStoreAvoidMergeLockFeature);
+        closeFeatures(cancelInvalidationFeature, prevNoPropCacheFeature,
+                docStoreAvoidMergeLockFeature, legacyUnresolvedLastRevFeature);
 
         unregisterNodeStore();
     }
@@ -864,7 +872,7 @@ public class DocumentNodeStoreService {
         }
         DocumentStore ds = store.getDocumentStore();
         if (ds.getCacheStats() != null) {
-            for (AbstractCacheStats cacheStats : ds.getCacheStats()) {
+            for (CacheStats cacheStats : ds.getCacheStats()) {
                 registerCacheStatsMBean(cacheStats);
             }
         }

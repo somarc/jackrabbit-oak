@@ -18,3 +18,4 @@ oak-shaded-guava/dependency-reduced-pom.xml
 !**/src/**/*.jar
 .claude/settings.local.json
 pom.xml.versionsBackup
+.DS_Store

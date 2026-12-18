@@ -47,6 +47,7 @@ import org.apache.jackrabbit.oak.plugins.index.elastic.ElasticConnection;
 import org.apache.jackrabbit.oak.plugins.index.elastic.ElasticIndexDefinition;
 import org.apache.jackrabbit.oak.plugins.index.elastic.ElasticPropertyDefinition;
 import org.apache.jackrabbit.oak.plugins.index.elastic.ElasticSemVer;
+import org.apache.jackrabbit.oak.plugins.index.elastic.internal.ElasticFeatureToggles;
 import org.apache.jackrabbit.oak.plugins.index.elastic.query.async.facets.ElasticFacetProvider;
 import org.apache.jackrabbit.oak.plugins.index.elastic.query.inference.InferenceConfig;
 import org.apache.jackrabbit.oak.plugins.index.elastic.query.inference.InferenceConstants;
@@ -84,6 +85,7 @@ import org.slf4j.LoggerFactory;
 import javax.jcr.PropertyType;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -101,6 +103,7 @@ import java.util.stream.StreamSupport;
 
 import static org.apache.jackrabbit.JcrConstants.JCR_MIXINTYPES;
 import static org.apache.jackrabbit.JcrConstants.JCR_PRIMARYTYPE;
+import static org.apache.jackrabbit.oak.plugins.index.elastic.ElasticIndexDefinition.DYNAMIC_PROPERTIES;
 import static org.apache.jackrabbit.oak.plugins.index.elastic.ElasticPropertyDefinition.DEFAULT_SIMILARITY_METRIC;
 import static org.apache.jackrabbit.oak.plugins.index.elastic.util.ElasticIndexUtils.toFloats;
 import static org.apache.jackrabbit.oak.plugins.index.elastic.util.TermQueryBuilderFactory.newAncestorQuery;
@@ -387,10 +390,15 @@ public class ElasticRequestHandler {
                 LOG.warn("Unable to sort by {} for index {}", sortPropertyName, elasticIndexDefinition.getIndexName());
                 continue;
             }
+            boolean ascending = QueryIndex.OrderEntry.Order.ASCENDING.equals(o.getOrder());
+            // like the query engine, sort documents without a value first when ascending and last when descending
+            boolean setMissing = !JCR_PATH.equals(sortPropertyName) && !JCR_SCORE.equals(sortPropertyName)
+                    && !FulltextIndex.FT_OAK_12344_DISABLE.get();
             SortOptions order = SortOptions.of(so -> so
-                    .field(f -> f
-                            .field(fieldName)
-                            .order(QueryIndex.OrderEntry.Order.ASCENDING.equals(o.getOrder()) ? SortOrder.Asc : SortOrder.Desc)));
+                    .field(f -> {
+                        f.field(fieldName).order(ascending ? SortOrder.Asc : SortOrder.Desc);
+                        return setMissing ? f.missing(ascending ? "_first" : "_last") : f;
+                    }));
             list.add(order);
         }
 
@@ -618,64 +626,42 @@ public class ElasticRequestHandler {
             }
 
             private boolean visitTerm(String propertyName, String text, String boost, boolean not) {
-                String queryText;
                 BoolQuery.Builder bqBuilder = new BoolQuery.Builder();
+                String queryText = plainQueryText(text);
 
                 if (propertyName != null && FulltextIndex.isNodePath(propertyName) && !pr.isPathTransformed()) {
-                    queryText = text;
-                    //Get rid of /* as aggregated fulltext field name is the
-                    //node relative path
-                    String p = PathUtils.getParentPath(propertyName);
-                    bqBuilder.must(m -> m.nested(nf ->
-                            nf.path(ElasticIndexDefinition.DYNAMIC_PROPERTIES)
-                                    .query(Query.of(q -> q.term(t -> t.field(ElasticIndexDefinition.DYNAMIC_PROPERTIES + ".name").value(p))))
-                    ));
-                    QueryStringQuery.Builder qsqBuilder = fullTextQuery(text, ElasticIndexDefinition.DYNAMIC_PROPERTIES + ".value", pr, false);
-                    bqBuilder.must(m -> m.nested(nf -> nf.path(ElasticIndexDefinition.DYNAMIC_PROPERTIES).query(Query.of(q -> q.queryString(qsqBuilder.build())))));
+                    // inference is not used for relative nodes; get rid of /* as the field name is the node relative path
+                    String nodeName = PathUtils.getParentPath(propertyName);
+                    bqBuilder.must(m -> m.nested(n -> n.path(DYNAMIC_PROPERTIES)
+                            .query(q -> q.term(t -> t.field(DYNAMIC_PROPERTIES + ".name").value(nodeName)))));
+                    QueryStringQuery qsq = fullTextQuery(queryText, DYNAMIC_PROPERTIES + ".value", pr, false).build();
+                    bqBuilder.must(m -> m.nested(n -> n.path(DYNAMIC_PROPERTIES).query(q -> q.queryString(qsq))));
                 } else {
                     // TODO: we include dynamic boosted values in the full-text query if there is at least one dynamic property with useInFullTextQuery set to true
                     // This might not be ideal when there are multiple dynamic properties with different useInFullTextQuery settings (very unlikely)
                     // A better approach would be to include the values at index time (requires a refactoring of the DocumentMaker to access the ElasticIndexDefinition)
-                    boolean includeDynamicBoostedValues = !elasticIndexDefinition.getDynamicBoostProperties().isEmpty() &&
-                            elasticIndexDefinition.getDynamicBoostProperties().stream().anyMatch(ElasticPropertyDefinition::useInFullTextQuery);
-
-                    String indexName = PathUtils.getName(indexPlan.getPlanName());
-
-                    // we always parse each query and extract out inferenceModelConfig and queryText.
-                    // In case index enabled with inferenceModelConfig is not active,
-                    // other indexes can still be used to answer fulltext query.
+                    boolean includeDynamicBoostedValues = elasticIndexDefinition.getDynamicBoostProperties().stream()
+                            .anyMatch(ElasticPropertyDefinition::useInFullTextQuery);
                     VectorQuery vectorQuery = new VectorQuery(text);
-                    String queryConfig = vectorQuery.getQueryInferenceConfig();
-                    queryText = vectorQuery.getQueryText();
-                    VectorQueryConfig vectorQueryConfig = new VectorQueryConfig(queryConfig);
-                    String inferenceModelConfig = InferenceConfig.getInstance().getInferenceModelConfig(indexName, vectorQueryConfig.getInferenceModelConfig()).getInferenceModelConfigName();
-
-                    if (indexPlan.getFilter().getQueryLimits().isInferenceEnabled() && InferenceConfig.getInstance().isEnabled()
-                            && !InferenceModelConfig.NOOP.equals(InferenceConfig.getInstance().getInferenceModelConfig(indexName, inferenceModelConfig))) {
-
-                        bqBuilder.must(m -> m.bool(b -> inferenceConfigQuery(b, propertyName, pr, includeDynamicBoostedValues, vectorQuery, vectorQueryConfig)));
-                    }
-                    // Experimental support for inference queries
-                    else if (elasticIndexDefinition.inferenceDefinition != null && elasticIndexDefinition.inferenceDefinition.queries != null) {
-                        bqBuilder.must(m -> m.bool(b -> inference(b, propertyName, text, pr, includeDynamicBoostedValues)));
+                    VectorQueryConfig config = inferenceConfig(vectorQuery, text, not);
+                    if (config != null && isInferenceUsed(PathUtils.getName(indexPlan.getPlanName()), config)) {
+                        BoolQuery inference = inferenceConfigQuery(new BoolQuery.Builder(), propertyName, pr,
+                                includeDynamicBoostedValues, queryText, vectorQuery, config).build();
+                        bqBuilder.must(m -> m.bool(inference));
                     } else {
-                        QueryStringQuery.Builder qsqBuilder = fullTextQuery(queryText, getElasticFulltextFieldName(propertyName), pr, includeDynamicBoostedValues);
-                        bqBuilder.must(m -> m.queryString(qsqBuilder.build()));
+                        QueryStringQuery qsq = fullTextQuery(queryText, getElasticFulltextFieldName(propertyName), pr,
+                                includeDynamicBoostedValues).build();
+                        bqBuilder.must(m -> m.queryString(qsq));
                     }
                 }
 
                 if (boost != null) {
-                    bqBuilder.boost(Float.valueOf(boost));
+                    bqBuilder.boost(Float.parseFloat(boost));
                 }
+                dynamicScoreQueries(queryText).forEach(dsq -> bqBuilder.should(s -> s.nested(dsq)));
 
-                Stream<NestedQuery> dynamicScoreQueries = dynamicScoreQueries(queryText);
-                dynamicScoreQueries.forEach(dsq -> bqBuilder.should(s -> s.nested(dsq)));
-
-                if (not) {
-                    result.set(BoolQuery.of(b -> b.mustNot(mn -> mn.bool(bqBuilder.build()))));
-                } else {
-                    result.set(bqBuilder.build());
-                }
+                BoolQuery query = bqBuilder.build();
+                result.set(not ? BoolQuery.of(b -> b.mustNot(mn -> mn.bool(query))) : query);
                 return true;
             }
         });
@@ -683,18 +669,114 @@ public class ElasticRequestHandler {
         return Query.of(q -> q.bool(result.get()));
     }
 
-    private ObjectBuilder<BoolQuery> inferenceConfigQuery(BoolQuery.Builder b, String propertyName, PlanResult pr, boolean dbEnabled, VectorQuery vectorQuery, VectorQueryConfig vectorQueryConfig) {
-        QueryStringQuery.Builder qsqBuilder = fullTextQuery(vectorQuery.getQueryText(), getElasticFulltextFieldName(propertyName), pr, dbEnabled);
+    /**
+     * Returns {@code true} if the text only contains negated terms (and "or"), which is how SQL {@code NOT CONTAINS}
+     * passes multiple terms (see {@code NotFullTextSearchImpl#getRawText}). Such texts never get an implicit
+     * inference prefix.
+     */
+    static boolean isNegationOnly(String text) {
+        return !text.isBlank()
+                && Arrays.stream(text.trim().split("\\s+"))
+                        .allMatch(term -> term.equalsIgnoreCase("or")
+                                || (term.length() > 1 && term.startsWith("-")));
+    }
+
+    /**
+     * Text for query_string / dynamic boost: inference prefix removed, otherwise normalised like {@link VectorQuery}.
+     */
+    static String plainQueryText(String text) {
+        String stripped = withoutInferencePrefix(text);
+        if (!stripped.equals(text)) {
+            return stripped;
+        }
+        String trimmed = text.trim();
+        // VectorQuery fails for a text that only consists of the prefix
+        return trimmed.equals(VectorQuery.INFERENCE_QUERY_CONFIG_PREFIX) ? trimmed : new VectorQuery(text).getQueryText();
+    }
+
+    /**
+     * Returns null if semantic search must not be used for this term.
+     */
+    @Nullable
+    private VectorQueryConfig inferenceConfig(VectorQuery vectorQuery, String text, boolean not) {
+        String config = vectorQuery.getQueryInferenceConfig();
+        switch (elasticIndexDefinition.semanticMode) {
+            case OFF:
+                return null;
+            case ALWAYS:
+                return new VectorQueryConfig(queryConfig(config, text, not));
+            default:
+                return new VectorQueryConfig(config);
+        }
+    }
+
+    /**
+     * Returns the inference config with {@code semantic = always}: an implicit "?{}?" (the default model) only
+     * for positive terms without a prefix; NOT CONTAINS arrives either as {@code not} or as "-a -b".
+     */
+    static String queryConfig(String parsedConfig, String text, boolean not) {
+        if (parsedConfig.isEmpty() && !ElasticFeatureToggles.FT_OAK_12549_DISABLE.get() && !not && !isNegationOnly(text)) {
+            return "{}";
+        }
+        return parsedConfig;
+    }
+
+    private boolean isInferenceUsed(String indexName, VectorQueryConfig vectorQueryConfig) {
+        String inferenceModelConfig = InferenceConfig.getInstance().getInferenceModelConfig(indexName, vectorQueryConfig.getInferenceModelConfig()).getInferenceModelConfigName();
+        return indexPlan.getFilter().getQueryLimits().isInferenceEnabled() && InferenceConfig.getInstance().isEnabled()
+                && !InferenceModelConfig.NOOP.equals(InferenceConfig.getInstance().getInferenceModelConfig(indexName, inferenceModelConfig));
+    }
+
+    /**
+     * Removes the inference prefix (e.g. {@code ?{}?}) from the start of the text, as {@link VectorQuery} parses it.
+     * Also handles the form produced by SQL {@code NOT CONTAINS} with multiple terms ({@code -?{}?a -b}), but only
+     * if it contains a complete prefix; otherwise such texts are returned unchanged.
+     */
+    static String withoutInferencePrefix(String text) {
+        String trimmed = text.trim();
+        VectorQuery vectorQuery = parseInferencePrefix(trimmed);
+        if (vectorQuery != null) {
+            return vectorQuery.getQueryText();
+        }
+        if (trimmed.startsWith("-") && isNegationOnly(trimmed)) {
+            String negated = trimmed.substring(1);
+            vectorQuery = parseInferencePrefix(negated);
+            if (vectorQuery != null) {
+                String prefix = VectorQuery.INFERENCE_QUERY_CONFIG_PREFIX;
+                String remainder = vectorQuery.getQueryText();
+                if (negated.startsWith(prefix + vectorQuery.getQueryInferenceConfig() + prefix) && !remainder.isEmpty()
+                        && !Character.isWhitespace(remainder.charAt(0)) && !remainder.startsWith("-")) {
+                    return "-" + remainder;
+                }
+            }
+        }
+        return text;
+    }
+
+    @Nullable
+    private static VectorQuery parseInferencePrefix(String text) {
+        String prefix = VectorQuery.INFERENCE_QUERY_CONFIG_PREFIX;
+        // VectorQuery fails for a text that only consists of the prefix
+        if (text.length() <= prefix.length() || !text.startsWith(prefix)) {
+            return null;
+        }
+        VectorQuery vectorQuery = new VectorQuery(text);
+        return vectorQuery.getQueryInferenceConfig().isEmpty() ? null : vectorQuery;
+    }
+
+    private ObjectBuilder<BoolQuery> inferenceConfigQuery(BoolQuery.Builder b, String propertyName, PlanResult pr, boolean dbEnabled,
+                                                          String queryText, VectorQuery vectorQuery, VectorQueryConfig vectorQueryConfig) {
+        QueryStringQuery.Builder qsqBuilder = fullTextQuery(queryText, getElasticFulltextFieldName(propertyName), pr, dbEnabled);
 
         // the query can be null if no inference query is eligible for the given text or the min terms are not met
         // in this case, we fall back to the default full-text query
         if (vectorQuery.getQueryInferenceConfig() != null) {
 
-            LOG.info("Using inference query config: {}", vectorQuery.getQueryInferenceConfig());
             try {
                 String inferenceQueryModelName = vectorQueryConfig.getInferenceModelConfig();
                 String indexName = PathUtils.getName(elasticIndexDefinition.getIndexName());
                 InferenceModelConfig inferenceModelConfig = InferenceConfig.getInstance().getInferenceModelConfig(indexName, inferenceQueryModelName);
+                LOG.debug("Using inference model config: {}", inferenceModelConfig.getInferenceModelConfigName());
                 if (!inferenceModelConfig.isEnabled()
                         || inferenceModelConfig.getMinTerms() > vectorQuery.getQueryText().split("\\s+").length) {
                     LOG.debug("inferenceModelConfig isEnable: {}, Config minTerms:{}, query: {}, ", inferenceModelConfig.isEnabled(),
@@ -727,6 +809,8 @@ public class ElasticRequestHandler {
 
                         NestedQuery.Builder nestedQueryBuilder = new NestedQuery.Builder()
                                 .path(InferenceConstants.VECTOR_SPACES + "." + inferenceModelConfigName)
+                                // the vector space is missing from the mapping if the model was enabled after the index was created
+                                .ignoreUnmapped(!ElasticFeatureToggles.FT_OAK_12539_DISABLE.get())
                                 .query(Query.of(q2 -> q2.knn(knnQuery)));
 
                         b.should(s -> s.nested(nestedQueryBuilder.build()));
@@ -749,64 +833,6 @@ public class ElasticRequestHandler {
             }
         }
 
-        return b.must(mm -> mm.queryString(qsqBuilder.build()));
-    }
-
-    private ObjectBuilder<BoolQuery> inference(BoolQuery.Builder b, String propertyName, String text, PlanResult pr, boolean dbEnabled) {
-        ElasticIndexDefinition.InferenceDefinition.Query q = null;
-        // select first query eligible for the given text
-        // TODO: evaluate if/how to handle multiple queries
-        String queryText = text;
-        for (ElasticIndexDefinition.InferenceDefinition.Query query : elasticIndexDefinition.inferenceDefinition.queries) {
-            if (query.isEligibleForInput(queryText)) {
-                queryText = query.rewrite(queryText);
-                if (query.hasMinTerms(queryText)) {
-                    q = query;
-                    break;
-                }
-            }
-        }
-
-        QueryStringQuery.Builder qsqBuilder = fullTextQuery(queryText, getElasticFulltextFieldName(propertyName), pr, dbEnabled);
-
-        // the query can be null if no inference query is eligible for the given text or the min terms are not met
-        // in this case, we fall back to the default full-text query
-        if (q != null) {
-            LOG.info("Using inference query: {}", q);
-            try {
-                // let's retrieve the fields with the same model as the query
-                final ElasticIndexDefinition.InferenceDefinition.Query query = q;
-                List<ElasticIndexDefinition.InferenceDefinition.Property> properties = elasticIndexDefinition.inferenceDefinition.properties.stream()
-                        .filter(pd -> pd.model.equals(query.model))
-                        .toList();
-                if (!properties.isEmpty()) {
-                    InferenceService inferenceService = InferenceServiceManager.getInstance(q.serviceUrl, q.model);
-                    List<Float> embeddings = inferenceService.embeddings(queryText, (int) q.timeout);
-                    if (embeddings != null) {
-                        for (ElasticIndexDefinition.InferenceDefinition.Property p : properties) {
-                            // https://www.elastic.co/guide/en/elasticsearch/reference/current/query-dsl-knn-query.html
-                            KnnQuery.Builder knnQueryBuilder = new KnnQuery.Builder();
-                            knnQueryBuilder.field(p.name + ".value");
-                            knnQueryBuilder.numCandidates(q.numCandidates);
-                            knnQueryBuilder.queryVector(embeddings);
-                            knnQueryBuilder.similarity(q.similarityThreshold);
-                            b.should(s -> s.knn(knnQueryBuilder.build()));
-                        }
-                        int tokens = queryText.split("\\s+").length;
-                        // the more tokens, the less important the full-text query is
-                        // TODO: make it configurable
-                        double qsBoost = (tokens > 1) ? 1.0d / (5 * tokens) : 1.0d;
-                        return b.should(s -> s.queryString(qsqBuilder.boost((float) qsBoost).build()));
-                    } else {
-                        LOG.warn("No embeddings found for text {}", text);
-                    }
-                } else {
-                    LOG.warn("No properties with model {} found", query.model);
-                }
-            } catch (Exception e) {
-                LOG.warn("Error while calling inference service. Query won't use embeddings", e);
-            }
-        }
         return b.must(mm -> mm.queryString(qsqBuilder.build()));
     }
 

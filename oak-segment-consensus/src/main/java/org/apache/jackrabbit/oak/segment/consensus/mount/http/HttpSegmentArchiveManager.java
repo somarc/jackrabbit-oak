@@ -16,7 +16,6 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.mount.http;
 
-import org.apache.jackrabbit.oak.commons.Buffer;
 import org.apache.jackrabbit.oak.segment.spi.monitor.IOMonitor;
 import org.apache.jackrabbit.oak.segment.spi.persistence.SegmentArchiveManager;
 import org.apache.jackrabbit.oak.segment.spi.persistence.SegmentArchiveReader;
@@ -25,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -170,7 +170,7 @@ public class HttpSegmentArchiveManager implements SegmentArchiveManager {
         }
         
         @Override
-        public Buffer readSegment(long msb, long lsb) throws IOException {
+        public ByteBuffer readSegment(long msb, long lsb) throws IOException {
             // This writer never persists anything, so there is nothing to read.
             return null;
         }

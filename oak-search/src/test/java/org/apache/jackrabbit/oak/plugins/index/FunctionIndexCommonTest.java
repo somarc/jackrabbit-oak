@@ -42,6 +42,7 @@ import org.apache.jackrabbit.oak.commons.junit.LogCustomizer;
 import org.apache.jackrabbit.oak.plugins.index.search.FulltextIndexConstants;
 import org.apache.jackrabbit.oak.plugins.index.search.util.IndexDefinitionBuilder;
 import org.apache.jackrabbit.oak.query.AbstractQueryTest;
+import org.apache.jackrabbit.oak.query.QueryEngineSettings;
 import org.apache.jackrabbit.oak.spi.filter.PathFilter;
 import org.junit.Assert;
 import org.junit.Test;
@@ -945,6 +946,48 @@ public abstract class FunctionIndexCommonTest extends AbstractQueryTest {
     }
 
     @Test
+    public void coalesceDateRangeWithDeclaredType() throws Exception {
+        coalesceDateRange(true);
+    }
+
+    @Test
+    public void coalesceDateRangeWithoutDeclaredType() throws Exception {
+        coalesceDateRange(false);
+    }
+
+    private void coalesceDateRange(boolean declareType) throws Exception {
+        IndexDefinitionBuilder idxb = indexOptions.createIndexDefinitionBuilder().noAsync();
+        IndexDefinitionBuilder.PropertyRule property = idxb.indexRule("nt:unstructured")
+                .property("createdModifiedCombined", null).function(
+                        "fn:coalesce(jcr:content/@lastModified, @created)").propertyIndex().ordered();
+        if (declareType) {
+            property.type("Date");
+        }
+        idxb.build(root.getTree("/oak:index").addChild("coalesceDate"));
+        root.commit();
+
+        Tree test = root.getTree("/").addChild("test");
+        for (String name : List.of("before", "boundary", "modified", "created", "missing")) {
+            test.addChild(name).setProperty(JCR_PRIMARYTYPE, NT_UNSTRUCTURED, Type.NAME);
+        }
+        test.getChild("before").setProperty("created", "2025-12-31T00:00:00.000Z", Type.DATE);
+        test.getChild("boundary").setProperty("created", "2026-01-01T00:00:00.000Z", Type.DATE);
+        Tree modified = test.getChild("modified");
+        modified.setProperty("created", "2025-01-01T00:00:00.000Z", Type.DATE);
+        modified.addChild("jcr:content").setProperty("lastModified", "2026-02-01T00:00:00.000Z", Type.DATE);
+        test.getChild("created").setProperty("created", "2026-03-01T00:00:00.000Z", Type.DATE);
+        root.commit();
+
+        String query = "select * from [nt:unstructured] where coalesce([jcr:content/lastModified], [created])";
+        assertEventually(() -> {
+            assertPlanAndQuery(query + " > cast('2026-01-01T00:00:00.000Z' as date)",
+                    "/oak:index/coalesceDate", List.of("/test/created", "/test/modified"));
+            assertPlanAndQuery(query + " <= cast('2026-01-01T00:00:00.000Z' as date)",
+                    "/oak:index/coalesceDate", List.of("/test/before", "/test/boundary"));
+        });
+    }
+
+    @Test
     public void coalesce() throws Exception {
         IndexDefinitionBuilder idxb = indexOptions.createIndexDefinitionBuilder().noAsync();
         idxb.indexRule("nt:base").property("foo", null).function(
@@ -967,6 +1010,121 @@ public abstract class FunctionIndexCommonTest extends AbstractQueryTest {
         assertEventually(() -> assertPlanAndQuery(
                 "select * from [nt:base] where lower(coalesce([jcr:content/foo2], coalesce([jcr:content/foo], localname()))) = 'bar'",
                 "/oak:index/test1", List.of("/a", "/b", "/bar")));
+    }
+
+    @Test
+    public void coalesceWithLiteralQuery() throws Exception {
+        // a literal is a valid coalesce() operand, not just a property or
+        // nested function -- useful as a fallback default value
+        IndexDefinitionBuilder idxb = indexOptions.createIndexDefinitionBuilder().noAsync();
+        idxb.indexRule("nt:base").property("foo", null).function(
+                "coalesce([jcr:content/foo2], 'defaultAlias')");
+
+        Tree idx = root.getTree("/").getChild("oak:index").addChild("test1");
+        idxb.build(idx);
+        idx.setProperty(PathFilter.PROP_EXCLUDED_PATHS, List.of("/jcr:system", "/oak:index"), Type.STRINGS);
+        root.commit();
+
+        Tree rootTree = root.getTree("/");
+        rootTree.addChild("a").addChild("jcr:content").setProperty("foo2", "custom");
+        rootTree.addChild("b");
+
+        root.commit();
+
+        // "/" and "/a/jcr:content" also lack their own "jcr:content/foo2" child,
+        // so they legitimately fall back to the literal too
+        assertEventually(() -> assertPlanAndQuery(
+                "select * from [nt:base] where coalesce([jcr:content/foo2], 'defaultAlias') = 'defaultAlias'",
+                "/oak:index/test1", List.of("/", "/a/jcr:content", "/b")));
+    }
+
+    @Test
+    public void ifFunctionQuery() throws Exception {
+        IndexDefinitionBuilder idxb = indexOptions.createIndexDefinitionBuilder().noAsync();
+        idxb.indexRule("nt:base").property("foo", null).function("if([cond], [t], [f])");
+
+        Tree idx = root.getTree("/").getChild("oak:index").addChild("test1");
+        idxb.build(idx);
+        root.commit();
+
+        Tree rootTree = root.getTree("/");
+        Tree a = rootTree.addChild("a");
+        a.setProperty("cond", true);
+        a.setProperty("t", "yes");
+        a.setProperty("f", "no");
+        Tree b = rootTree.addChild("b");
+        b.setProperty("cond", false);
+        b.setProperty("t", "yes2");
+        b.setProperty("f", "no2");
+
+        root.commit();
+
+        assertEventually(() -> assertPlanAndQuery(
+                "select * from [nt:base] where if([cond], [t], [f]) = 'yes'",
+                "/oak:index/test1", List.of("/a")));
+    }
+
+    @Test
+    public void existsFunctionQuery() throws Exception {
+        IndexDefinitionBuilder idxb = indexOptions.createIndexDefinitionBuilder().noAsync();
+        idxb.indexRule("nt:base").property("foo", null).function("exists([alias])");
+
+        Tree idx = root.getTree("/").getChild("oak:index").addChild("test1");
+        idxb.build(idx);
+        root.commit();
+
+        Tree rootTree = root.getTree("/");
+        rootTree.addChild("a").setProperty("alias", "x");
+        rootTree.addChild("b");
+
+        root.commit();
+
+        assertEventually(() -> assertPlanAndQuery(
+                "select * from [nt:base] where exists([alias]) = true",
+                "/oak:index/test1", List.of("/a")));
+    }
+
+    // Uses a test-only counter so built-in index reindex counts cannot match.
+    @Test
+    public void opFunctionConditionalPathQuery() throws Exception {
+        String old = System.getProperty(QueryEngineSettings.OAK_QUERY_OP_FUNCTION);
+        System.setProperty(QueryEngineSettings.OAK_QUERY_OP_FUNCTION, "true");
+        try {
+            String function = "if(op([testReindexCount], '>', 'lon:0'), path(), null)";
+            IndexDefinitionBuilder idxb = indexOptions.createIndexDefinitionBuilder()
+                    .noAsync()
+                    .evaluatePathRestrictions()
+                    .includedPaths("/oak:index")
+                    .queryPaths("/oak:index")
+                    .tags("reindex");
+            idxb.indexRule("nt:base").property("test", null).function(function)
+                    .propertyIndex().ordered();
+            idxb.build(root.getTree("/").getChild("oak:index").addChild("custom.reindex"));
+            root.commit();
+            Tree oakIndex = root.getTree("/oak:index");
+            Tree a = oakIndex.addChild("a");
+            a.setProperty("type", "disabled");
+            a.setProperty("testReindexCount", 2L);
+            Tree b = oakIndex.addChild("b");
+            b.setProperty("type", "disabled");
+            b.setProperty("testReindexCount", 0L);
+            oakIndex.addChild("c").setProperty("type", "disabled");
+            root.commit();
+            String query = "select * from [nt:base] " +
+                    "where " + function + " > '/' " +
+                    "and isdescendantnode('/oak:index') " +
+                    "order by " + function + " " +
+                    "option(index tag [reindex])";
+            assertEventually(() -> assertPlanAndQuery(
+                    query,
+                    "/oak:index/custom.reindex", List.of("/oak:index/a")));
+        } finally {
+            if (old == null) {
+                System.clearProperty(QueryEngineSettings.OAK_QUERY_OP_FUNCTION);
+            } else {
+                System.setProperty(QueryEngineSettings.OAK_QUERY_OP_FUNCTION, old);
+            }
+        }
     }
 
     /*

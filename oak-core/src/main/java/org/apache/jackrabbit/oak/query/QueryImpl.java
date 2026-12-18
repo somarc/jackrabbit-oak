@@ -62,20 +62,24 @@ import org.apache.jackrabbit.oak.query.ast.DescendantNodeImpl;
 import org.apache.jackrabbit.oak.query.ast.DescendantNodeJoinConditionImpl;
 import org.apache.jackrabbit.oak.query.ast.DynamicOperandImpl;
 import org.apache.jackrabbit.oak.query.ast.EquiJoinConditionImpl;
+import org.apache.jackrabbit.oak.query.ast.ExistsImpl;
 import org.apache.jackrabbit.oak.query.ast.FirstImpl;
 import org.apache.jackrabbit.oak.query.ast.FullTextSearchImpl;
 import org.apache.jackrabbit.oak.query.ast.FullTextSearchScoreImpl;
+import org.apache.jackrabbit.oak.query.ast.IfImpl;
 import org.apache.jackrabbit.oak.query.ast.InImpl;
 import org.apache.jackrabbit.oak.query.ast.JoinConditionImpl;
 import org.apache.jackrabbit.oak.query.ast.JoinImpl;
 import org.apache.jackrabbit.oak.query.ast.JoinType;
 import org.apache.jackrabbit.oak.query.ast.LengthImpl;
 import org.apache.jackrabbit.oak.query.ast.LiteralImpl;
+import org.apache.jackrabbit.oak.query.ast.LiteralOperandImpl;
 import org.apache.jackrabbit.oak.query.ast.LowerCaseImpl;
 import org.apache.jackrabbit.oak.query.ast.NativeFunctionImpl;
 import org.apache.jackrabbit.oak.query.ast.NodeLocalNameImpl;
 import org.apache.jackrabbit.oak.query.ast.NodeNameImpl;
 import org.apache.jackrabbit.oak.query.ast.NotImpl;
+import org.apache.jackrabbit.oak.query.ast.OpImpl;
 import org.apache.jackrabbit.oak.query.ast.OrImpl;
 import org.apache.jackrabbit.oak.query.ast.OrderingImpl;
 import org.apache.jackrabbit.oak.query.ast.PathImpl;
@@ -255,6 +259,30 @@ public class QueryImpl implements Query {
             public boolean visit(FirstImpl node) {
                 node.setQuery(query);
                 return super.visit(node);
+            }
+
+            @Override
+            public boolean visit(IfImpl node) {
+                node.setQuery(query);
+                return super.visit(node);
+            }
+
+            @Override
+            public boolean visit(ExistsImpl node) {
+                node.setQuery(query);
+                return super.visit(node);
+            }
+
+            @Override
+            public boolean visit(OpImpl node) {
+                node.setQuery(query);
+                return super.visit(node);
+            }
+
+            @Override
+            public boolean visit(LiteralOperandImpl node) {
+                node.setQuery(query);
+                return true;
             }
 
             @Override
@@ -551,6 +579,16 @@ public class QueryImpl implements Query {
         return buff == null ? null : buff.toString();
     }
 
+    private void logFulltextWithoutIndex() {
+        for (SelectorImpl s : selectors) {
+            SelectorExecutionPlan plan = s.getExecutionPlan();
+            if (plan != null && plan.getFulltextFilterWithoutIndex() != null) {
+                LOG.warn("Fulltext query without index for filter {}; no results will be returned",
+                        plan.getFulltextFilterWithoutIndex());
+            }
+        }
+    }
+
     private void logAdditionalMessages() {
         for (SelectorImpl s : selectors) {
             if (s.getExecutionPlan() != null &&
@@ -592,6 +630,7 @@ public class QueryImpl implements Query {
             LOG.warn("Index definition of index used have path restrictions and query won't return nodes from " +
              "those restricted paths; query={}, called by={}, plan={}", statement, caller, warn);
         }
+        logFulltextWithoutIndex();
         logAdditionalMessages();
         if (explain) {
             String plan = getPlan();
@@ -1208,10 +1247,12 @@ public class QueryImpl implements Query {
             }
         }
 
+        FilterImpl fulltextFilterWithoutIndex = null;
         if (potentiallySlowTraversalQuery || bestIndex == null) {
-            // Log warning for fulltext queries without index, since these cannot return results
+            // fulltext queries without index cannot return results; the warning is logged
+            // when executing, as this plan might be discarded (e.g. for a union alternative)
             if(!filter.getFulltextConditions().isEmpty()) { 
-                LOG.warn("Fulltext query without index for filter {}; no results will be returned", filter);
+                fulltextFilterWithoutIndex = filter;
             } else {
                 LOG.debug("no proper index was found for filter {}", filter);      
             }
@@ -1226,7 +1267,7 @@ public class QueryImpl implements Query {
         }
 
         return new SelectorExecutionPlan(filter.getSelector(), bestIndex,
-                bestPlan, bestCost);
+                bestPlan, bestCost, fulltextFilterWithoutIndex);
     }
     
     private long scaleEntryCount(NodeState rootState, FilterImpl filter, long count) {
