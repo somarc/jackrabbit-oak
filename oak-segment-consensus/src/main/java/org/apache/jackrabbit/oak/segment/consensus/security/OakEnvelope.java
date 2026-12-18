@@ -62,7 +62,6 @@ public final class OakEnvelope implements Serializable {
     private static final Pattern ADDRESS = Pattern.compile("(?i)^0x[0-9a-f]{40}$");
     private static final Pattern BYTES32 = Pattern.compile("(?i)^0x[0-9a-f]{64}$");
     private static final Pattern UINT64 = Pattern.compile("^[0-9]{1,19}$");
-    private static final Pattern PATH_SEGMENT = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     public enum Kind { WRITE, DELETE }
 
@@ -99,8 +98,9 @@ public final class OakEnvelope implements Serializable {
         if (kind == Kind.WRITE) {
             bytes32(messageHash, "messageHash");
             bytes32(binarySha256, "binarySha256");
-            if (contentType == null || !PATH_SEGMENT.matcher(contentType).matches()) {
-                throw new IllegalArgumentException("contentType must match [a-zA-Z0-9_-]{1,64}");
+            String contentTypeError = WalletPathUtil.validateContentType(contentType);
+            if (contentTypeError != null) {
+                throw new IllegalArgumentException(contentTypeError);
             }
             String orgError = WalletPathUtil.validateOrganization(this.organization);
             if (orgError != null) {

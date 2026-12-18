@@ -463,7 +463,10 @@ stamp, written by older versions, still apply with the legacy check.
 The legacy form (a `personal_sign` over the write's `message` or the delete's
 `contentPath`, and a client-chosen `proposalId`) is admitted only while
 `admission.envelope` is `both`, and only in mock; otherwise it is refused with
-`400 envelope_required`.
+`400 envelope_required`. A legacy write's `contentType` (default `page`) must
+match `[a-zA-Z0-9_-]{1,64}` like an envelope's (`400 invalid_content_type`), and
+any delete's `contentPath` must not contain a `.` or `..` segment
+(`400 invalid_content_path`).
 
 Writes and deletes are paid through the payment contract; garbage collection is not
 paid and cannot be triggered over HTTP. A delete removes the content node, and Oak's
