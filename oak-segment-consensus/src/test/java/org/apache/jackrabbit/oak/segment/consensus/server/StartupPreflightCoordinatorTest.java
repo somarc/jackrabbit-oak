@@ -24,6 +24,7 @@ import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
+import org.apache.jackrabbit.oak.segment.consensus.federation.FederationTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.security.PaymentModeBinding;
 import org.junit.Rule;
 import org.junit.Test;
@@ -101,6 +102,41 @@ public class StartupPreflightCoordinatorTest {
         } catch (IllegalStateException e) {
             assertTrue(e.getMessage(), e.getMessage().contains("created in payment mode 'mock'"));
         }
+    }
+
+    @Test
+    public void testPrepareRefusesACharterInAnotherModeOrChainBeforeCreatingStore() throws Exception {
+        Path storeDir = tempFolder.getRoot().toPath().resolve("charter-mismatch");
+        String[][] charters = {{"local", "-1", "differs from the payment mode 'mock'"},
+            {"mock", "31337", "differs from chain id 0"}};
+        for (String[] charter : charters) {
+            try {
+                prepareWithCharter(storeDir, charter[0], Long.parseLong(charter[1]));
+                fail("Expected IllegalStateException");
+            } catch (IllegalStateException e) {
+                assertTrue(e.getMessage(), e.getMessage().startsWith("Invalid federation configuration"));
+                assertTrue(e.getMessage(), e.getMessage().contains(charter[2]));
+            }
+            assertFalse(Files.exists(storeDir));
+        }
+    }
+
+    @Test
+    public void testPrepareAcceptsACharterInThePaymentModeOrABlankMode() throws Exception {
+        Path storeDir = tempFolder.getRoot().toPath().resolve("charter-match");
+        prepareWithCharter(storeDir, "", -1L);
+        prepareWithCharter(storeDir, "mock", 0L);
+        assertTrue(Files.isDirectory(storeDir));
+    }
+
+    private static void prepareWithCharter(Path storeDir, String charterMode, long chainId) throws Exception {
+        BlockchainConfig mockMode = mock(BlockchainConfig.class);
+        when(mockMode.getMode()).thenReturn(BlockchainConfig.Mode.MOCK);
+        ValidatorConfiguration configured = ValidatorConfiguration.of(Map.of(
+            BlockchainConfigTuningConfig.class, Map.of("mode", "mock"),
+            FederationTuningConfig.class, Map.of("enterprise.id", "0x" + "a".repeat(64), "mode", charterMode,
+                "chain.id", chainId)));
+        new StartupPreflightCoordinator(() -> mockMode, () -> configured).prepare(storeDir.toString());
     }
 
     @Test

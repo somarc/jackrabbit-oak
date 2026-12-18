@@ -93,6 +93,80 @@ public class MessageDispatcherTest {
         assertEquals(3, applied.size());
     }
 
+    @Test
+    public void storeCommandsFromAnotherPaymentModeStopTheMember() {
+        List<String> applied = new ArrayList<>();
+        MessageDispatcher dispatcher = storeCommandDispatcher(applied);
+        dispatcher.setPaymentMode("sepolia");
+
+        for (AeronEncodedMessage command : storeCommands(new AeronIngressControlPayloadBuilder("mock"), "sepolia")) {
+            MessageDispatcher.ReplicatedApplyException error = assertThrows(
+                MessageDispatcher.ReplicatedApplyException.class,
+                () -> dispatchAt(dispatcher, command.templateId, command.json, 64));
+            assertTrue(error.getMessage(), error.getMessage().contains("runs in payment mode 'sepolia'"));
+            assertTrue(error.getMessage(), error.getMessage().contains("admitted in mode 'mock'"));
+        }
+        assertTrue("no store command admitted in another mode is applied", applied.isEmpty());
+    }
+
+    @Test
+    public void storeCommandsInTheSameModeOrUnstampedAreApplied() {
+        List<String> applied = new ArrayList<>();
+        MessageDispatcher dispatcher = storeCommandDispatcher(applied);
+        dispatcher.setPaymentMode("mock");
+
+        for (AeronEncodedMessage command : storeCommands(new AeronIngressControlPayloadBuilder("mock"), "mock")) {
+            assertTrue(dispatchAt(dispatcher, command.templateId, command.json, 64));
+        }
+        for (AeronEncodedMessage command : storeCommands(new AeronIngressControlPayloadBuilder(), "mock")) {
+            assertTrue("entries from before stamping are applied",
+                dispatchAt(dispatcher, command.templateId, command.json, 64));
+        }
+        assertEquals(List.of("charter", "directory", "release", "charter", "directory", "release"), applied);
+    }
+
+    @Test
+    public void aCharterForAnotherPaymentModeStopsTheMemberEvenUnstamped() {
+        List<String> applied = new ArrayList<>();
+        MessageDispatcher dispatcher = storeCommandDispatcher(applied);
+        dispatcher.setPaymentMode("mock");
+        String sepoliaCharter = "{\"charter\":{\"mode\":\"sepolia\",\"chainId\":11155111}}";
+
+        MessageDispatcher.ReplicatedApplyException error = assertThrows(MessageDispatcher.ReplicatedApplyException.class,
+            () -> dispatchAt(dispatcher, SimpleMessageHeader.TEMPLATE_ID_CHARTER, sepoliaCharter, 64));
+        assertTrue(error.getMessage(), error.getMessage().contains("charter is for mode 'sepolia'"));
+        assertTrue(applied.isEmpty());
+
+        dispatcher.setPaymentMode(null);
+        assertTrue(dispatchAt(dispatcher, SimpleMessageHeader.TEMPLATE_ID_CHARTER, sepoliaCharter, 64));
+        assertEquals(List.of("charter"), applied);
+    }
+
+    private static List<AeronEncodedMessage> storeCommands(AeronIngressControlPayloadBuilder leader, String charterMode) {
+        return List.of(
+            leader.buildFederation(SimpleMessageHeader.TEMPLATE_ID_CHARTER,
+                "{\"charter\":{\"mode\":\"" + charterMode + "\"}}"),
+            leader.buildFederation(SimpleMessageHeader.TEMPLATE_ID_DIRECTORY_UPDATE, "{\"directory\":{}}"),
+            leader.buildBinaryRelease(32L, 1L, List.of("blob")));
+    }
+
+    private static MessageDispatcher storeCommandDispatcher(List<String> applied) {
+        MessageDispatcher dispatcher = new MessageDispatcher();
+        dispatcher.setFederationCallback(new MessageDispatcher.FederationCallback() {
+            @Override
+            public void applyCharter(java.util.Map<String, Object> command, AppliedLogPosition position) {
+                applied.add("charter");
+            }
+
+            @Override
+            public void applyDirectory(java.util.Map<String, Object> command, AppliedLogPosition position) {
+                applied.add("directory");
+            }
+        });
+        dispatcher.setBinaryReleaseCallback((command, position) -> applied.add("release"));
+        return dispatcher;
+    }
+
     private static List<AeronEncodedMessage> mockAdmittedCommands(AeronIngressWritePayloadBuilder leader) {
         QueuedProposal item = new QueuedProposal("p3", "0xtx", 1L, 2L, ProposalState.PENDING);
         item.setWalletAddress("0xabc");

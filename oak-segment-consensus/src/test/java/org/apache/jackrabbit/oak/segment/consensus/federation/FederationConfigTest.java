@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.consensus.federation;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfigurationRule;
 import org.junit.After;
 import org.junit.Rule;
@@ -31,6 +32,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class FederationConfigTest {
 
@@ -66,7 +69,8 @@ public class FederationConfigTest {
 
     @Test
     public void aRegistryCharterReadsTheFederationOrElseThePaymentRpcEndpoint() {
-        config.set(FederationTuningConfig.class, "enterprise.id", ENTERPRISE_A)
+        config.set(BlockchainConfigTuningConfig.class, "mode", "local")
+            .set(FederationTuningConfig.class, "enterprise.id", ENTERPRISE_A)
             .set(FederationTuningConfig.class, "mode", "local")
             .set(FederationTuningConfig.class, "chain.id", 31337L)
             .set(FederationTuningConfig.class, "registry", REGISTRY);
@@ -84,6 +88,41 @@ public class FederationConfigTest {
             .set(FederationTuningConfig.class, "directory.file", "/tmp/directory.json");
         IllegalArgumentException staticOnly = assertThrows(IllegalArgumentException.class, FederationConfig::fromRuntime);
         assertTrue(staticOnly.getMessage().contains("directory.file"));
+    }
+
+    @Test
+    public void refusesACharterInAnotherModeOrChainThanThePaymentMode() {
+        config.set(FederationTuningConfig.class, "enterprise.id", ENTERPRISE_A)
+            .set(FederationTuningConfig.class, "mode", "sepolia")
+            .set(FederationTuningConfig.class, "registry", REGISTRY);
+        IllegalArgumentException mode = assertThrows(IllegalArgumentException.class,
+            () -> charterFor(BlockchainConfig.Mode.MOCK));
+        assertTrue(mode.getMessage(), mode.getMessage().contains("mode 'sepolia' differs from the payment mode 'mock'"));
+
+        config.set(FederationTuningConfig.class, "mode", "mock")
+            .set(FederationTuningConfig.class, "registry", "")
+            .set(FederationTuningConfig.class, "chain.id", 31337L);
+        IllegalArgumentException chain = assertThrows(IllegalArgumentException.class,
+            () -> charterFor(BlockchainConfig.Mode.MOCK));
+        assertTrue(chain.getMessage(), chain.getMessage().contains("chain.id 31337 differs from chain id 0"));
+    }
+
+    @Test
+    public void acceptsACharterInThePaymentModeOrABlankModeThatDefaultsToIt() {
+        config.set(FederationTuningConfig.class, "enterprise.id", ENTERPRISE_A);
+        assertEquals("local", charterFor(BlockchainConfig.Mode.LOCAL).getMode());
+        assertEquals(31337L, charterFor(BlockchainConfig.Mode.LOCAL).getChainId());
+
+        config.set(FederationTuningConfig.class, "mode", "mock")
+            .set(FederationTuningConfig.class, "chain.id", 0L);
+        assertEquals("mock", charterFor(BlockchainConfig.Mode.MOCK).getMode());
+    }
+
+    private static Charter charterFor(BlockchainConfig.Mode paymentMode) {
+        BlockchainConfig blockchain = mock(BlockchainConfig.class);
+        when(blockchain.getMode()).thenReturn(paymentMode);
+        return FederationConfig.from(ValidatorConfiguration.current().get(FederationTuningConfig.class), blockchain)
+            .getCharter();
     }
 
     @Test

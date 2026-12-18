@@ -16,12 +16,27 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
+import org.apache.jackrabbit.oak.segment.http.server.util.JsonParser;
+
 import java.util.List;
+import java.util.Map;
 
 import static org.apache.jackrabbit.oak.segment.consensus.aeron.AeronIngressPayloadSupport.appendOptional;
 import static org.apache.jackrabbit.oak.segment.consensus.aeron.AeronIngressPayloadSupport.escapeJson;
 
 final class AeronIngressControlPayloadBuilder {
+
+    // Stamped on every command that changes the Oak store, like writes and deletes (AeronIngressWritePayloadBuilder),
+    // so that a member in another payment mode stops instead of applying it. Null stamps nothing.
+    private final String paymentMode;
+
+    AeronIngressControlPayloadBuilder() {
+        this(null);
+    }
+
+    AeronIngressControlPayloadBuilder(String paymentMode) {
+        this.paymentMode = paymentMode;
+    }
 
     AeronEncodedMessage buildBinaryRelease(long markedAtPosition, long maxLastModified, List<String> blobIds) {
         StringBuilder json = new StringBuilder();
@@ -31,8 +46,20 @@ final class AeronIngressControlPayloadBuilder {
         for (int i = 0; i < blobIds.size(); i++) {
             json.append(i == 0 ? "\"" : ",\"").append(escapeJson(blobIds.get(i))).append("\"");
         }
-        json.append("]}");
+        json.append("]");
+        appendOptional(json, "paymentMode", paymentMode);
+        json.append("}");
         return AeronIngressPayloadSupport.encode(SimpleMessageHeader.TEMPLATE_ID_BINARY_RELEASE, json.toString());
+    }
+
+    /** A CHARTER or DIRECTORY_UPDATE command, its JSON object stamped with the payment mode. */
+    AeronEncodedMessage buildFederation(int templateId, String json) {
+        if (paymentMode == null) {
+            return AeronIngressPayloadSupport.encode(templateId, json);
+        }
+        Map<String, Object> command = JsonParser.parseObject(json);
+        command.put("paymentMode", paymentMode);
+        return AeronIngressPayloadSupport.encode(templateId, JsonParser.toJson(command));
     }
 
     AeronEncodedMessage buildSegmentPersisted(String proposalId,

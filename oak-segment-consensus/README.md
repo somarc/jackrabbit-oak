@@ -389,7 +389,10 @@ waited, and the process exits. Stop that process instead of deleting the file.
   writes `<store>/payment-mode.properties` (mode and chain id), and a start in any other
   mode fails before the store opens, so content admitted with simulated payments cannot
   become the state of a chain-backed validator. Deleting that file rebinds the store; it
-  guards against mistakes, not against the operator.
+  guards against mistakes, not against the operator. The leader stamps every replicated
+  command that changes the store (writes, deletes, charter, directory update, binary
+  release) with its `paymentMode`, and a member in another mode stops instead of
+  applying it; entries without the stamp, written by older versions, still apply.
 
 See the repository [security policy](../SECURITY.md).
 
@@ -496,12 +499,15 @@ consensus. Set `enterprise.id` of `…consensus.federation.FederationTuningConfi
 0x-prefixed 32-byte id) on every member; the leader then proposes the charter
 once after genesis, and every member reports in `/health` and the public
 `GET /v1/federation` whether its configuration still matches the committed one.
-A member whose settings differ refuses writes (`503 charter_mismatch`).
+A member whose settings differ refuses writes (`503 charter_mismatch`). The
+charter's mode and chain id are the payment mode's: a member configured with
+another fails before its store opens, and a member stops rather than commit a
+replicated charter of another mode.
 
 | Property | Meaning |
 |---|---|
-| `mode` | `mock`, `local`, `sepolia` or `mainnet`; empty means the payment mode |
-| `chain.id` | `-1` means the mode's: 0, 31337, 11155111, 1 (sepolia and mainnet are enforced) |
+| `mode` | the payment mode (`mock`, `local`, `sepolia` or `mainnet`); empty means it |
+| `chain.id` | the payment mode's chain id; `-1` means it: 0, 31337, 11155111, 1 |
 | `registry` | the EnterpriseRegistry address, or `static` (mock and local only) |
 | `rpc.url` | RPC endpoint for the registry; empty means the payment `rpc.url`. Reported only as set or unset |
 | `registry.codehash` | keccak256 of the registry's runtime code; required on mainnet |

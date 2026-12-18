@@ -139,9 +139,10 @@ public class MessageDispatcher {
     }
     
     /**
-     * The payment mode of this member. A write or delete stamped with another mode stops this member instead of
-     * being applied: content admitted under one payment mode must not become the state of a member in another.
-     * Entries without a stamp (written before stamping) are applied. Null turns the check off.
+     * The payment mode of this member. A write, delete, charter, directory update or binary release stamped with
+     * another mode stops this member instead of being applied: content admitted under one payment mode must not
+     * become the state of a member in another. So does a charter for another mode. Entries without a stamp
+     * (written before stamping) are applied. Null turns the check off.
      */
     public void setPaymentMode(String paymentMode) {
         this.paymentMode = paymentMode;
@@ -288,7 +289,10 @@ public class MessageDispatcher {
 
             case SimpleMessageHeader.TEMPLATE_ID_CHARTER:
                 return handleFederation(logPosition, buffer, payloadOffset, payloadLength, "charter",
-                    (callback, json, entry) -> callback.applyCharter(json, entry));
+                    (callback, json, entry) -> {
+                        requireCharterInPaymentMode(json);
+                        callback.applyCharter(json, entry);
+                    });
 
             case SimpleMessageHeader.TEMPLATE_ID_DIRECTORY_UPDATE:
                 return handleFederation(logPosition, buffer, payloadOffset, payloadLength, "directory update",
@@ -509,6 +513,7 @@ public class MessageDispatcher {
         if (json == null) {
             return false;
         }
+        requireSamePaymentMode(stringField(json, "paymentMode"), what);
         try {
             apply.accept(json, entry);
         } catch (RuntimeException e) {
@@ -558,6 +563,20 @@ public class MessageDispatcher {
         String reason = "This member runs in payment mode '" + paymentMode + "' but the " + what
             + " was admitted in mode '" + admittedIn + "'. A member never applies a command admitted under another "
             + "payment mode, so it stops; run every member of the cluster in the same mode.";
+        log.error("❌ {}", reason);
+        throw new ReplicatedApplyException(reason, null);
+    }
+
+    /** A charter for another payment mode never becomes this member's charter, stamped or not: it stops. */
+    private void requireCharterInPaymentMode(Map<String, Object> command) {
+        Object charter = command.get("charter");
+        String charterMode = charter instanceof Map ? stringField((Map<?, ?>) charter, "mode") : null;
+        if (paymentMode == null || charterMode == null || paymentMode.equals(charterMode)) {
+            return;
+        }
+        String reason = "This member runs in payment mode '" + paymentMode + "' but the replicated charter is for "
+            + "mode '" + charterMode + "'. A member never commits a charter of another payment mode, so it stops; "
+            + "run every member of the cluster in the charter's mode.";
         log.error("❌ {}", reason);
         throw new ReplicatedApplyException(reason, null);
     }
@@ -657,7 +676,7 @@ public class MessageDispatcher {
         return JsonParser.parseObject(new String(jsonBytes, StandardCharsets.UTF_8));
     }
 
-    private static String stringField(Map<String, Object> json, String field) {
+    private static String stringField(Map<?, ?> json, String field) {
         Object value = json.get(field);
         return value instanceof String ? (String) value : null;
     }
