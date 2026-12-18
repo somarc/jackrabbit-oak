@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.queue.DurabilityState;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalState;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueuedProposal;
@@ -202,6 +203,7 @@ final class ProposalRequestSupport {
         payload.put("ackState", "ACCEPTED");
         payload.put("links", links);
         payload.put("proposalId", proposalId);
+        payload.put("settlement", BlockchainConfig.getInstance().getMode().settlement());
         return payload;
     }
 }

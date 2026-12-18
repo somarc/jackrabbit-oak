@@ -89,6 +89,11 @@ public class BlockchainConfig {
             return defaultRequiredConfirmations;
         }
 
+        /** How payments settle, as the API reports it: {@code simulated} in mock, {@code chain} otherwise. */
+        public String settlement() {
+            return this == MOCK ? "simulated" : "chain";
+        }
+
         /** Mainnet payments count only once their block is at or below the {@code finalized} block tag. */
         public boolean usesFinalizedTag() {
             return this == MAINNET;
@@ -127,7 +132,8 @@ public class BlockchainConfig {
         }
     }
 
-    // Default contract addresses
+    // Default contract addresses. Mock has no contract: its simulated payments name the zero address.
+    private static final String NO_CONTRACT = "0x0000000000000000000000000000000000000000";
     private static final String SEPOLIA_CONTRACT = "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0";
     private static final String MAINNET_CONTRACT = "0x0000000000000000000000000000000000000000"; // SEPOLIA_PHASE: Deploy mainnet contract after Sepolia validation
 
@@ -181,7 +187,14 @@ public class BlockchainConfig {
         this.configuration = configuration;
         this.mode = Mode.fromString(config.mode());
         String contract = config.contract_address().trim();
-        this.contractAddress = !contract.isEmpty() ? contract : mode == Mode.MAINNET ? MAINNET_CONTRACT : SEPOLIA_CONTRACT;
+        if (mode == Mode.MOCK) {
+            if (!contract.isEmpty()) {
+                log.warn("contract.address {} is ignored in mock mode: payments are simulated", contract);
+            }
+            this.contractAddress = NO_CONTRACT;
+        } else {
+            this.contractAddress = !contract.isEmpty() ? contract : mode == Mode.MAINNET ? MAINNET_CONTRACT : SEPOLIA_CONTRACT;
+        }
         this.rpcUrl = textOrNull(config.rpc_url());
         this.contractCodeHash = textOrNull(config.contract_codehash());
         this.gasPriceGwei = config.gas_price_gwei();

@@ -60,6 +60,7 @@ public class BlockchainConfigApiHandler {
         json.put("network", getNetworkName(config.getMode()));
         json.put("chainId", config.getMode().getExpectedChainId());
         json.put("contractAddress", config.getContractAddress());
+        json.put("settlement", config.getMode().settlement());
         json.put("rpcConfigured", config.getRpcUrl() != null && !config.getRpcUrl().trim().isEmpty());
         json.put("requiresMetaMask", config.getMode() != BlockchainConfig.Mode.MOCK);
         json.put("useTestnet", config.getMode() == BlockchainConfig.Mode.SEPOLIA);
