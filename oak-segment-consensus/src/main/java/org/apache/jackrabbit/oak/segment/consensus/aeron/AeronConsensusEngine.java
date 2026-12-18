@@ -231,7 +231,7 @@ public class AeronConsensusEngine implements ClusteredService {
             : new AeronBackgroundCoordinator();
         String paymentMode = BlockchainConfig.getInstance().getMode().getKey();
         this.ingressWritePayloadBuilder = new AeronIngressWritePayloadBuilder(paymentMode);
-        this.ingressControlPayloadBuilder = new AeronIngressControlPayloadBuilder();
+        this.ingressControlPayloadBuilder = new AeronIngressControlPayloadBuilder(paymentMode);
         this.clusterStateView = new AeronClusterStateView(selfUrl, peerUrls, nodeIdToUrl, this::isSameUrlByPort);
         this.internalIngressEndpointPlanner = AeronIngressEndpointPlanner.systemFromUrls(selfUrl, peerUrls);
         this.internalClusterClientConnector = new AeronInternalClusterClientConnector();
@@ -792,7 +792,7 @@ public class AeronConsensusEngine implements ClusteredService {
             throw new IllegalArgumentException("Not a federation command: " + templateId);
         }
         return sendControl(templateId == SimpleMessageHeader.TEMPLATE_ID_CHARTER ? "charter" : "directory update",
-            () -> AeronIngressPayloadSupport.encode(templateId, json));
+            () -> ingressControlPayloadBuilder.buildFederation(templateId, json));
     }
 
     /** Offers a BINARY_RELEASE command; like the federation commands it does not count toward backpressure. */

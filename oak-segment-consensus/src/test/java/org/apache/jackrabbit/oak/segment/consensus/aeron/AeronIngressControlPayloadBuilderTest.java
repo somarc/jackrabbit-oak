@@ -19,6 +19,7 @@ package org.apache.jackrabbit.oak.segment.consensus.aeron;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -40,6 +41,34 @@ public class AeronIngressControlPayloadBuilderTest {
         assertFalse(withoutError.json.contains("\"error\""));
         assertPayloadMatches(persisted);
         assertPayloadMatches(withoutError);
+    }
+
+    @Test
+    public void storeCommandsCarryThePaymentMode() {
+        AeronIngressControlPayloadBuilder leader = new AeronIngressControlPayloadBuilder("mock");
+        String charter = "{\"charter\":{\"chainId\":0,\"mode\":\"mock\"}}";
+
+        AeronEncodedMessage release = leader.buildBinaryRelease(64L, 7L, List.of("a", "b"));
+        AeronEncodedMessage stamped = leader.buildFederation(SimpleMessageHeader.TEMPLATE_ID_CHARTER, charter);
+        AeronEncodedMessage directory = leader.buildFederation(SimpleMessageHeader.TEMPLATE_ID_DIRECTORY_UPDATE,
+            "{\"directory\":{}}");
+
+        assertEquals("{\"markedAtPosition\":64,\"maxLastModified\":7,\"blobIds\":[\"a\",\"b\"],"
+            + "\"paymentMode\":\"mock\"}", release.json);
+        assertEquals(SimpleMessageHeader.TEMPLATE_ID_CHARTER, stamped.templateId);
+        assertEquals("{\"charter\":{\"chainId\":0,\"mode\":\"mock\"},\"paymentMode\":\"mock\"}", stamped.json);
+        assertEquals(SimpleMessageHeader.TEMPLATE_ID_DIRECTORY_UPDATE, directory.templateId);
+        assertEquals("{\"directory\":{},\"paymentMode\":\"mock\"}", directory.json);
+        assertPayloadMatches(release);
+        assertPayloadMatches(stamped);
+        assertPayloadMatches(directory);
+    }
+
+    @Test
+    public void withoutAPaymentModeNothingIsStamped() {
+        String charter = "{\"charter\":{\"mode\":\"mock\"}}";
+        assertFalse(builder.buildBinaryRelease(64L, 7L, List.of()).json.contains("paymentMode"));
+        assertEquals(charter, builder.buildFederation(SimpleMessageHeader.TEMPLATE_ID_CHARTER, charter).json);
     }
 
     private static void assertPayloadMatches(AeronEncodedMessage encoded) {

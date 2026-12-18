@@ -1263,6 +1263,7 @@ public class AeronConsensusEngineTest {
         CapturedOffer offer = captureOffer(client);
         assertEquals(SimpleMessageHeader.TEMPLATE_ID_CHARTER, offer.templateId);
         assertTrue(offer.json.contains("\"clusterId\":\"c-1\""));
+        assertTrue(offer.json, offer.json.contains("\"paymentMode\":\"mock\""));
     }
 
     @Test
@@ -1284,8 +1285,8 @@ public class AeronConsensusEngineTest {
 
         CapturedOffer offer = captureOffer(client);
         assertEquals(SimpleMessageHeader.TEMPLATE_ID_BINARY_RELEASE, offer.templateId);
-        assertEquals("{\"markedAtPosition\":640,\"maxLastModified\":7,\"blobIds\":[\"" + "ab".repeat(32) + "\"]}",
-            offer.json);
+        assertEquals("{\"markedAtPosition\":640,\"maxLastModified\":7,\"blobIds\":[\"" + "ab".repeat(32) + "\"],"
+            + "\"paymentMode\":\"mock\"}", offer.json);
     }
 
     @Test

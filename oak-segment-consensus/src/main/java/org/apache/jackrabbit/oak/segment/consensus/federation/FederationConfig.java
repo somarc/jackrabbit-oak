@@ -63,7 +63,11 @@ public final class FederationConfig {
             BlockchainConfig.getInstance());
     }
 
-    static FederationConfig from(FederationTuningConfig settings, BlockchainConfig blockchain) {
+    /**
+     * @throws IllegalArgumentException when an enterprise is configured with an invalid charter, or with a charter
+     *                                  whose mode or chain differs from the payment mode's
+     */
+    public static FederationConfig from(FederationTuningConfig settings, BlockchainConfig blockchain) {
         String enterpriseId = settings.enterprise_id().trim();
         String file = settings.directory_file().trim();
         Charter charter = null;
@@ -74,6 +78,7 @@ public final class FederationConfig {
             String registry = !settings.registry().trim().isEmpty() ? settings.registry().trim()
                 : "mock".equals(mode) || "local".equals(mode) ? Charter.STATIC_REGISTRY : "";
             charter = Charter.of(enterpriseId, mode, chainId, registry);
+            requirePaymentMode(charter, blockchain.getMode());
         }
         String rpcUrl = !settings.rpc_url().trim().isEmpty() ? settings.rpc_url().trim()
             : blockchain.getRpcUrl() != null ? blockchain.getRpcUrl() : "";
@@ -81,6 +86,19 @@ public final class FederationConfig {
             pollMs(settings), rpcUrl, settings.registry_codehash().trim());
         config.validate();
         return config;
+    }
+
+    /** Writes are paid in the payment mode, so a charter of another mode or chain would govern none of them. */
+    private static void requirePaymentMode(Charter charter, BlockchainConfig.Mode paymentMode) {
+        if (!paymentMode.getKey().equals(charter.getMode())) {
+            throw new IllegalArgumentException("The charter's mode '" + charter.getMode()
+                + "' differs from the payment mode '" + paymentMode.getKey() + "'");
+        }
+        if (charter.getChainId() != paymentMode.getExpectedChainId()) {
+            throw new IllegalArgumentException("The charter's chain.id " + charter.getChainId()
+                + " differs from chain id " + paymentMode.getExpectedChainId() + " of payment mode '"
+                + paymentMode.getKey() + "'");
+        }
     }
 
     /** A registry charter needs an RPC endpoint, and on mainnet a pinned registry code hash. */
