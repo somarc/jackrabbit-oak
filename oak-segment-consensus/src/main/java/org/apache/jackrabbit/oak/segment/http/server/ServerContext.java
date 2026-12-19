@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.http.server;
 
 import org.apache.jackrabbit.oak.api.PropertyState;
 import org.apache.jackrabbit.oak.api.Type;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
@@ -279,8 +280,10 @@ public class ServerContext {
             return null;
         }
 
-        long registeredAt = longProperty(walletRoot, "walletCreated", System.currentTimeMillis());
-        long lastSeen = longProperty(walletRoot, "lastWrite", registeredAt);
+        Long created = RecordContract.millis(walletRoot, "jcr:created");
+        Long modified = RecordContract.millis(walletRoot, "jcr:lastModified");
+        long registeredAt = created != null ? created : System.currentTimeMillis();
+        long lastSeen = modified != null ? modified : registeredAt;
         ClientRegistration recovered = ClientRegistration.restore(
             normalizedWallet,
             "wallet://" + normalizedWallet,
@@ -311,18 +314,6 @@ public class ServerContext {
             return current;
         } catch (Exception e) {
             return null;
-        }
-    }
-
-    private static long longProperty(NodeState nodeState, String propertyName, long defaultValue) {
-        PropertyState propertyState = nodeState.getProperty(propertyName);
-        if (propertyState == null) {
-            return defaultValue;
-        }
-        try {
-            return propertyState.getValue(Type.LONG);
-        } catch (Exception e) {
-            return defaultValue;
         }
     }
 

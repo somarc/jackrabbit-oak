@@ -212,10 +212,14 @@ public final class OakEnvelope implements Serializable {
         return trimmed.isEmpty() ? wallet : trimmed.toLowerCase(Locale.ROOT);
     }
 
-    /** A write's path, derived from signed fields: {@code <content root>/<contentType>-<createdAt>-<id[2..10]>}. */
-    public String writePath(String proposalId) {
-        return WalletPathUtil.getContentPath(resolvedNamespace(), organization) + "/" + contentType + "-" + createdAt
-            + "-" + proposalId.substring(2, 10).toLowerCase(Locale.ROOT);
+    /**
+     * A write's path, derived from signed fields and genesis:
+     * {@code <content root>/<collection>/<contentType>-<createdAt>-<id[2..10]>}, where {@code collection} is the
+     * genesis shape's collection for the signed contentType.
+     */
+    public String writePath(String collection, String proposalId) {
+        return WalletPathUtil.getContentPath(resolvedNamespace(), organization) + "/" + collection + "/" + contentType
+            + "-" + createdAt + "-" + proposalId.substring(2, 10).toLowerCase(Locale.ROOT);
     }
 
     public byte[] structHash() {

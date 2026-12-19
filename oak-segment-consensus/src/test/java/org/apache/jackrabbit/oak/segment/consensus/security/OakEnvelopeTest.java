@@ -89,12 +89,12 @@ public class OakEnvelopeTest {
     public void writePathIsDerivedFromSignedFields() {
         OakEnvelope envelope = TestEnvelopes.textWrite("hello");
         String id = "0x7233061A" + "00".repeat(28);
-        assertEquals("/oak-chain/7e/5f/45/" + TestEnvelopes.WALLET.toLowerCase() + "/acme/content/page-"
-            + TestEnvelopes.CREATED_AT + "-7233061a", envelope.writePath(id));
+        assertEquals("/oak-chain/7e/5f/45/" + TestEnvelopes.WALLET.toLowerCase() + "/acme/content/page/page-"
+            + TestEnvelopes.CREATED_AT + "-7233061a", envelope.writePath("page", id));
         OakEnvelope other = OakEnvelope.write(TestEnvelopes.WALLET, " 0x1234567890123456789012345678901234567890 ",
             "", "page", envelope.messageHash(), OakEnvelope.NO_BINARY, 0L, "", 1L, 2L, TestEnvelopes.SALT);
-        assertEquals("/oak-chain/12/34/56/0x1234567890123456789012345678901234567890/content/page-1-7233061a",
-            other.writePath(id));
+        assertEquals("/oak-chain/12/34/56/0x1234567890123456789012345678901234567890/content/pages/page-1-7233061a",
+            other.writePath("pages", id));
     }
 
     @Test

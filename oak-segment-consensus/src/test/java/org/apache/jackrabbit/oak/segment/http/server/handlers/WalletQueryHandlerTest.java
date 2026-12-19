@@ -16,6 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
+import org.apache.jackrabbit.oak.api.Type;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.mount.MountReadFailures;
 import org.apache.jackrabbit.oak.segment.consensus.mount.RemoteMountStatus;
@@ -77,9 +79,8 @@ public class WalletQueryHandlerTest {
         verify(response).setContentType("application/json");
         String json = body.toString();
         assertTrue(json.contains("\"content\":["));
-        assertTrue(json.contains("\"name\":\"doc-1\""));
-        assertTrue(json.contains("\"contentType\":\"fragment\""));
-        assertTrue(json.contains("\"message\":\"hello\""));
+        assertTrue(json, json.contains("{\"name\":\"doc-1\",\"collection\":\"fragment\",\"contentType\":\"fragment\","
+            + "\"timestamp\":300,\"message\":\"hello\"}"));
     }
 
     @Test
@@ -89,9 +90,9 @@ public class WalletQueryHandlerTest {
         String[] levels = WalletPathUtil.getShardLevels(WALLET_1);
         NodeBuilder root = nodeStore.getRoot().builder();
         root.child("oak-chain").child(levels[0]).child(levels[1]).child(levels[2]).child(WALLET_1)
-            .child("Acme").child("content").child("page-1")
-            .setProperty("contentType", "page")
-            .setProperty("timestamp", 400L);
+            .child("Acme").child("content").child("page").child("page-1")
+            .setProperty(RecordContract.CONTENT_TYPE, "page")
+            .setProperty("jcr:created", RecordContract.date(400L), Type.DATE);
         nodeStore.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
         StringWriter body = new StringWriter();
         HttpServletRequest request = mock(HttpServletRequest.class);
@@ -101,7 +102,7 @@ public class WalletQueryHandlerTest {
 
         String json = body.toString();
         assertTrue(json, json.contains("\"name\":\"doc-1\""));
-        assertTrue(json, json.contains("{\"name\":\"page-1\",\"organization\":\"Acme\",\"contentType\":\"page\""));
+        assertTrue(json, json.contains("{\"name\":\"page-1\",\"collection\":\"page\",\"organization\":\"Acme\",\"contentType\":\"page\",\"timestamp\":400"));
     }
 
     @Test
@@ -193,15 +194,14 @@ public class WalletQueryHandlerTest {
             .child(levels[1])
             .child(levels[2])
             .child(wallet);
-        walletNode.setProperty("contentCount", contentCount);
-        walletNode.setProperty("totalWrites", totalWrites);
-        walletNode.setProperty("walletCreated", 100L);
-        walletNode.setProperty("lastWrite", 200L);
-        walletNode.setProperty("nodeType", "wallet-root");
-        walletNode.child("content").child("doc-1")
-            .setProperty("contentType", "fragment")
-            .setProperty("timestamp", 300L)
-            .setProperty("message", "hello");
+        walletNode.setProperty(RecordContract.CONTENT_COUNT, contentCount);
+        walletNode.setProperty(RecordContract.TOTAL_WRITES, totalWrites);
+        walletNode.setProperty("jcr:created", RecordContract.date(100L), Type.DATE);
+        walletNode.setProperty("jcr:lastModified", RecordContract.date(200L), Type.DATE);
+        walletNode.child("content").child("fragment").child("doc-1")
+            .setProperty(RecordContract.CONTENT_TYPE, "fragment")
+            .setProperty("jcr:created", RecordContract.date(300L), Type.DATE)
+            .setProperty(RecordContract.MESSAGE, "hello");
         nodeStore.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
     }
 }

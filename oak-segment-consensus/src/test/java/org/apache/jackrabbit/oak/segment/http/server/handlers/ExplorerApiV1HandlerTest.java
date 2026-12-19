@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.memory.ArrayBasedBlob;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
@@ -153,6 +154,7 @@ public class ExplorerApiV1HandlerTest {
         assertTrue(json.contains("\"wallet\":\"" + WALLET + "\""));
         assertTrue(json.contains("\"walletPath\":\"" + WalletPathUtil.getShardRoot(WALLET) + "\""));
         assertTrue(json.contains("\"contentCount\":2"));
+        assertTrue(json, json.contains("\"walletCreated\":100") && json.contains("\"lastWrite\":200"));
         assertTrue(json.contains("\"totalWrites\":7"));
         assertTrue(json.contains("\"name\":\"doc-1\""));
         assertTrue(json.contains("\"contentType\":\"fragment\""));
@@ -378,15 +380,14 @@ public class ExplorerApiV1HandlerTest {
             .child(levels[1])
             .child(levels[2])
             .child(wallet);
-        walletNode.setProperty("contentCount", 2L);
-        walletNode.setProperty("totalWrites", 7L);
-        walletNode.setProperty("walletCreated", 100L);
-        walletNode.setProperty("lastWrite", 200L);
-        walletNode.setProperty("nodeType", "wallet-root");
-        NodeBuilder doc = walletNode.child("content").child("doc-1");
-        doc.setProperty("contentType", "fragment");
-        doc.setProperty("timestamp", 300L);
-        doc.setProperty("message", "hello");
+        walletNode.setProperty(RecordContract.CONTENT_COUNT, 2L);
+        walletNode.setProperty(RecordContract.TOTAL_WRITES, 7L);
+        walletNode.setProperty("jcr:created", RecordContract.date(100L), Type.DATE);
+        walletNode.setProperty("jcr:lastModified", RecordContract.date(200L), Type.DATE);
+        NodeBuilder doc = walletNode.child("content").child("fragment").child("doc-1");
+        doc.setProperty(RecordContract.CONTENT_TYPE, "fragment");
+        doc.setProperty("jcr:created", RecordContract.date(300L), Type.DATE);
+        doc.setProperty(RecordContract.MESSAGE, "hello");
         nodeStore.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
     }
 

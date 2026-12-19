@@ -106,7 +106,7 @@ public class EnvelopeAdmissionHandlerTest {
         HttpServletResponse response = write(writeRequest(envelope, TestEnvelopes.sign(envelope, domain), MESSAGE), body);
 
         verify(response).setStatus(HttpServletResponse.SC_ACCEPTED);
-        String path = "/oak-chain/7e/5f/45/" + WALLET + "/acme/content/page-" + TestEnvelopes.CREATED_AT + "-"
+        String path = "/oak-chain/7e/5f/45/" + WALLET + "/acme/content/page/page-" + TestEnvelopes.CREATED_AT + "-"
             + digest.substring(2, 10);
         verify(queue).queueEnvelopeWrite(eq(digest), eq(TX_HASH), eq(WALLET), eq(path), eq(MESSAGE), anyString(),
             isNull(), eq(""), eq(envelope));
@@ -185,7 +185,7 @@ public class EnvelopeAdmissionHandlerTest {
             .setStatus(HttpServletResponse.SC_ACCEPTED);
 
         String blobId = envelope.binarySha256().substring(2) + "#5000";
-        verify(queue).queueEnvelopeWrite(eq(digest), eq(TX_HASH), eq(WALLET), eq(envelope.writePath(digest)),
+        verify(queue).queueEnvelopeWrite(eq(digest), eq(TX_HASH), eq(WALLET), eq(envelope.writePath(envelope.contentType(), digest)),
             eq(MESSAGE), anyString(), eq(blobId), eq("image/png"), eq(envelope));
     }
 

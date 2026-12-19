@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.consensus.security;
 
 import org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
 import org.apache.jackrabbit.oak.spi.state.NodeState;
 
@@ -90,7 +91,8 @@ public final class ReplicatedSignatureCheck {
             envelope.requireBinary(blobId);
         }
         String signedPath = envelope.kind() == OakEnvelope.Kind.WRITE
-            ? envelope.writePath(proposalId) : envelope.contentPath();
+            ? envelope.writePath(RecordContract.collection(root, envelope.contentType()), proposalId)
+            : envelope.contentPath();
         if (!signedPath.equals(path)) {
             throw new MutationRejectedException("Path " + path + " is not the signed path " + signedPath);
         }

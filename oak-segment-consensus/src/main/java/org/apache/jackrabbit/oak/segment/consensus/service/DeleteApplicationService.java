@@ -22,6 +22,7 @@ import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.consensus.federation.NamespaceAuthority;
 import org.apache.jackrabbit.oak.segment.consensus.genesis.CanonicalGenesisContent;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
@@ -241,9 +242,9 @@ public class DeleteApplicationService {
      * stays a monotonic count of applied writes.
      */
     private static void decrementContentCount(NodeBuilder walletNode) {
-        PropertyState contentCount = walletNode.getProperty("contentCount");
+        PropertyState contentCount = walletNode.getProperty(RecordContract.CONTENT_COUNT);
         if (contentCount != null) {
-            walletNode.setProperty("contentCount", Math.max(0L, contentCount.getValue(Type.LONG) - 1L));
+            walletNode.setProperty(RecordContract.CONTENT_COUNT, Math.max(0L, contentCount.getValue(Type.LONG) - 1L));
         }
     }
 

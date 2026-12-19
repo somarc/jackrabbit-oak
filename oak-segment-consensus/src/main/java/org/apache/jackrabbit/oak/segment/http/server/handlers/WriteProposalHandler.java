@@ -25,6 +25,8 @@ import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedEx
 import org.apache.jackrabbit.oak.segment.consensus.validation.ValidationResult;
 import org.apache.jackrabbit.oak.segment.consensus.validation.WalletValidator;
 import org.apache.jackrabbit.oak.segment.consensus.genesis.CanonicalGenesisContent;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
+import org.apache.jackrabbit.oak.spi.state.NodeState;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.model.ClientRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.util.ApiErrorUtil;
@@ -465,10 +467,19 @@ public class WriteProposalHandler {
                 return;
             }
 
+            // Fields are projected onto the record exactly as every member will apply them.
+            NodeState authoritativeRoot = context.authoritativeRoot();
+            String fieldError = RecordContract.validate(authoritativeRoot, contentType, message);
+            if (fieldError != null) {
+                reject(response, HttpServletResponse.SC_BAD_REQUEST, "invalid_fields", fieldError);
+                return;
+            }
+            String collection = RecordContract.collection(authoritativeRoot, contentType);
+
             // Millisecond time alone collides for concurrent writes; the proposalId prefix keeps names unique.
             // An envelope write takes its time from the signed createdAt, so every member derives the same path.
-            String fullPath = envelope != null ? envelope.writePath(proposalId)
-                : contentRoot + "/" + contentType + "-" + clock.getAsLong() + "-"
+            String fullPath = envelope != null ? envelope.writePath(collection, proposalId)
+                : contentRoot + "/" + collection + "/" + contentType + "-" + clock.getAsLong() + "-"
                     + proposalId.substring(2, 10).toLowerCase(java.util.Locale.ROOT);
 
             // Check if proposal queue manager is available
