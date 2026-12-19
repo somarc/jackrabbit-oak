@@ -37,6 +37,12 @@ final class BlobStoreStartupCoordinator {
 
     private static final Logger log = LoggerFactory.getLogger(BlobStoreStartupCoordinator.class);
 
+    /**
+     * Largest binary kept inside its blob id rather than stored as an object, on every backend. Oak's file data store
+     * defaults to it; its S3 and Azure data stores default to 16 KiB, whose ids are too long for a request URL.
+     */
+    static final int INLINE_LIMIT = 4096;
+
     StartupResult initialize(File storeDir, StorageBackendConfig config) throws IOException {
         switch (config.getBlobBackend()) {
             case FILE:
@@ -55,6 +61,7 @@ final class BlobStoreStartupCoordinator {
         try {
             OakFileDataStore dataStore = new OakFileDataStore();
             dataStore.setPath(config.getBlobFilePath());
+            dataStore.setMinRecordLength(INLINE_LIMIT);
             dataStore.init(storeDir.getAbsolutePath());
 
             BlobStore blobStore = new DataStoreBlobStore(dataStore);
@@ -78,11 +85,7 @@ final class BlobStoreStartupCoordinator {
                 log.info("Created Azure Blob container: {}", config.getBlobAzureContainer());
             }
 
-            AzureDataStore dataStore = new AzureDataStore();
-            Properties props = new Properties();
-            props.setProperty("connectionString", config.getBlobAzureConnectionString());
-            props.setProperty("containerName", config.getBlobAzureContainer());
-            dataStore.setProperties(props);
+            AzureDataStore dataStore = azureDataStore(config);
             dataStore.init(storeDir.getAbsolutePath());
 
             BlobStore blobStore = new DataStoreBlobStore(dataStore);
@@ -97,8 +100,7 @@ final class BlobStoreStartupCoordinator {
         log.info("📦 Configuring S3 BlobStore (bucket={}, endpoint={})...", config.getBlobAwsBucket(),
             config.hasBlobAwsEndpointOverride() ? config.getBlobAwsEndpoint() : "aws");
         try {
-            S3DataStore dataStore = new S3DataStore();
-            dataStore.setProperties(s3DataStoreProperties(config));
+            S3DataStore dataStore = s3DataStore(config);
             dataStore.init(storeDir.getAbsolutePath());
 
             BlobStore blobStore = new DataStoreBlobStore(dataStore);
@@ -107,6 +109,23 @@ final class BlobStoreStartupCoordinator {
         } catch (Exception e) {
             throw new IOException("S3 BlobStore initialization failed: " + e.getMessage(), e);
         }
+    }
+
+    static AzureDataStore azureDataStore(StorageBackendConfig config) {
+        AzureDataStore dataStore = new AzureDataStore();
+        Properties props = new Properties();
+        props.setProperty("connectionString", config.getBlobAzureConnectionString());
+        props.setProperty("containerName", config.getBlobAzureContainer());
+        dataStore.setProperties(props);
+        dataStore.setMinRecordLength(INLINE_LIMIT);
+        return dataStore;
+    }
+
+    static S3DataStore s3DataStore(StorageBackendConfig config) {
+        S3DataStore dataStore = new S3DataStore();
+        dataStore.setProperties(s3DataStoreProperties(config));
+        dataStore.setMinRecordLength(INLINE_LIMIT);
+        return dataStore;
     }
 
     /**

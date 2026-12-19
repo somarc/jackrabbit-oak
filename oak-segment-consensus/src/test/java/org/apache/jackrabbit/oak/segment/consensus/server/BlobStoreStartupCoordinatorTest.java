@@ -96,6 +96,34 @@ public class BlobStoreStartupCoordinatorTest {
             blobId, follower.writeBlob(new ByteArrayInputStream(bytes)));
     }
 
+    @Test
+    public void testFileBackendKeepsBinariesUpToTheInlineLimitInTheirId() throws Exception {
+        fileBlob(tempFolder.newFolder("blobs"));
+        BlobStore blobStore = coordinator.initialize(tempFolder.newFolder("store"), StorageBackendConfig.load()).blobStore();
+        int limit = BlobStoreStartupCoordinator.INLINE_LIMIT;
+
+        String inline = blobStore.writeBlob(new ByteArrayInputStream(randomBytes(limit, 3)));
+        String stored = blobStore.writeBlob(new ByteArrayInputStream(randomBytes(limit + 1, 4)));
+
+        assertTrue(inline, inline.startsWith("0x"));
+        assertFalse(stored, stored.startsWith("0x"));
+    }
+
+    @Test
+    public void testCloudBackendsInlineNoMoreThanTheFileBackend() {
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "aws");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.bucket", "oak-blobs");
+        config.set(StorageBackendTuningConfig.class, "blob.aws.region", "eu-west-1");
+        assertEquals(BlobStoreStartupCoordinator.INLINE_LIMIT,
+            BlobStoreStartupCoordinator.s3DataStore(StorageBackendConfig.load()).getMinRecordLength());
+
+        config.set(StorageBackendTuningConfig.class, "blob.backend", "azure");
+        config.set(StorageBackendTuningConfig.class, "blob.azure.connection.string", "cs");
+        config.set(StorageBackendTuningConfig.class, "blob.azure.container", "blobs");
+        assertEquals(BlobStoreStartupCoordinator.INLINE_LIMIT,
+            BlobStoreStartupCoordinator.azureDataStore(StorageBackendConfig.load()).getMinRecordLength());
+    }
+
     private void fileBlob(File directory) {
         config.set(StorageBackendTuningConfig.class, "blob.backend", "file");
         config.set(StorageBackendTuningConfig.class, "blob.file.path", directory.getAbsolutePath());
