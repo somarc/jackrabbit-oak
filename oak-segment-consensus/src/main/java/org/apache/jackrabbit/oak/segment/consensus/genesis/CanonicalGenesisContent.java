@@ -468,7 +468,8 @@ public final class CanonicalGenesisContent {
             EXAMPLE_ASSET_PATH);
         asset.setProperty("bytes",
             "A write carries the bytes as its validator-hosted payload. The validator stores them in the record's file child "
-                + "(nt:file; jcr:content holds jcr:data and jcr:mimeType); sha256 must match.");
+                + "(nt:file; jcr:content holds jcr:data and jcr:mimeType). It checks an envelope write's bytes against its "
+                + "signed SHA-256; it does not compare the sha256 field, which must name the same bytes.");
 
         NodeBuilder fields = node(asset, "fields");
         field(fields, "sha256", "String", true, "SHA-256 of the bytes, lowercase hex.");
@@ -591,9 +592,9 @@ public final class CanonicalGenesisContent {
         NodeBuilder membership = node(gettingStarted, "4-membership");
         membership.setProperty("jcr:title", "Cluster Membership");
         membership.setProperty("fixed", "Membership is fixed when the cluster is created: every member is configured with the "
-            + "same HTTP member set, and genesis records the first URL of that set as genesisValidator.");
+            + "same HTTP member set, and genesis records the lexicographically first URL of that set as genesisValidator.");
         membership.setProperty("replacement", "A replacement member restores a snapshot of a healthy member. A member whose "
-            + "configured set differs from the committed one stops instead of serving.");
+            + "configured set differs from the committed one stops when it applies or replays the genesis entry.");
         membership.setProperty("configuration", "Validators are configured through OSGi configuration files; GET /v1/config "
             + "shows the effective values.");
         membership.setProperty("note", "Every member reproduces this genesis and then follows Aeron cluster authority.");
