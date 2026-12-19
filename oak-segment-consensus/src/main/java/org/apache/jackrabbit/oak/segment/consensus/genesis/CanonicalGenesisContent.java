@@ -53,7 +53,7 @@ public final class CanonicalGenesisContent {
     private static final String GENESIS_IMAGE_RESOURCE = "genesis-assets/do-it-live.jpeg";
     private static final String GENESIS_MESSAGE = "DO IT LIVE!";
     private static final String NETWORK_NAME = "oak-blockchain-aem";
-    private static final String VERSION = "2.4.0";
+    private static final String VERSION = "2.4.1";
     private static final String AUTH_HEADER = "-H \"Authorization: Bearer $OAK_TOKEN\" ";
     private static final List<String> SECTIONS = List.of("protocol", "content-contract", "shapes", "architecture", "api",
         "getting-started", "examples", "economics", "guarantees", "troubleshooting", "thesis", "bold-bets", "non-goals",
@@ -239,7 +239,8 @@ public final class CanonicalGenesisContent {
         genesis.setProperty("genesisValidator", genesisValidator);
         genesis.setProperty("genesisValidatorRole", "Lexicographically first configured HTTP endpoint, not an Aeron member-ID or ingress-caller claim.");
         genesis.setProperty("canonicalGenesisPath", CANONICAL_GENESIS_PATH);
-        genesis.setProperty("walletNamespaceContract", "The wallet namespace boundary is the only enforced content contract today.");
+        genesis.setProperty("walletNamespaceContract", "A wallet writes only within its own namespace. Below /content the "
+            + "validator places and types each record; " + SHAPES_PATH + "/today says what it does not check yet.");
         genesis.setProperty("contentShapePolicy", "Records below /content follow the shapes published at " + SHAPES_PATH
             + ". Pages stay at the edge and cite records.");
         genesis.setProperty("startHere", "Read protocol, content-contract, shapes, architecture, api, and getting-started before writing clients.");
@@ -299,10 +300,11 @@ public final class CanonicalGenesisContent {
         NodeBuilder contract = node(genesis, "content-contract");
         contract.setProperty("jcr:title", "Wallet Namespace Contract");
         contract.setProperty("enforcedBoundary",
-            "Only the wallet namespace /oak-chain/{L1}/{L2}/{L3}/{wallet} is structurally enforced.");
+            "A wallet writes only within its own namespace, /oak-chain/{L1}/{L2}/{L3}/{wallet}.");
         contract.setProperty("contentRootPattern", "/oak-chain/{L1}/{L2}/{L3}/{wallet}/content");
         contract.setProperty("contentShapeStatus",
-            "Below /content, records follow the shapes published at genesis/shapes. The validator enforces only the wallet namespace today.");
+            "Below /content, records follow the shapes published at genesis/shapes. The validator chooses each record's "
+                + "collection and name and enforces field names and declared field types; shapes/today lists what it does not check yet.");
         contract.setProperty("guidance", "Shapes are published by code in genesis and change only with a new genesis version.");
         contract.setProperty("shapes", SHAPES_PATH);
         contract.setProperty("genesisRole", "Genesis is the starting node for cluster joiners, operators, and the future CLI.");
@@ -377,7 +379,9 @@ public final class CanonicalGenesisContent {
         record.setProperty("withdrawal", "A record is withdrawn when its own wallet attests verdict=withdrawn about it.");
         record.setProperty("current",
             "A record is current when no record supersedes it and it has not been withdrawn. Readers derive this; nothing stores it.");
-        record.setProperty("names", "Collections and names use lowercase letters, digits, and hyphens: ^[a-z0-9][a-z0-9-]{0,63}$");
+        record.setProperty("names", "Collections and contentTypes use lowercase letters, digits, and hyphens: "
+            + "^[a-z0-9][a-z0-9-]{0,63}$. A contentType without a shape is its own collection. The validator names records "
+            + "(shapes/today/write) and checks contentType only against [a-zA-Z0-9_-]{1,64}.");
         record.setProperty("references", "A reference is an absolute record path. Pin a version by also storing the oak:proposalId that wrote it.");
         record.setProperty("crossWallet", "Records may reference any wallet. Writes never leave the writer's own namespace.");
         record.setProperty("binaries", "Bytes are identified by SHA-256. Storage locations and gateway URLs are not identity.");
@@ -664,6 +668,8 @@ public final class CanonicalGenesisContent {
         binary.setProperty("GET_v1_binary_download_url_blobId", "GET /v1/binary/download-url/{blobId}: Issue a signed, expiring download URL");
         binary.setProperty("note", "Binaries live in the cluster's blob store (one shared directory, Amazon S3, "
             + "Cloudflare R2 or Azure Blob) while consensus stores the references.");
+        binary.setProperty("blobId", "A record's bytes are jcr:data of {record}/file/jcr:content. Read that node with "
+            + "/v1/explorer/content/clusters/{clusterId}/node: the property's blobId is the id download-url takes.");
 
         NodeBuilder operations = node(api, "operations");
         operations.setProperty("GET_v1_ops_snapshots_health", "GET /v1/ops/snapshots/health: Health and quorum snapshot");

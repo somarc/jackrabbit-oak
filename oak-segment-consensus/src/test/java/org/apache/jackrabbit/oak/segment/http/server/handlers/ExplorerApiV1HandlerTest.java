@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.api.Type;
+import org.apache.jackrabbit.oak.plugins.blob.BlobStoreBlob;
 import org.apache.jackrabbit.oak.plugins.memory.ArrayBasedBlob;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
@@ -35,6 +36,7 @@ import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.model.ClientRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.model.ValidatorRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.model.WriteMetadata;
+import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
 import org.apache.jackrabbit.oak.spi.commit.EmptyHook;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
@@ -278,6 +280,28 @@ public class ExplorerApiV1HandlerTest {
         assertTrue(json, json.contains("\"value\":\"1.5\""));
         assertTrue(json, json.contains("\"values\":[\"a\",\"b\"]"));
         assertTrue(json, json.contains("\"values\":[\"[Binary: 3 bytes]\",\"[Binary: 5 bytes]\"]"));
+    }
+
+    /** Records keep their bytes in file/jcr:content; readers need the blob id to ask for a download URL. */
+    @Test
+    public void testHandleContentNodeGivesTheBlobIdOfAStoredBinary() throws Exception {
+        BlobStore blobStore = mock(BlobStore.class);
+        when(blobStore.getBlobLength("ab12#3")).thenReturn(3L);
+        MemoryNodeStore nodeStore = new MemoryNodeStore();
+        NodeBuilder root = nodeStore.getRoot().builder();
+        NodeBuilder content = root.child("oak-chain").child("12").child("aa").child("doc").child("file").child("jcr:content");
+        content.setProperty("jcr:data", new BlobStoreBlob(blobStore, "ab12#3"), Type.BINARY);
+        content.setProperty("unidentified", new ArrayBasedBlob(new byte[2]), Type.BINARY);
+        nodeStore.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
+
+        StringWriter body = new StringWriter();
+        new ExplorerApiV1Handler(newContext(nodeStore))
+            .handleContentNode(responseWithBody(body), LOCAL_CLUSTER_ID, "/oak-chain/12/aa/doc/file/jcr:content");
+
+        String json = body.toString();
+        assertTrue(json, json.contains("\"name\":\"jcr:data\",\"type\":\"BINARY\",\"multiValued\":false,"
+            + "\"value\":\"[Binary: 3 bytes]\",\"blobId\":\"ab12#3\""));
+        assertTrue(json, json.contains("\"value\":\"[Binary: 2 bytes]\"}"));
     }
 
     @Test

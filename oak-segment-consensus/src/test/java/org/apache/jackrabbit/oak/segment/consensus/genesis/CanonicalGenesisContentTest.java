@@ -64,9 +64,12 @@ public class CanonicalGenesisContentTest {
         assertTrue(genesis.exists());
         assertEquals("DO IT LIVE!", genesis.getProperty("message").getValue(Type.STRING));
         assertEquals(CanonicalGenesisContent.getGenesisPath(), genesis.getProperty("canonicalGenesisPath").getValue(Type.STRING));
-        assertEquals("The wallet namespace boundary is the only enforced content contract today.",
+        assertEquals("A wallet writes only within its own namespace. Below /content the validator places and types each "
+                + "record; " + CanonicalGenesisContent.getGenesisPath() + "/shapes/today says what it does not check yet.",
             genesis.getProperty("walletNamespaceContract").getValue(Type.STRING));
-        assertEquals("Below /content, records follow the shapes published at genesis/shapes. The validator enforces only the wallet namespace today.",
+        assertEquals("Below /content, records follow the shapes published at genesis/shapes. The validator chooses each "
+                + "record's collection and name and enforces field names and declared field types; shapes/today lists "
+                + "what it does not check yet.",
             contract.getProperty("contentShapeStatus").getValue(Type.STRING));
         assertEquals(CanonicalGenesisContent.getGenesisPath() + "/shapes", contract.getProperty("shapes").getValue(Type.STRING));
         assertEquals("Pay as the cluster's terms require, then POST the envelope fields, signature, and message to /v1/propose-write.",
