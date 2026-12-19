@@ -166,17 +166,30 @@ public final class BlobUrlSigner {
     /**
      * The content of an inline blob id, or null when {@code blobId} names a stored blob. Oak's data store keeps a
      * binary below its minimum record length inside the id itself ({@code 0x} + hex), so such an id has no stored
-     * object to sign a URL for.
+     * object to sign a URL for. Oak reports the id with a {@code #length} suffix, which must match the content.
      */
     public static byte[] inlineContent(String blobId) {
-        if (blobId == null || !blobId.startsWith("0x") || blobId.length() % 2 != 0 || blobId.length() > MAX_INLINE_ID) {
+        String id = decodeLengthSuffix(blobId);
+        if (id == null || !id.startsWith("0x")) {
             return null;
         }
+        int hash = id.indexOf('#');
+        String hex = hash >= 0 ? id.substring(0, hash) : id;
+        if (hex.length() % 2 != 0 || hex.length() > MAX_INLINE_ID) {
+            return null;
+        }
+        byte[] content;
         try {
-            return HexFormat.of().parseHex(blobId, 2, blobId.length());
+            content = HexFormat.of().parseHex(hex, 2, hex.length());
         } catch (IllegalArgumentException e) {
             return null;
         }
+        return hash < 0 || id.substring(hash + 1).equals(Integer.toString(content.length)) ? content : null;
+    }
+
+    /** {@code blobId} as Oak reports it: a percent-encoded {@code #length} suffix decoded. */
+    public static String decodeLengthSuffix(String blobId) {
+        return blobId == null ? null : blobId.replace("%23", "#");
     }
 
     /**

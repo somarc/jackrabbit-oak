@@ -1570,9 +1570,37 @@ public class RequestRouterTest {
         });
     }
 
+    /** Readers pass the id as node reads report it (getContentIdentity), #length suffix and all, percent-encoded. */
+    @Test
+    public void blobRoutesTakeTheIdWithItsLengthSuffix() throws Exception {
+        withRoutingProperties(true, () -> {
+            ServerContext context = newContext();
+            BlobStore blobStore = mock(BlobStore.class);
+            byte[] payload = "blob-demo".getBytes(StandardCharsets.UTF_8);
+            when(blobStore.getInputStream("ed06f9cb-demo#9")).thenReturn(new ByteArrayInputStream(payload));
+            context.blobStore = blobStore;
+            RequestRouter router = new RequestRouter(context);
+            RecordingServletOutputStream output = new RecordingServletOutputStream();
+            HttpServletResponse stream = mock(HttpServletResponse.class);
+            when(stream.getOutputStream()).thenReturn(output);
+
+            router.route(request("GET", "/api/blob/ed06f9cb-demo%239"), stream);
+            assertArrayEquals(payload, output.toByteArray());
+
+            HttpServletResponse inline = responseWithBody();
+            router.route(attributedRequest("GET", "/v1/binary/download-url/0x010203ff%234", Map.of()), inline);
+            verify(inline).setStatus(HttpServletResponse.SC_OK);
+            assertTrue(body.toString(), body.toString().contains("\"inline\":true,\"size\":4"));
+        });
+    }
+
     @Test
     public void onlyWellFormedInlineIdsAreDecoded() {
         assertArrayEquals(new byte[] {1, 2, 3}, BlobUrlSigner.inlineContent("0x010203"));
+        assertArrayEquals(new byte[] {1, 2, 3}, BlobUrlSigner.inlineContent("0x010203#3"));
+        assertArrayEquals(new byte[] {1, 2, 3}, BlobUrlSigner.inlineContent("0x010203%233"));
+        assertNull(BlobUrlSigner.inlineContent("0x010203#4"));
+        assertNull(BlobUrlSigner.inlineContent("0x010203#"));
         assertArrayEquals(new byte[0], BlobUrlSigner.inlineContent("0x"));
         assertNull(BlobUrlSigner.inlineContent("0x0102z3"));
         assertNull(BlobUrlSigner.inlineContent("0x123"));

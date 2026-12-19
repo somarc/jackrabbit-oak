@@ -212,7 +212,8 @@ public class RequestRouter implements AutoCloseable {
             explorerApiHandler.handleExploreNode(res, nodePath != null ? nodePath : "/");
         });
         prefix("GET", "/api/blob/", (req, res, path) ->
-            explorerApiHandler.handleBlobStream(req, res, path.substring("/api/blob/".length())));
+            explorerApiHandler.handleBlobStream(req, res,
+                BlobUrlSigner.decodeLengthSuffix(path.substring("/api/blob/".length()))));
 
         // SSE Event Streaming API (ADR 036)
         get("/v1/events/stream", (req, res, path) -> {
