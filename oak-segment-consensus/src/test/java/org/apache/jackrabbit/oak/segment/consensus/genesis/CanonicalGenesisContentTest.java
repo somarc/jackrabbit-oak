@@ -16,10 +16,16 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.genesis;
 
+import org.apache.jackrabbit.oak.InitialContent;
+import org.apache.jackrabbit.oak.OakInitializer;
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.api.PropertyState;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
+import org.apache.jackrabbit.oak.plugins.name.NamespaceEditorProvider;
+import org.apache.jackrabbit.oak.plugins.nodetype.TypeEditorProvider;
 import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
+import org.apache.jackrabbit.oak.spi.commit.CompositeEditorProvider;
+import org.apache.jackrabbit.oak.spi.commit.EditorHook;
 import org.apache.jackrabbit.oak.spi.commit.EmptyHook;
 import org.apache.jackrabbit.oak.spi.state.ChildNodeEntry;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
@@ -28,8 +34,10 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -61,14 +69,51 @@ public class CanonicalGenesisContentTest {
         assertEquals("Below /content, records follow the shapes published at genesis/shapes. The validator enforces only the wallet namespace today.",
             contract.getProperty("contentShapeStatus").getValue(Type.STRING));
         assertEquals(CanonicalGenesisContent.getGenesisPath() + "/shapes", contract.getProperty("shapes").getValue(Type.STRING));
-        assertEquals("POST walletAddress, signature, message, contentType, and proposalId to /v1/propose-write.",
-            writeFlow.getProperty("step-2").getValue(Type.STRING));
-        assertEquals("Cluster-scoped node detail",
+        assertEquals("Pay as the cluster's terms require, then POST the envelope fields, signature, and message to /v1/propose-write.",
+            writeFlow.getProperty("step-4").getValue(Type.STRING));
+        assertEquals("GET /v1/explorer/content/clusters/{clusterId}/node: Cluster-scoped node detail",
             explorer.getProperty("GET_v1_explorer_content_node").getValue(Type.STRING));
         assertEquals("Settlement and Resource Model", economics.getProperty("jcr:title").getValue(Type.STRING));
         assertEquals("Oak Segment Consensus publishes runtime economics as settlement and accountability facts, not commercial packaging.",
             settlementModel.getProperty("positioning").getValue(Type.STRING));
         assertTrue(!economics.getChildNode("pricing-tiers").exists());
+    }
+
+    /** AEM reads genesis through JCR (the connector's composite mount), so it must satisfy Oak's built-in node types. */
+    @Test
+    public void genesisIsValidJcrContentUnderOakBuiltInNodeTypes() throws Exception {
+        EditorHook jcrTypes = new EditorHook(new CompositeEditorProvider(new NamespaceEditorProvider(), new TypeEditorProvider()));
+        MemoryNodeStore nodeStore = new MemoryNodeStore();
+        OakInitializer.initialize(nodeStore, new InitialContent(), jcrTypes);
+
+        NodeBuilder rootBuilder = nodeStore.getRoot().builder();
+        new CanonicalGenesisContent(nodeStore, null).populate(rootBuilder, 1700000000000L, "https://validator.example:8090");
+        nodeStore.merge(rootBuilder, jcrTypes, CommitInfo.EMPTY);
+
+        NodeState image = CanonicalGenesisContent.getGenesisNode(nodeStore.getRoot()).getChildNode("do-it-live.jpeg");
+        assertEquals("oak:Resource", image.getChildNode("jcr:content").getName("jcr:primaryType"));
+    }
+
+    /** Child order is not stored, so readers such as a Touch UI console render genesis in the order of sections. */
+    @Test
+    public void sectionsListEveryChildInReadingOrderAndEachCarriesATitle() throws Exception {
+        MemoryNodeStore nodeStore = new MemoryNodeStore();
+        NodeBuilder rootBuilder = nodeStore.getRoot().builder();
+        new CanonicalGenesisContent(nodeStore, null).populate(rootBuilder, 1700000000000L, "https://validator.example:8090");
+        nodeStore.merge(rootBuilder, EmptyHook.INSTANCE, CommitInfo.EMPTY);
+
+        NodeState genesis = CanonicalGenesisContent.getGenesisNode(nodeStore.getRoot());
+        List<String> sections = strings(genesis.getProperty("sections"));
+        assertEquals("protocol", sections.get(0));
+        assertEquals(new HashSet<>(sections).size(), sections.size());
+        Set<String> children = new HashSet<>();
+        genesis.getChildNodeNames().forEach(children::add);
+        assertEquals(children, new HashSet<>(sections));
+        for (String section : sections) {
+            NodeState node = genesis.getChildNode(section);
+            assertTrue(section + " carries jcr:title",
+                "nt:file".equals(node.getName("jcr:primaryType")) || node.hasProperty("jcr:title"));
+        }
     }
 
     /** The shapes are documentation as data; every example must be a well-formed record of its own shape. */

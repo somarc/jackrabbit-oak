@@ -30,12 +30,30 @@ Genesis declares:
   bootstrap member;
 - formats dates in UTC, with JCR `NAME`, `DATE`, and `BINARY` property types;
 - omits node-local gateway URLs, backend enablement flags, and BlobStore IDs;
-- stores the bundled image through the NodeStore, with a pinned byte SHA-256;
-- records `version=2.3.0`, `integrityFormat=oak-chain-genesis-v1`, and an
+- stores the bundled image through the NodeStore as an `nt:file` whose `jcr:content`
+  is a non-referenceable `oak:Resource`, with its pinned byte SHA-256 under
+  `binaries/genesisImageSha256`;
+- records `version=2.4.0`, `networkName=oak-blockchain-aem` (the network's lineage,
+  not an EVM chain id), `integrityFormat=oak-chain-genesis-v1`, and an
   `integrityDigest` over the entire zero-wallet subtree;
 - publishes the content shapes at `genesis/shapes` (records, claims, attestations,
   assets, receipts). Each shape carries a typed example record; the shapes change
-  only with a new genesis version.
+  only with a new genesis version;
+- states no payment rail or price: those are cluster terms published at
+  `/v1/blockchain/config`, so a change of rail (ValidatorPaymentV5 to x402) needs no new
+  genesis.
+
+The `integrityDigest` is also the salt of the EIP-712 domain every write and delete
+envelope is signed under (`OakEnvelope.Domain`, published as `envelopeDomain` by
+`/v1/blockchain/config`). A new genesis, including a reseed of the same version at
+another time or member set, is a new signing domain: no signature carries across.
+
+Genesis is read through JCR as well as over HTTP: `oak-chain-connector` mounts the
+chain into AEM 6.5 LTS's repository. It is therefore valid content under Oak's
+built-in node types (a strict `TypeEditor` commit accepts it), and it is written for
+generic readers: child order is not stored, so the `sections` property lists every
+section in reading order; numbered keys (`step-1`, `item-1`) are sequences ordered by
+name; every section carries `jcr:title`. Each `api` entry reads `METHOD /path: purpose`.
 
 The image remains the original 22,216-byte `genesis-assets/do-it-live.jpeg`:
 `ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442`.
@@ -77,7 +95,8 @@ A local digest is not a signature or an external
 commitment: replacing both legitimate genesis proposal inputs and all derived state
 requires an independently retained proposal commitment to detect adversarially.
 
-There is no implicit v1-to-v2 migration. Disposable pre-production stores can be
+There is no implicit v1-to-v2 migration, nor from 2.3.0 to 2.4.0: a store sealed by an
+earlier version fails startup verification. Disposable pre-production stores can be
 reseeded deliberately. A deployed network would require an explicit migration plan.
 
 ## Mutation and failure boundaries
@@ -173,8 +192,10 @@ behavior rollback switch.
 
 The module tests cover failed-flush write/delete replay, command-derived clocks,
 flush-cohort races, genesis corruption and re-sealing, native Segment store reopen,
-zero-wallet HTTP/apply rejection, and apply-failure quarantine. Existing nominal
-and protocol assertions remain part of the module suite.
+zero-wallet HTTP/apply rejection, and apply-failure quarantine. Genesis also has
+three guards: its digest is pinned, every route it names must be served by the
+router, and it must pass Oak's built-in node-type validation. Existing nominal and
+protocol assertions remain part of the module suite.
 
 These changes do not claim to finish cluster-wide proposal-ID/intent idempotency,
 leader-transfer of the proposal ledger, transaction/GC correctness, complete

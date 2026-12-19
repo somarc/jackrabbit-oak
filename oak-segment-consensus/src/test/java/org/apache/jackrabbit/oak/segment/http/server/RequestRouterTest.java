@@ -29,6 +29,7 @@ import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcMonitor;
 import org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcScheduler;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.LeadershipChange;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.CanonicalGenesisContent;
 import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
@@ -50,10 +51,14 @@ import org.apache.jackrabbit.oak.segment.http.server.handlers.DashboardHandler;
 import org.apache.jackrabbit.oak.segment.http.server.model.ClientRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.model.ValidatorRegistration;
 import org.apache.jackrabbit.oak.segment.http.server.sse.ContentEvent;
+import org.apache.jackrabbit.oak.api.PropertyState;
+import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
 import org.apache.jackrabbit.oak.spi.commit.EmptyHook;
+import org.apache.jackrabbit.oak.spi.state.ChildNodeEntry;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
+import org.apache.jackrabbit.oak.spi.state.NodeState;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.junit.Rule;
 import org.junit.Test;
@@ -85,6 +90,8 @@ import java.io.IOException;
 import java.util.Comparator;
 import java.util.Collections;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertFalse;
@@ -379,6 +386,51 @@ public class RequestRouterTest {
                     new RequestRouter.Route("POST", "/logout", false, true)),
                 router.declaredRoutes().stream().filter(RequestRouter.Route::isPublic).toList());
         });
+    }
+
+    @Test
+    public void everyRouteGenesisNamesIsRouted() throws Exception {
+        withRoutingProperties(true, () -> {
+            List<RequestRouter.Route> routes = new RequestRouter(newContext()).declaredRoutes();
+            MemoryNodeStore store = new MemoryNodeStore();
+            NodeBuilder root = store.getRoot().builder();
+            new CanonicalGenesisContent(store, null).populate(root, 1700000000000L, "http://localhost:8090");
+            List<String[]> named = new ArrayList<>();
+            collectGenesisRoutes(CanonicalGenesisContent.getGenesisNode(root.getNodeState()), named);
+
+            assertTrue("genesis names /v1/propose-write", named.stream().anyMatch(r -> "/v1/propose-write".equals(r[1])));
+            for (String[] mention : named) {
+                assertTrue("genesis names an unrouted " + mention[0] + " " + mention[1], routes.stream()
+                    .anyMatch(route -> route.serves(mention[0], mention[1])));
+            }
+            // Genesis 2.3.0 named these after the router had dropped them; the guard must catch each.
+            for (String retired : List.of("/health/deep", "/v1/head", "/v1/wallets/stats", "/v1/config/osgi")) {
+                Matcher matcher = GENESIS_ROUTE.matcher("GET " + retired + ": retired");
+                assertTrue(matcher.find() && retired.equals(matcher.group(2)));
+                assertFalse(retired, routes.stream().anyMatch(route -> route.serves("GET", retired)));
+            }
+        });
+    }
+
+    private static final Pattern GENESIS_ROUTE = Pattern.compile(
+        "(?:\\b(GET|POST|PUT|DELETE|HEAD) )?(/(?:v1/[\\w{}<>./-]*[\\w}>]|health(?:/[\\w-]+)?|journal\\.log|manifest|segments/\\{\\w+}))");
+
+    private static void collectGenesisRoutes(NodeState node, List<String[]> named) {
+        for (PropertyState property : node.getProperties()) {
+            if (property.getType().tag() != Type.STRING.tag()) {
+                continue;
+            }
+            for (String value : property.getValue(Type.STRINGS)) {
+                Matcher matcher = GENESIS_ROUTE.matcher(value);
+                while (matcher.find()) {
+                    String method = matcher.group(1) != null ? matcher.group(1) : "GET|POST|PUT|DELETE|HEAD";
+                    named.add(new String[] {method, matcher.group(2)});
+                }
+            }
+        }
+        for (ChildNodeEntry child : node.getChildNodeEntries()) {
+            collectGenesisRoutes(child.getNodeState(), named);
+        }
     }
 
     @Test
