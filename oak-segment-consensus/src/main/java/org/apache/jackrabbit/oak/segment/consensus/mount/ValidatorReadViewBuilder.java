@@ -23,6 +23,7 @@ import org.apache.jackrabbit.oak.spi.mount.Mounts;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
 import org.apache.jackrabbit.oak.spi.state.ProxyNodeStore;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,13 +44,13 @@ public final class ValidatorReadViewBuilder {
 
     @FunctionalInterface
     interface RemoteNodeStoreFactory {
-        NodeStore create(String endpoint, String mountName) throws Exception;
+        NodeStore create(String endpoint, String mountName, @Nullable String token) throws Exception;
     }
 
     private final RemoteNodeStoreFactory remoteNodeStoreFactory;
 
     public ValidatorReadViewBuilder() {
-        this((endpoint, mountName) -> new LazyHttpNodeStore(endpoint, mountName));
+        this(LazyHttpNodeStore::new);
     }
 
     ValidatorReadViewBuilder(RemoteNodeStoreFactory remoteNodeStoreFactory) {
@@ -84,7 +85,8 @@ public final class ValidatorReadViewBuilder {
         for (EndpointMountGroup group : groupsByEndpoint.values()) {
             ShardingRuntimeConfig.ReadOnlyMount firstMount = group.mounts.get(0);
             try {
-                NodeStore remoteStore = remoteNodeStoreFactory.create(group.endpoint, firstMount.getMountName());
+                NodeStore remoteStore = remoteNodeStoreFactory.create(group.endpoint, firstMount.getMountName(),
+                    shardingRuntimeConfig.remoteToken());
                 remoteStoresByEndpoint.put(group.endpoint, remoteStore);
                 if (remoteStore instanceof Closeable) {
                     closeables.add((Closeable) remoteStore);

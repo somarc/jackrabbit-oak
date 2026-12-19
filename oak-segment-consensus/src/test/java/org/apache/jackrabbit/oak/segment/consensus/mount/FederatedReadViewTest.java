@@ -85,7 +85,7 @@ public class FederatedReadViewTest {
 
         try (FederatedReadView view = new FederatedReadView(local,
             ShardingRuntimeConfig.fromSpecs(true, "00-7f", "80-ff=http://cluster-b:8190"),
-            new ValidatorReadViewBuilder((endpoint, mountName) -> staticRemote), remotes::mount)) {
+            new ValidatorReadViewBuilder((endpoint, mountName, token) -> staticRemote), remotes::mount)) {
 
             assertFalse(view.remoteMounts().fromDirectory());
             assertEquals(1, view.remoteMounts().statuses().size());
@@ -215,7 +215,7 @@ public class FederatedReadViewTest {
 
         try (FederatedReadView view = new FederatedReadView(local,
             ShardingRuntimeConfig.fromSpecs(true, "00-7f", "80-ff=http://cluster-b:8190"),
-            new ValidatorReadViewBuilder((endpoint, mountName) -> staticRemote), remotes::mount)) {
+            new ValidatorReadViewBuilder((endpoint, mountName, token) -> staticRemote), remotes::mount)) {
             commit(local, directory(1L, entryA("ACTIVE"), entryB("ACTIVE", B0)));
 
             assertTrue(view.refresh());

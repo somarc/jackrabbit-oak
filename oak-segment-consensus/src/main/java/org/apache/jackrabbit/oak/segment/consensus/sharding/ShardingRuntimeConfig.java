@@ -46,39 +46,57 @@ public final class ShardingRuntimeConfig {
     private final boolean enabled;
     private final List<PrefixRange> localRanges;
     private final List<RemoteRoute> remoteRoutes;
+    private final String remoteToken;
 
     private ShardingRuntimeConfig(boolean enabled,
                                   @NotNull List<PrefixRange> localRanges,
-                                  @NotNull List<RemoteRoute> remoteRoutes) {
+                                  @NotNull List<RemoteRoute> remoteRoutes,
+                                  @Nullable String remoteToken) {
         this.enabled = enabled;
         this.localRanges = Collections.unmodifiableList(new ArrayList<>(localRanges));
         this.remoteRoutes = Collections.unmodifiableList(new ArrayList<>(remoteRoutes));
+        this.remoteToken = remoteToken == null || remoteToken.trim().isEmpty() ? null : remoteToken.trim();
     }
 
     @NotNull
     public static ShardingRuntimeConfig disabled() {
-        return new ShardingRuntimeConfig(false, Collections.<PrefixRange>emptyList(), Collections.<RemoteRoute>emptyList());
+        return new ShardingRuntimeConfig(false, Collections.<PrefixRange>emptyList(), Collections.<RemoteRoute>emptyList(), null);
     }
 
     @NotNull
     public static ShardingRuntimeConfig load() {
         ShardingTuningConfig config = ValidatorConfiguration.current().get(ShardingTuningConfig.class);
-        return fromSpecs(config.enabled(), config.local_prefixes(), config.remote_routes());
+        return fromSpecs(config.enabled(), config.local_prefixes(), config.remote_routes(), config.remote_token());
     }
 
     @NotNull
     public static ShardingRuntimeConfig fromSpecs(boolean enabled,
                                                   @Nullable String localPrefixesSpec,
                                                   @Nullable String remoteRoutesSpec) {
+        return fromSpecs(enabled, localPrefixesSpec, remoteRoutesSpec, null);
+    }
+
+    @NotNull
+    public static ShardingRuntimeConfig fromSpecs(boolean enabled,
+                                                  @Nullable String localPrefixesSpec,
+                                                  @Nullable String remoteRoutesSpec,
+                                                  @Nullable String remoteToken) {
         return new ShardingRuntimeConfig(
             enabled,
             parseLocalRanges(localPrefixesSpec),
-            parseRemoteRoutes(remoteRoutesSpec)
+            parseRemoteRoutes(remoteRoutesSpec),
+            remoteToken
         );
     }
 
     public boolean isEnabled() {
         return enabled;
+    }
+
+    /** The token remote mounts send to the routes' clusters, or null to read without one. */
+    @Nullable
+    public String remoteToken() {
+        return remoteToken;
     }
 
     @NotNull

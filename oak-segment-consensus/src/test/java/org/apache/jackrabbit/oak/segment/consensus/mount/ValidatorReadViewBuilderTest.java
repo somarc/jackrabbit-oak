@@ -30,6 +30,8 @@ import org.junit.Test;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -52,7 +54,7 @@ public class ValidatorReadViewBuilderTest {
         seedPath(remoteStore, "/oak-chain/11/remote-wallet/content/doc-3");
 
         ValidatorReadViewBuilder builder = new ValidatorReadViewBuilder(
-            (endpoint, mountName) -> remoteStore
+            (endpoint, mountName, token) -> remoteStore
         );
 
         ValidatorReadViewBuilder.BuildResult result = builder.build(
@@ -76,7 +78,7 @@ public class ValidatorReadViewBuilderTest {
         assertTrue("precondition: the authoritative segment store is Observable", localStore instanceof Observable);
         RootCountingNodeStore remoteStore = new RootCountingNodeStore();
 
-        ValidatorReadViewBuilder.BuildResult result = new ValidatorReadViewBuilder((endpoint, mountName) -> remoteStore)
+        ValidatorReadViewBuilder.BuildResult result = new ValidatorReadViewBuilder((endpoint, mountName, token) -> remoteStore)
             .build(localStore, ShardingRuntimeConfig.fromSpecs(true, "00-7f", "80-ff=http://cluster-b:8190"));
         int rootReadsAfterBuild = remoteStore.rootReads.get();
 
@@ -90,7 +92,7 @@ public class ValidatorReadViewBuilderTest {
     @Test
     public void testRemoteMountsReportUnavailableEndpointForItsPathsOnly() {
         MemoryNodeStore localStore = new MemoryNodeStore();
-        ValidatorReadViewBuilder builder = new ValidatorReadViewBuilder((endpoint, mountName) ->
+        ValidatorReadViewBuilder builder = new ValidatorReadViewBuilder((endpoint, mountName, token) ->
             new LazyHttpNodeStore(endpoint, mountName, new CircuitBreaker(mountName, 1, 60_000L, 1),
                 (url, name) -> {
                     throw new IOException("connection refused");
@@ -117,7 +119,7 @@ public class ValidatorReadViewBuilderTest {
 
     @Test
     public void testRemoteMountsDescribePrefixesPerEndpointAsCompactRanges() {
-        ValidatorReadViewBuilder.BuildResult result = new ValidatorReadViewBuilder((endpoint, mountName) -> new MemoryNodeStore())
+        ValidatorReadViewBuilder.BuildResult result = new ValidatorReadViewBuilder((endpoint, mountName, token) -> new MemoryNodeStore())
             .build(new MemoryNodeStore(),
                 ShardingRuntimeConfig.fromSpecs(true, "01-7f", "00=http://a:8190;80-81=http://a:8190;83-ff=http://b:8290"));
 
@@ -143,6 +145,20 @@ public class ValidatorReadViewBuilderTest {
         assertSame(RemoteMounts.NONE, result.getRemoteMounts());
         assertTrue(RemoteMounts.NONE.statuses().isEmpty());
         assertNull(RemoteMounts.NONE.unavailableFor("/oak-chain/10"));
+    }
+
+    @Test
+    public void testStaticMountsGetTheConfiguredRemoteToken() {
+        List<String> tokens = new ArrayList<>();
+        ValidatorReadViewBuilder builder = new ValidatorReadViewBuilder((endpoint, mountName, token) -> {
+            tokens.add(token);
+            return new MemoryNodeStore();
+        });
+
+        builder.build(new MemoryNodeStore(), ShardingRuntimeConfig.fromSpecs(true, "00-7f", "80-ff=http://cluster-b:8190", "secret"));
+        builder.build(new MemoryNodeStore(), ShardingRuntimeConfig.fromSpecs(true, "00-7f", "80-ff=http://cluster-b:8190"));
+
+        assertEquals(Arrays.asList("secret", null), tokens);
     }
 
     private static void seedPath(NodeStore nodeStore, String path) throws Exception {

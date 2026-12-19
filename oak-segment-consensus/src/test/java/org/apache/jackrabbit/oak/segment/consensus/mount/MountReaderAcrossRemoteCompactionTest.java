@@ -70,6 +70,7 @@ public class MountReaderAcrossRemoteCompactionTest {
     private SegmentNodeStore ownerStore;
     private HttpServer server;
     private boolean serverStopped;
+    private String requiredToken;
     private String url;
     private LazyHttpNodeStore mount;
 
@@ -168,6 +169,23 @@ public class MountReaderAcrossRemoteCompactionTest {
         }
     }
 
+    /** An owner that requires its validator token (#28 guards every segment route) is mounted only with that token. */
+    @Test
+    public void testAGuardedOwnerIsReadableOnlyWithItsToken() throws Exception {
+        writePage("1", 0);
+        requiredToken = "secret-token";
+        LazyHttpNodeStore anonymous = new LazyHttpNodeStore(url, "anonymous");
+        try {
+            assertFalse(anonymous.getRoot().exists());
+            assertFalse(anonymous.status("aa").available());
+        } finally {
+            anonymous.close();
+        }
+
+        mount = new LazyHttpNodeStore(url, "owner", "secret-token");
+        assertEquals("1", read(mount.getRoot()));
+    }
+
     private LazyHttpNodeStore mount() {
         return new LazyHttpNodeStore(url, "owner", new CircuitBreaker("owner"),
             LazyHttpNodeStore::createRemoteNodeStore, 1_000L, 3_600_000L);
@@ -210,6 +228,11 @@ public class MountReaderAcrossRemoteCompactionTest {
     /** The owner side of the mount contract, as {@code FileHandler} serves it. */
     private void serve(HttpExchange exchange) throws IOException {
         String path = exchange.getRequestURI().getPath();
+        if (requiredToken != null && !("Bearer " + requiredToken).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+            exchange.sendResponseHeaders(401, -1);
+            exchange.close();
+            return;
+        }
         byte[] body = null;
         if (path.startsWith("/segments/")) {
             UUID uuid = UUID.fromString(path.substring("/segments/".length()));
