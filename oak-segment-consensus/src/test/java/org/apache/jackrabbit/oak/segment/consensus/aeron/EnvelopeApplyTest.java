@@ -16,6 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
+import org.apache.jackrabbit.oak.api.Type;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.OakFileDataStore;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
@@ -129,7 +131,7 @@ public class EnvelopeApplyTest {
             + TestEnvelopes.SALT + "\",\"binarySha256\":\"" + OakEnvelope.NO_BINARY + "\",\"binarySize\":0}"));
 
         assertTrue(dispatch(entry));
-        assertEquals(MESSAGE, node(write.getPath()).getString("message"));
+        assertEquals(MESSAGE, node(write.getPath()).getString(RecordContract.MESSAGE));
         assertEquals(write.getPath(), AppliedProposalIndex.find(store.getRoot(), write.getProposalId()).path());
 
         OakEnvelope deleteEnvelope = TestEnvelopes.delete(write.getPath());
@@ -149,8 +151,9 @@ public class EnvelopeApplyTest {
 
         assertTrue(dispatch(LEADER.buildWriteBatch(List.of(write), null)));
 
-        assertEquals(blobId, node(write.getPath()).getString("jcr:blobId"));
-        assertEquals("image/png", node(write.getPath()).getString("jcr:mimeType"));
+        NodeState bytesNode = node(write.getPath()).getChildNode(RecordContract.FILE).getChildNode("jcr:content");
+        assertEquals(blobId, bytesNode.getProperty("jcr:data").getValue(Type.BINARY).getContentIdentity());
+        assertEquals("image/png", bytesNode.getString("jcr:mimeType"));
     }
 
     @Test
@@ -172,7 +175,7 @@ public class EnvelopeApplyTest {
         QueuedProposal wallet = write(envelope, blobId);
         wallet.setWalletAddress(TestSigner.wallet(1).getAddress().toLowerCase());
         String otherId = TestSigner.proposalId("another id");
-        QueuedProposal proposalId = proposal(otherId, envelope.writePath(otherId), envelope);
+        QueuedProposal proposalId = proposal(otherId, envelope.writePath(envelope.contentType(), otherId), envelope);
         proposalId.setMessage(MESSAGE);
         proposalId.setBlobId(blobId);
         proposalId.setMimeType("image/png");
@@ -184,8 +187,8 @@ public class EnvelopeApplyTest {
         }
         assertEquals("nothing was applied", before, store.getRoot());
 
-        OakEnvelope deleteEnvelope = TestEnvelopes.delete(envelope.writePath(otherId));
-        QueuedProposal delete = proposal(deleteEnvelope.digest(domain), envelope.writePath(otherId) + "x",
+        OakEnvelope deleteEnvelope = TestEnvelopes.delete(envelope.writePath(envelope.contentType(), otherId));
+        QueuedProposal delete = proposal(deleteEnvelope.digest(domain), envelope.writePath(envelope.contentType(), otherId) + "x",
             deleteEnvelope);
         assertFalse(dispatch(LEADER.buildDeleteProposal(WALLET, delete.getPath(), delete.getSignature(), null,
             delete.toAuditMetadata())));
@@ -270,7 +273,7 @@ public class EnvelopeApplyTest {
     /** What the leader queues after admission: proposal id = digest, path from signed fields, signed by the wallet. */
     private QueuedProposal write(OakEnvelope envelope, String blobId) {
         String digest = envelope.digest(domain);
-        QueuedProposal proposal = proposal(digest, envelope.writePath(digest), envelope);
+        QueuedProposal proposal = proposal(digest, envelope.writePath(envelope.contentType(), digest), envelope);
         proposal.setContentType(envelope.contentType());
         proposal.setMessage(MESSAGE);
         proposal.setBlobId(blobId);

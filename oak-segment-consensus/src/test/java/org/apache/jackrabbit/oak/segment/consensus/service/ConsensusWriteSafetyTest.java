@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.agrona.concurrent.UnsafeBuffer;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.MessageDispatcher;
@@ -77,7 +78,7 @@ public class ConsensusWriteSafetyTest {
             service.applyWriteWithAuditMetadata(WALLET, PATH, "page", "body", "0xsig", null, null, MutationAuditMetadata.write(null, null, "proposal", null, null, null, null));
             assertEquals("A replay cannot turn a failed flush into a durability vote", 0, durable.get());
             verify(fileStore, times(2)).flush();
-            assertEquals(1L, node(store, WALLET_PATH).getProperty("totalWrites").getValue(Type.LONG).longValue());
+            assertEquals(1L, node(store, WALLET_PATH).getProperty(RecordContract.TOTAL_WRITES).getValue(Type.LONG).longValue());
         }
     }
 
@@ -133,9 +134,10 @@ public class ConsensusWriteSafetyTest {
         buffer.putBytes(SimpleMessageHeader.ENCODED_LENGTH, payload);
         long timestamp = 123456789L;
         assertTrue(dispatcher.dispatch(timestamp, buffer, 0, buffer.capacity()));
-        assertEquals(timestamp, node(store, PATH).getProperty("timestamp").getValue(Type.LONG).longValue());
-        assertEquals(timestamp, node(store, WALLET_PATH).getProperty("walletCreated").getValue(Type.LONG).longValue());
-        assertEquals(timestamp, node(store, WALLET_PATH).getProperty("lastWrite").getValue(Type.LONG).longValue());
+        assertEquals(Long.valueOf(timestamp), RecordContract.millis(node(store, PATH), "jcr:created"));
+        assertEquals(Long.valueOf(timestamp), RecordContract.millis(node(store, PATH), "jcr:lastModified"));
+        assertEquals(Long.valueOf(timestamp), RecordContract.millis(node(store, WALLET_PATH), "jcr:created"));
+        assertEquals(Long.valueOf(timestamp), RecordContract.millis(node(store, WALLET_PATH), "jcr:lastModified"));
     }
 
     @Test

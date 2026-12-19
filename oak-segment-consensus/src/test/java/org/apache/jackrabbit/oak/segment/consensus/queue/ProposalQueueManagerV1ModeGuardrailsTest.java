@@ -238,7 +238,7 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
         String digest = envelope.digest(OakEnvelope.Domain.of(BlockchainConfig.Mode.SEPOLIA, TestEnvelopes.GENESIS_DIGEST));
         runVerification("sepolia", digest, signedProof(digest, PaymentProof.ProposalKind.WRITE), queueManager -> {
             queueManager.setCommittedRootSupplier(TestEnvelopes.storeWithGenesis()::getRoot);
-            queueManager.queueEnvelopeWrite(digest, SIGNED_TX_HASH, signerWallet(), envelope.writePath(digest),
+            queueManager.queueEnvelopeWrite(digest, SIGNED_TX_HASH, signerWallet(), envelope.writePath(envelope.contentType(), digest),
                 "signed message", TestEnvelopes.signDigest(digest, Credentials.create(SIGNER_PRIVATE_KEY)), null, "",
                 envelope);
             assertTrue(waitForCondition(() -> verifierSuccessCount(queueManager) == 1L, 5_000L, 25L));
@@ -259,7 +259,7 @@ public class ProposalQueueManagerV1ModeGuardrailsTest {
             runVerification("mock", digest, signedProof(digest, PaymentProof.ProposalKind.WRITE), queueManager -> {
                 queueManager.setCommittedRootSupplier("genesis".equals(c[2])
                     ? TestEnvelopes.storeWithGenesis()::getRoot : () -> null);
-                queueManager.queueEnvelopeWrite(digest, SIGNED_TX_HASH, signerWallet(), envelope.writePath(digest),
+                queueManager.queueEnvelopeWrite(digest, SIGNED_TX_HASH, signerWallet(), envelope.writePath(envelope.contentType(), digest),
                     c[0], c[1], null, "", envelope);
                 assertTrue(waitForCondition(() -> rejectedCount(queueManager) == 1L, 5_000L, 25L));
                 assertTrue(queueManager.getProposalStatus(digest).getRejectionReason(),

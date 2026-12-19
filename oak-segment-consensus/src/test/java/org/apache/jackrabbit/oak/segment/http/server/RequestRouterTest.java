@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.http.server;
 
 import io.aeron.cluster.service.Cluster;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.Segment;
 import org.apache.jackrabbit.oak.segment.SegmentId;
@@ -1813,12 +1814,12 @@ public class RequestRouterTest {
             .child(levels[1])
             .child(levels[2])
             .child(wallet);
-        walletNode.setProperty("contentCount", 2L);
-        walletNode.setProperty("totalWrites", 7L);
-        walletNode.child("content").child("doc-1")
-            .setProperty("contentType", "fragment")
-            .setProperty("timestamp", 300L)
-            .setProperty("message", "hello");
+        walletNode.setProperty(RecordContract.CONTENT_COUNT, 2L);
+        walletNode.setProperty(RecordContract.TOTAL_WRITES, 7L);
+        walletNode.child("content").child("fragment").child("doc-1")
+            .setProperty(RecordContract.CONTENT_TYPE, "fragment")
+            .setProperty("jcr:created", RecordContract.date(300L), Type.DATE)
+            .setProperty(RecordContract.MESSAGE, "hello");
         nodeStore.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
     }
 

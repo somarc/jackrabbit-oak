@@ -73,7 +73,7 @@ public class GenesisIntegrityTest {
         MemoryNodeStore store = new MemoryNodeStore();
         NodeBuilder root = store.getRoot().builder();
         new CanonicalGenesisContent(store, null).populate(root, 0L, CanonicalGenesisContent.DEFAULT_GENESIS_VALIDATOR_URL);
-        assertEquals("50cd44b8b2dedd8410d1724fb6c3de18187c8917264029d5ec83c922c65e94e4",
+        assertEquals("f62cc5f1447be33ed027f04007641826d7613931152de8898660855ab2aafd1b",
             CanonicalGenesisContent.getGenesisNode(root.getNodeState()).getProperty(GenesisDigest.PROPERTY)
                 .getValue(Type.STRING));
     }
@@ -158,7 +158,7 @@ public class GenesisIntegrityTest {
         MemoryNodeStore store = populatedStore();
         NodeBuilder root = store.getRoot().builder();
         root.getChildNode("oak-chain").getChildNode("00").getChildNode("00").getChildNode("00")
-            .getChildNode(CanonicalGenesisContent.GENESIS_ADDRESS).setProperty("totalWrites", 2L);
+            .getChildNode(CanonicalGenesisContent.GENESIS_ADDRESS).setProperty(RecordContract.TOTAL_WRITES, 2L);
         store.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
         assertThrows(IllegalStateException.class, () -> new CanonicalGenesisContent(store, null).verifyExisting());
 

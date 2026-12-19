@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.api.PropertyState;
 import org.apache.jackrabbit.oak.api.Type;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.segment.consensus.mount.RemoteMountStatus;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
@@ -194,11 +195,12 @@ public class ExplorerApiV1Handler {
             payload.put("authority", buildWalletAuthority(walletAddress));
 
             Map<String, Object> walletMeta = new LinkedHashMap<>();
-            if (walletNode.hasProperty("contentCount")) walletMeta.put("contentCount", walletNode.getProperty("contentCount").getValue(Type.LONG));
-            if (walletNode.hasProperty("totalWrites")) walletMeta.put("totalWrites", walletNode.getProperty("totalWrites").getValue(Type.LONG));
-            if (walletNode.hasProperty("walletCreated")) walletMeta.put("walletCreated", walletNode.getProperty("walletCreated").getValue(Type.LONG));
-            if (walletNode.hasProperty("lastWrite")) walletMeta.put("lastWrite", walletNode.getProperty("lastWrite").getValue(Type.LONG));
-            if (walletNode.hasProperty("nodeType")) walletMeta.put("nodeType", walletNode.getProperty("nodeType").getValue(Type.STRING));
+            if (walletNode.hasProperty(RecordContract.CONTENT_COUNT)) walletMeta.put("contentCount", walletNode.getProperty(RecordContract.CONTENT_COUNT).getValue(Type.LONG));
+            if (walletNode.hasProperty(RecordContract.TOTAL_WRITES)) walletMeta.put("totalWrites", walletNode.getProperty(RecordContract.TOTAL_WRITES).getValue(Type.LONG));
+            Long walletCreated = RecordContract.millis(walletNode, "jcr:created");
+            if (walletCreated != null) walletMeta.put("walletCreated", walletCreated);
+            Long lastWrite = RecordContract.millis(walletNode, "jcr:lastModified");
+            if (lastWrite != null) walletMeta.put("lastWrite", lastWrite);
             payload.put("meta", walletMeta);
 
             payload.put("recentContent", WalletQueryHandler.walletContent(walletNode, 50));

@@ -204,14 +204,13 @@ public final class CanonicalGenesisContent {
 
         NodeBuilder genesisWallet = level3.child(GENESIS_ADDRESS);
         genesisWallet.setProperty("jcr:primaryType", WalletPathUtil.CONTAINER_TYPE, Type.NAME);
-        genesisWallet.setProperty("wallet", GENESIS_ADDRESS);
+        genesisWallet.setProperty("jcr:title", "Genesis wallet");
+        genesisWallet.setProperty("jcr:description", "Canonical bootstrap knowledge capsule for the Oak Chain fabric");
+        genesisWallet.setProperty("jcr:created", genesisDate, Type.DATE);
+        genesisWallet.setProperty("jcr:lastModified", genesisDate, Type.DATE);
+        genesisWallet.setProperty(RecordContract.CONTENT_COUNT, 1L);
+        genesisWallet.setProperty(RecordContract.TOTAL_WRITES, 1L);
         genesisWallet.setProperty("role", "genesis");
-        genesisWallet.setProperty("walletCreated", normalizedTimestamp);
-        genesisWallet.setProperty("nodeType", "wallet-root");
-        genesisWallet.setProperty("description", "Genesis wallet - canonical bootstrap knowledge capsule for the Oak Chain fabric");
-        genesisWallet.setProperty("contentCount", 1L);
-        genesisWallet.setProperty("totalWrites", 1L);
-        genesisWallet.setProperty("lastWrite", normalizedTimestamp);
         genesisWallet.setProperty("owner", "Oak Chain Network");
         genesisWallet.setProperty("verified", true);
 
@@ -290,6 +289,8 @@ public final class CanonicalGenesisContent {
             + "carry across networks.");
         protocol.setProperty("access",
             "Every route except /health and /health/local requires the cluster's API token in the Authorization header.");
+        protocol.setProperty("storageContract", "A store is applied under the genesis version that sealed it. A change to "
+            + "how writes are stored ships as a new genesis version, so every member and every replay stores the same records.");
         protocol.setProperty("description",
             "Genesis is a code-authored briefing for the network fabric. Update the authoring code, not live instances.");
     }
@@ -321,7 +322,8 @@ public final class CanonicalGenesisContent {
                 + "Pages, layout, and drafts stay at the edge; pages cite records.");
         shapes.setProperty("pathPattern", "/oak-chain/{L1}/{L2}/{L3}/{wallet}[/{organization}]/content/{collection}/{name}");
         shapes.setProperty("nodeTypes", "Every node above {name} is " + WalletPathUtil.CONTAINER_TYPE
-            + " (unordered, so wide collections stay cheap); the record at {name} is " + WalletPathUtil.RECORD_TYPE + ".");
+            + " (unordered, so wide collections stay cheap); the record at {name} is " + WalletPathUtil.RECORD_TYPE
+            + "; its bytes, if any, are its nt:file child file.");
         shapes.setProperty("fieldTypes", "String, String[], Long, Boolean, Date (ISO-8601, UTC)");
         shapes.setProperty("howToRead",
             "Every shape lists its fields and carries an example that is itself a well-formed record. The example is the specification.");
@@ -349,19 +351,21 @@ public final class CanonicalGenesisContent {
         today.setProperty("jcr:description",
             "The shapes bind clients and readers now. These are the places where the validator has not caught up.");
         today.setProperty("write",
-            "Every write creates one flat node named {contentType}-{millis}-{proposalId prefix} directly under its content root; "
-                + "an envelope write takes millis from its signed createdAt. Collections and client-chosen names are not accepted yet.");
+            "Every write creates one record named {contentType}-{millis}-{proposalId prefix} in its shape's collection, or in a "
+                + "collection named after its contentType; an envelope write takes millis from its signed createdAt. "
+                + "Client-chosen names are not accepted yet.");
         today.setProperty("fields",
-            "Send fields in message as JSON {\"title\": ..., \"payload\": {...}}. The title is stored as oak:title and the payload "
-                + "as the JSON string oak:payloadJson, not as typed properties.");
+            "Send fields in message as JSON {\"title\": ..., \"payload\": {...}}. The title becomes jcr:title and each payload "
+                + "field a typed property; the signed message stays verbatim as oak:message.");
         today.setProperty("signature",
             "An envelope write (envelopeVersion=1, required on chain-backed clusters) is signed over wallet, namespace, "
                 + "organization, contentType, the message hash, the binary's SHA-256, size and MIME type, createdAt, deadline, "
                 + "and salt; the node name follows from signed fields. Only a legacy mock-mode write signs the message alone.");
-        today.setProperty("validation", "contentType is format-checked ([a-zA-Z0-9_-]{1,64}), not checked against the shapes, "
-            + "and fields are not validated. Clients validate before writing; readers validate before trusting.");
+        today.setProperty("validation", "contentType is format-checked ([a-zA-Z0-9_-]{1,64}). Field names and the types of "
+            + "declared fields are enforced; required fields and allowedValues are not. Clients validate before writing; "
+            + "readers validate before trusting.");
         today.setProperty("reads",
-            "There is no content query. /v1/wallets/content lists the items under a wallet's content roots, organizations "
+            "There is no content query. /v1/wallets/content lists the records in a wallet's collections, organizations "
                 + "included; follow /v1/events/stream?organizations=... and build indexes outside the validator.");
     }
 
@@ -377,13 +381,23 @@ public final class CanonicalGenesisContent {
         record.setProperty("references", "A reference is an absolute record path. Pin a version by also storing the oak:proposalId that wrote it.");
         record.setProperty("crossWallet", "Records may reference any wallet. Writes never leave the writer's own namespace.");
         record.setProperty("binaries", "Bytes are identified by SHA-256. Storage locations and gateway URLs are not identity.");
+        record.setProperty("storage", "A record is " + WalletPathUtil.RECORD_TYPE + ". The validator stamps contentType, "
+            + "jcr:created and jcr:lastModified (log time, DATE), jcr:createdBy and jcr:lastModifiedBy (the signer), oak:message "
+            + "and oak:signature (verbatim), oak:proposalId, and oak:organization when there is one. The message title becomes "
+            + "jcr:title. Each payload field becomes a property: a field the shape declares takes its declared type (Date as "
+            + "DATE), any other field its JSON type, and a nested object a child node. Field names match "
+            + "^[A-Za-z][A-Za-z0-9_-]{0,63}$. Bytes go in the child file, an nt:file whose jcr:content (oak:Resource) holds "
+            + "jcr:data and jcr:mimeType.");
         record.setProperty("deletion",
             "Delete is hard removal and erases the trail. Reserve it for content that must not exist; withdraw everything else.");
         record.setProperty("reservedNames",
-            List.of("wallet", "organization", "signature", "timestamp", "source", "message", "oak:proposalId"), Type.STRINGS);
+            List.of("file", "jcr:created", "jcr:createdBy", "jcr:lastModified", "jcr:lastModifiedBy",
+                RecordContract.MESSAGE, RecordContract.SIGNATURE, RecordContract.ORGANIZATION, RecordContract.PROPOSAL_ID),
+            Type.STRINGS);
         record.setProperty("reservedPrefixes", List.of("oak:", "jcr:"), Type.STRINGS);
         record.setProperty("reservedNote",
-            "The validator stamps the reserved names on every write. Shape fields never reuse them or the reserved prefixes, except jcr:title.");
+            "The validator stamps the reserved names on every write; file holds the bytes. Shape fields never reuse them or "
+                + "the reserved prefixes, except jcr:title, which comes from the message title.");
 
         NodeBuilder fields = node(record, "fields");
         field(fields, "contentType", "String", true, "The shape name, sent as the write's contentType.",
@@ -449,8 +463,8 @@ public final class CanonicalGenesisContent {
                 + "where, and until when.",
             EXAMPLE_ASSET_PATH);
         asset.setProperty("bytes",
-            "A write carries the bytes as its validator-hosted payload. The validator stores them and stamps jcr:data, jcr:mimeType, "
-                + "and jcr:blobId; sha256 must match.");
+            "A write carries the bytes as its validator-hosted payload. The validator stores them in the record's file child "
+                + "(nt:file; jcr:content holds jcr:data and jcr:mimeType); sha256 must match.");
 
         NodeBuilder fields = node(asset, "fields");
         field(fields, "sha256", "String", true, "SHA-256 of the bytes, lowercase hex.");

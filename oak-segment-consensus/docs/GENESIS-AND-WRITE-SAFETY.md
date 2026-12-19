@@ -107,10 +107,45 @@ also reject the zero-wallet subtree and its ancestors. Internal replicated genes
 creation is the explicit bootstrap exception.
 
 Standalone replicated writes carry Aeron's command timestamp through immutable
-`MutationAuditMetadata.appliedAt`. It is never accepted from ingress JSON. Content
-`timestamp`, wallet `walletCreated`, and wallet `lastWrite` use that one value.
+`MutationAuditMetadata.appliedAt`. It is never accepted from ingress JSON. A record's
+`jcr:created` and `jcr:lastModified`, and its wallet root's `jcr:created` and
+`jcr:lastModified`, use that one value.
 Legacy direct-call helpers retain a local-clock fallback; they are not the
 standalone replicated ingress path.
+
+## Record storage
+
+Since genesis 2.4.0 a write is stored the way JCR, Sling and AEM expect, because AEM
+reads the chain through `oak-chain-connector`'s JCR mount. `RecordContract` is the one
+implementation; admission and every member's apply call it, and the only state it
+reads is genesis, so all members store the same record.
+
+- Path: `<content root>/<collection>/<contentType>-<millis>-<proposalId[2..10]>`. The
+  collection is the genesis shape's (`claims`, `attestations`, `assets`, `receipts`) or
+  else the contentType. It is derived from the signed contentType, so apply still
+  recomputes an envelope write's path from signed fields.
+- Record (`nt:unstructured`): `contentType`; `jcr:created` and `jcr:lastModified`
+  (log time, `DATE`); `jcr:createdBy` and `jcr:lastModifiedBy` (the signer);
+  `oak:message` and `oak:signature` verbatim; `oak:proposalId` (the replay guard);
+  `oak:organization` when there is one.
+- Fields: a JSON object message `{"title": ..., "payload": {...}}` becomes `jcr:title`
+  and one property per payload field. A field the genesis shape declares takes its
+  declared type (`Date` as `DATE`); any other field its JSON type (`STRING`, `LONG`,
+  `DECIMAL`, `BOOLEAN`, or a one-type array); a nested object a child node, at most four
+  levels deep. Names match `^[A-Za-z][A-Za-z0-9_-]{0,63}$`; `contentType` and `file` are
+  reserved. A violation is rejected at admission (`400 invalid_fields`) and, should one
+  reach the log, deterministically on apply. Other messages are stored only verbatim.
+- Bytes: the child `file` (`nt:file`), whose `jcr:content` (`oak:Resource`) holds
+  `jcr:data`, `jcr:mimeType` and `jcr:lastModified`. Sling streams `jcr:content` only
+  for `nt:file`, so this is the shape it serves as a file.
+- Wallet root (`oak:Unstructured`): `jcr:created`, `jcr:lastModified`,
+  `oak:contentCount`, `oak:totalWrites`.
+- Nothing Sling-specific is stored. A reader that wants a resource type per shape maps
+  `contentType` itself, for example with a Sling `ResourceDecorator`.
+
+A store is applied only by the code whose genesis version sealed it, so a store never
+mixes two layouts and needs no dual read. Any change to how writes are stored must ship
+as a new genesis version.
 
 A replicated write that carries a stored binary also records its blob identifier
 and length under the hidden `/:oak-chain-binaries/<aa>/<bb>/<sha-256>` index.

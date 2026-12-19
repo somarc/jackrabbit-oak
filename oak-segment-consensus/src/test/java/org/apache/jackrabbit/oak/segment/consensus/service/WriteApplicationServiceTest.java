@@ -22,6 +22,7 @@ import org.apache.jackrabbit.oak.commons.json.JsopBuilder;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.DataStoreBlobStore;
 import org.apache.jackrabbit.oak.plugins.blob.datastore.OakFileDataStore;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.segment.consensus.federation.FederationFixtures;
 import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
 import org.apache.jackrabbit.oak.segment.consensus.security.TestSigner;
@@ -130,21 +131,21 @@ public class WriteApplicationServiceTest {
         verify(flushService).onChangeApplied(any());
 
         NodeState walletNode = contentNode(nodeStore, "/oak-chain/aa/bb/cc/" + WALLET);
-        assertEquals(WALLET, stringProperty(walletNode, "wallet"));
-        assertEquals("wallet-root", stringProperty(walletNode, "nodeType"));
-        assertEquals(1L, longProperty(walletNode, "contentCount"));
-        assertEquals(1L, longProperty(walletNode, "totalWrites"));
+        assertEquals(Type.DATE, walletNode.getProperty("jcr:created").getType());
+        assertEquals(1L, longProperty(walletNode, RecordContract.CONTENT_COUNT));
+        assertEquals(1L, longProperty(walletNode, RecordContract.TOTAL_WRITES));
 
         NodeState contentNode = contentNode(nodeStore, PATH);
-        assertEquals("page", stringProperty(contentNode, "contentType"));
-        assertEquals("proposal-1", stringProperty(contentNode, "oak:proposalId"));
-        assertEquals("0xsig", stringProperty(contentNode, "signature"));
-        assertEquals("Acme", stringProperty(contentNode, "organization"));
-        assertEquals("Hello", stringProperty(contentNode, "oak:title"));
-        assertEquals("World", stringProperty(contentNode, "oak:body"));
-        assertEquals("{\"published\":true}", stringProperty(contentNode, "oak:metaJson"));
-        assertEquals("{\"kind\":\"note\"}", stringProperty(contentNode, "oak:payloadJson"));
-        assertEquals(Arrays.asList("one", "two"), stringListProperty(contentNode, "oak:tags"));
+        assertEquals("page", stringProperty(contentNode, RecordContract.CONTENT_TYPE));
+        assertEquals("proposal-1", stringProperty(contentNode, RecordContract.PROPOSAL_ID));
+        assertEquals("0xsig", stringProperty(contentNode, RecordContract.SIGNATURE));
+        assertEquals("Acme", stringProperty(contentNode, RecordContract.ORGANIZATION));
+        assertEquals(WALLET, stringProperty(contentNode, "jcr:createdBy"));
+        assertEquals("Hello", stringProperty(contentNode, "jcr:title"));
+        assertEquals("only payload fields become properties", "note", stringProperty(contentNode, "kind"));
+        for (String topLevel : new String[] {"body", "tags", "meta", "oak:body", "oak:tags", "oak:metaJson", "oak:payloadJson"}) {
+            assertFalse(topLevel, contentNode.hasProperty(topLevel));
+        }
     }
 
     @Test
@@ -236,6 +237,7 @@ public class WriteApplicationServiceTest {
                 "ipfsGateway", "jcr:intentToken", "jcr:pendingBinary"}) {
             assertFalse(property, contentNode.hasProperty(property));
         }
+        assertFalse(contentNode.hasChildNode(RecordContract.FILE));
         assertFalse(nodeStore.getRoot().hasChildNode(ReplicatedBinaryIndex.ROOT));
     }
 
@@ -279,7 +281,9 @@ public class WriteApplicationServiceTest {
 
         assertEquals("new-head", newHead);
         assertEquals(PATH + "|" + WALLET + "|Acme|deadbeef#123|image/jpeg", binaryEvent.get());
-        assertEquals("deadbeef#123", stringProperty(contentNode(authoritativeStore, PATH), "jcr:blobId"));
+        NodeState stored = contentNode(authoritativeStore, PATH).getChildNode(RecordContract.FILE).getChildNode("jcr:content");
+        assertEquals("deadbeef#123", stored.getProperty("jcr:data").getValue(Type.BINARY).getContentIdentity());
+        assertEquals("image/jpeg", stringProperty(stored, "jcr:mimeType"));
         verify(flushService).onChangeApplied(any());
     }
 
@@ -310,7 +314,10 @@ public class WriteApplicationServiceTest {
         NodeState memberB = applyBinaryWrite(second);
 
         assertEquals(nonBinaryProperties(memberA), nonBinaryProperties(memberB));
-        assertEquals("validator", stringProperty(memberA, "oak:binaryStorageMode"));
+        NodeState fileA = memberA.getChildNode(RecordContract.FILE);
+        assertEquals("nt:file", fileA.getName("jcr:primaryType"));
+        assertEquals(nonBinaryProperties(fileA.getChildNode("jcr:content")),
+            nonBinaryProperties(memberB.getChildNode(RecordContract.FILE).getChildNode("jcr:content")));
         assertFalse(memberA.hasProperty("ipfsCid"));
         verifyNoInteractions(first, second);
     }
@@ -399,9 +406,9 @@ public class WriteApplicationServiceTest {
 
         NodeState walletNode = contentNode(nodeStore, "/oak-chain/aa/bb/cc/" + WALLET);
         NodeState contentNode = contentNode(nodeStore, PATH);
-        assertEquals(1L, longProperty(walletNode, "contentCount"));
-        assertEquals(1L, longProperty(walletNode, "totalWrites"));
-        assertEquals("proposal-replay", stringProperty(contentNode, "oak:proposalId"));
+        assertEquals(1L, longProperty(walletNode, RecordContract.CONTENT_COUNT));
+        assertEquals(1L, longProperty(walletNode, RecordContract.TOTAL_WRITES));
+        assertEquals("proposal-replay", stringProperty(contentNode, RecordContract.PROPOSAL_ID));
         assertEquals("a duplicate still reports durability; the engine skips reports the log already holds",
             2, durableCount.get());
         verify(flushService, times(2)).onChangeApplied(any());
@@ -507,7 +514,7 @@ public class WriteApplicationServiceTest {
     }
 
     @Test
-    public void testDerivedCanonicalPropertiesDecodeEscapedJson() {
+    public void testProjectedPropertiesDecodeEscapedJson() {
         String title = "He said \"hi\" \\ ok\nline \u00e9 \uD83D\uDE00";
         String body = "a } b { \"q\" \t tab \u0001 \u65e5\u672c";
         List<String> tags = Arrays.asList("a\"b", "c\\d", "e\nf", "\uD83D\uDE00", "");
@@ -523,24 +530,22 @@ public class WriteApplicationServiceTest {
 
         NodeState contentNode = applyMessage(message);
 
-        assertEquals(message, stringProperty(contentNode, "message"));
-        assertEquals(title, stringProperty(contentNode, "oak:title"));
-        assertEquals(body, stringProperty(contentNode, "oak:body"));
-        assertEquals(tags, stringListProperty(contentNode, "oak:tags"));
-        assertEquals(meta, stringProperty(contentNode, "oak:metaJson"));
-        assertEquals(payload, stringProperty(contentNode, "oak:payloadJson"));
+        assertEquals(message, stringProperty(contentNode, RecordContract.MESSAGE));
+        assertEquals(title, stringProperty(contentNode, "jcr:title"));
+        assertEquals("note \"q\"\n", stringProperty(contentNode, "kind"));
+        assertFalse("body, tags and meta stay in the message only", contentNode.hasProperty("body"));
     }
 
     @Test
-    public void testDerivedCanonicalPropertiesOnlyForTopLevelFieldsOfJsonObjects() {
+    public void testProjectionOnlyForTopLevelFieldsOfJsonObjects() {
         for (String message : new String[] {"plain \"title\":\"x\"", "{\"title\":\"unterminated}", "[\"title\"]"}) {
             NodeState contentNode = applyMessage(message);
-            assertEquals(message, stringProperty(contentNode, "message"));
-            assertNull(message, contentNode.getProperty("oak:title"));
+            assertEquals(message, stringProperty(contentNode, RecordContract.MESSAGE));
+            assertNull(message, contentNode.getProperty("jcr:title"));
         }
         NodeState nested = applyMessage("{\"meta\":{\"title\":\"nested\",\"tags\":[\"t\"]}}");
-        assertNull(nested.getProperty("oak:title"));
-        assertNull(nested.getProperty("oak:tags"));
+        assertNull(nested.getProperty("jcr:title"));
+        assertNull(nested.getProperty("tags"));
     }
 
     private static NodeState applyMessage(String message) {
@@ -562,8 +567,9 @@ public class WriteApplicationServiceTest {
         service.applyWriteWithAuditMetadata(FederationFixtures.WRITER_A, delegated, "page", "{\"t\":1}", "0xsig", null, null, MutationAuditMetadata.write(null, null, "p-1", null, null, null, null));
         assertTrue(contentNode(nodeStore, delegated).exists());
         NodeState walletNode = contentNode(nodeStore, WalletPathUtil.getShardRoot(FederationFixtures.NAMESPACE_A2));
-        assertEquals("the namespace, not the delegated writer, owns the wallet node",
-            FederationFixtures.NAMESPACE_A2, stringProperty(walletNode, "wallet"));
+        assertTrue("the namespace, not the delegated writer, owns the wallet node", walletNode.hasProperty("jcr:created"));
+        assertEquals("the delegated writer signed the record",
+            FederationFixtures.WRITER_A, stringProperty(contentNode(nodeStore, delegated), "jcr:createdBy"));
 
         for (String[] attempt : new String[][] {
             {FederationFixtures.NAMESPACE_B, FederationFixtures.pathUnder(FederationFixtures.NAMESPACE_B)},
@@ -662,7 +668,8 @@ public class WriteApplicationServiceTest {
             mock(FileStoreFlushService.class)).applyWriteWithAuditMetadata(WALLET, PATH, "file", "m", "0xsig", blobId,
             "application/octet-stream", MutationAuditMetadata.write(null, null, "p-1", null, null, null, null));
 
-        try (InputStream in = contentNode(follower, PATH).getProperty("jcr:data").getValue(Type.BINARY).getNewStream()) {
+        try (InputStream in = contentNode(follower, PATH).getChildNode(RecordContract.FILE).getChildNode("jcr:content")
+                .getProperty("jcr:data").getValue(Type.BINARY).getNewStream()) {
             assertArrayEquals(bytes, in.readAllBytes());
         }
     }
@@ -695,14 +702,5 @@ public class WriteApplicationServiceTest {
 
     private static long longProperty(NodeState node, String name) {
         return node.getProperty(name).getValue(Type.LONG);
-    }
-
-    private static List<String> stringListProperty(NodeState node, String name) {
-        PropertyState property = node.getProperty(name);
-        List<String> values = new ArrayList<>();
-        for (String value : property.getValue(Type.STRINGS)) {
-            values.add(value);
-        }
-        return values;
     }
 }

@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.service;
 
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.federation.FederationFixtures;
 import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
@@ -303,11 +304,11 @@ public class DeleteApplicationServiceTest {
         }
 
         deletes.applyDeleteWithAuditMetadata(WALLET, content + "doc-1", "0xsig", MutationAuditMetadata.delete(null, null, "d-1", null, null, null, null));
-        assertEquals(2L, walletLong(nodeStore, "contentCount"));
-        assertEquals("totalWrites counts writes ever applied", 3L, walletLong(nodeStore, "totalWrites"));
+        assertEquals(2L, walletLong(nodeStore, RecordContract.CONTENT_COUNT));
+        assertEquals("totalWrites counts writes ever applied", 3L, walletLong(nodeStore, RecordContract.TOTAL_WRITES));
 
         deletes.applyDeleteWithAuditMetadata(WALLET, content + "doc-1", "0xsig", MutationAuditMetadata.delete(null, null, "d-2", null, null, null, null));
-        assertEquals(2L, walletLong(nodeStore, "contentCount"));
+        assertEquals(2L, walletLong(nodeStore, RecordContract.CONTENT_COUNT));
     }
 
     @Test
@@ -315,14 +316,14 @@ public class DeleteApplicationServiceTest {
         MemoryNodeStore nodeStore = seededNodeStore(EXISTING_PATH);
         NodeBuilder root = nodeStore.getRoot().builder();
         root.getChildNode("oak-chain").getChildNode("aa").getChildNode("bb").getChildNode("cc").getChildNode(WALLET)
-            .setProperty("contentCount", 0L);
+            .setProperty(RecordContract.CONTENT_COUNT, 0L);
         nodeStore.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
 
         new DeleteApplicationService(fileStoreWithHeads("prev-head", "new-head"), () -> nodeStore,
             mock(FileStoreFlushService.class)).applyDeleteWithAuditMetadata(WALLET, EXISTING_PATH, "0xsig", MutationAuditMetadata.delete(null, null, "d-1", null, null, null, null));
 
         assertFalse(nodeAt(nodeStore, EXISTING_PATH).exists());
-        assertEquals(0L, walletLong(nodeStore, "contentCount"));
+        assertEquals(0L, walletLong(nodeStore, RecordContract.CONTENT_COUNT));
     }
 
     @Test
