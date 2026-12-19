@@ -33,6 +33,7 @@ import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Comparator;
 import java.util.UUID;
 
@@ -101,6 +102,31 @@ public class FileHandlerTest {
             verify(response).setContentType("text/plain");
             verify(response).setContentLengthLong(payload.length);
             assertArrayEquals(payload, output.toByteArray());
+        } finally {
+            deleteRecursively(storeDirectory);
+        }
+    }
+
+    /** The journal grows while it is served: the response carries exactly the length it declares, a prefix. */
+    @Test
+    public void testHandleFileSendsTheDeclaredLengthWhileTheFileGrows() throws Exception {
+        Path storeDirectory = Files.createTempDirectory("file-get-growing");
+        try {
+            Path journal = storeDirectory.resolve("journal.log");
+            byte[] first = "head-1\n".getBytes(StandardCharsets.UTF_8);
+            Files.write(journal, first);
+            RecordingServletOutputStream output = new RecordingServletOutputStream();
+            HttpServletResponse response = mock(HttpServletResponse.class);
+            when(response.getOutputStream()).thenReturn(output);
+            doAnswer(invocation -> {
+                Files.write(journal, "head-2\n".getBytes(StandardCharsets.UTF_8), StandardOpenOption.APPEND);
+                return null;
+            }).when(response).setContentLengthLong(first.length);
+
+            new FileHandler(mock(FileStore.class), storeDirectory)
+                .handleFile(request("10.0.0.5", 4502, "OakClient/1.0"), response, "journal.log", "text/plain");
+
+            assertArrayEquals(first, output.toByteArray());
         } finally {
             deleteRecursively(storeDirectory);
         }
