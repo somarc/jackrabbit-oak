@@ -97,6 +97,70 @@ components:
     SourceError:
       type: object
       additionalProperties: true
+    ProposalStatus:
+      type: object
+      description: |
+        Status of one proposal, in one of two shapes.
+
+        While this member's proposal queue holds the proposal, it answers from the queue: `state` is the queue state, and `ethereumTxHash`, `timeoutTimestamp`, `confirmedBlock`, `rejectionReason`, `durabilityTimestamp` and `durabilityError` are present.
+
+        When the queue does not hold it (another member was leader when it was accepted, or retention evicted it), a member whose committed state records it as applied answers from that state: `answeredFrom` is `replicated-state`, `state` is `PROCESSED`, and `type`, `path` and `appliedAt` are present.
+      required:
+        - proposalId
+        - state
+        - settlement
+        - durabilityState
+      properties:
+        proposalId:
+          type: string
+        state:
+          type: string
+          enum: [PENDING, VERIFIED, REJECTED, PROCESSED]
+        settlement:
+          type: string
+          enum: [simulated, chain]
+          description: '`simulated` in mock mode, `chain` otherwise.'
+        durabilityState:
+          type: string
+          enum: [PENDING, ACKED, FAILED, UNKNOWN]
+        durableHead:
+          type:
+            - string
+            - 'null'
+        ethereumTxHash:
+          type:
+            - string
+            - 'null'
+        timeoutTimestamp:
+          type: integer
+          format: int64
+        confirmedBlock:
+          type: integer
+          format: int64
+          description: Block of the confirmed payment, or -1 when none is recorded.
+        rejectionReason:
+          type:
+            - string
+            - 'null'
+        durabilityTimestamp:
+          type: integer
+          format: int64
+        durabilityError:
+          type:
+            - string
+            - 'null'
+        answeredFrom:
+          type: string
+          enum: [replicated-state]
+        type:
+          type: string
+          enum: [WRITE, DELETE]
+        path:
+          type: string
+        appliedAt:
+          type: integer
+          format: int64
+      additionalProperties: true
     GcStatus:
       type: object
       description: |
@@ -366,6 +430,33 @@ paths:
         '200':
           $ref: '#/components/responses/ContractedOk'
         '401':
+          $ref: '#/components/responses/SourceError'
+        '503':
+          $ref: '#/components/responses/SourceError'
+  /v1/proposals/{proposalId}/status:
+    get:
+      tags: [Consensus]
+      summary: Proposal status by id.
+      description: Any member answers. After a leader change or queue retention eviction it answers from replicated state. Upstream `oak-chain-edge-worker` serves it, in its envelope, as `GET /ops/v1/explorer/proposals/{proposalId}`.
+      operationId: getValidatorProposalStatus
+      parameters:
+        - name: proposalId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Proposal status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalStatus'
+        '400':
+          $ref: '#/components/responses/SourceError'
+        '401':
+          $ref: '#/components/responses/SourceError'
+        '404':
           $ref: '#/components/responses/SourceError'
         '503':
           $ref: '#/components/responses/SourceError'
