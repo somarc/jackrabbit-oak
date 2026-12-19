@@ -33,7 +33,7 @@ Genesis declares:
 - stores the bundled image through the NodeStore as an `nt:file` whose `jcr:content`
   is a non-referenceable `oak:Resource`, with its pinned byte SHA-256 under
   `binaries/genesisImageSha256`;
-- records `version=2.4.0`, `networkName=oak-blockchain-aem` (the network's lineage,
+- records `version=2.4.1`, `networkName=oak-blockchain-aem` (the network's lineage,
   not an EVM chain id), `integrityFormat=oak-chain-genesis-v1`, and an
   `integrityDigest` over the entire zero-wallet subtree;
 - publishes the content shapes at `genesis/shapes` (records, claims, attestations,
@@ -95,9 +95,12 @@ A local digest is not a signature or an external
 commitment: replacing both legitimate genesis proposal inputs and all derived state
 requires an independently retained proposal commitment to detect adversarially.
 
-There is no implicit v1-to-v2 migration, nor from 2.3.0 to 2.4.0: a store sealed by an
-earlier version fails startup verification. Disposable pre-production stores can be
-reseeded deliberately. A deployed network would require an explicit migration plan.
+There is no implicit v1-to-v2 migration, nor between 2.x versions (2.3.0, 2.4.0, 2.4.1):
+a store sealed by an earlier version fails startup verification, because verification
+rebuilds genesis from code and compares the whole digest. 2.4.1 corrects genesis text
+only (what the validator enforces, record names, where readers find a blob id); it
+stores writes exactly as 2.4.0 does. Disposable pre-production stores can be reseeded
+deliberately. A deployed network would require an explicit migration plan.
 
 ## Mutation and failure boundaries
 
@@ -137,7 +140,9 @@ reads is genesis, so all members store the same record.
   reach the log, deterministically on apply. Other messages are stored only verbatim.
 - Bytes: the child `file` (`nt:file`), whose `jcr:content` (`oak:Resource`) holds
   `jcr:data`, `jcr:mimeType` and `jcr:lastModified`. Sling streams `jcr:content` only
-  for `nt:file`, so this is the shape it serves as a file.
+  for `nt:file`, so this is the shape it serves as a file. Reading that node with
+  `/v1/explorer/content/clusters/{clusterId}/node` gives `jcr:data` a `blobId`, the id
+  `/v1/binary/download-url/{blobId}` takes.
 - Wallet root (`oak:Unstructured`): `jcr:created`, `jcr:lastModified`,
   `oak:contentCount`, `oak:totalWrites`.
 - Nothing Sling-specific is stored. A reader that wants a resource type per shape maps

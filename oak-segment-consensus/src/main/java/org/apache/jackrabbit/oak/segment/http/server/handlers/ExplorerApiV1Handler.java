@@ -580,6 +580,13 @@ public class ExplorerApiV1Handler {
                 payload.put("values", values);
             } else {
                 payload.put("value", stringifyPropertyValue(property));
+                if (property.getType() == Type.BINARY) {
+                    // The id /v1/binary/download-url takes: a stored blob's data store id, or an inline 0x… id.
+                    String blobId = property.getValue(Type.BINARY).getContentIdentity();
+                    if (blobId != null) {
+                        payload.put("blobId", blobId);
+                    }
+                }
             }
             properties.add(payload);
         }
