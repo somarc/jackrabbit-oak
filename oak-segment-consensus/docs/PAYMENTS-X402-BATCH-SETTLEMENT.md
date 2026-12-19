@@ -1,12 +1,13 @@
 # Paying for writes with x402 batch-settlement
 
-Status: proposal for owner review, no code yet. Written against `trunk` at `f775d48993` on 2026-12-18.
+Status: design decided, no code yet. Written against `trunk` at `f775d48993` on 2026-12-18.
 
 Decided by the owner on 2026-12-18:
 - writes are paid from a prepaid channel, not per write on chain;
 - the price is in USDC;
 - the validators speak x402 v2 and verify payments themselves;
-- no smart contract that we deploy, own, upgrade or keep funds in.
+- no smart contract that we deploy, own, upgrade or keep funds in;
+- decisions D1 to D10 as recorded in [section 6](#6-decisions).
 
 Earlier x402 memos are background only.
 
@@ -190,10 +191,15 @@ hash. The two directions need different depths:
   undoes only means we stopped charging that channel early, so reading at the head is safe. Reading at
   `finalized` is not: with `withdrawDelay` at its 15-minute minimum, the payer could finalize before we
   noticed.
-- **Deposits and balances** are observed at the depth D2 sets.
+- **Deposits and balances** count only at `finalized` (D2).
 
-How members verify an observation is D1. Under D1(b) the attestations travel inside the command, and apply
-checks them. **[inferred]**
+Members verify every observation by quorum attestation (D1). Each member reads the chain through its own
+RPC and signs what it saw. The leader appends the observation with a quorum of signatures, and apply checks
+them. **[inferred]**
+
+The leader watches for `WithdrawInitiated` events on our channels and also polls every 5 minutes, in case an
+event is missed (D9). An observed withdrawal request stops further charges on that channel and triggers a
+claim.
 
 ### 4.4 Admission over x402 v2
 
@@ -202,18 +208,17 @@ checks them. **[inferred]**
   mismatch it sends the corrective 402. The command is appended only if the pre-check passes.
 - After apply, the response carries PAYMENT-RESPONSE: `transaction` is `""`, plus `chargedAmount` and
   `channelState`. **[checked shape]**
-- **D6 is forced in practice.** Clients sign each next voucher from the previous response, and the pre-check
-  sees only applied state. A second write sent on a channel before the first applies would pass the
-  pre-check and then be rejected. So either:
-  - each paid write answers after commit and apply; or
-  - the leader keeps a per-channel reservation, like the spec's facilitator lock, and pre-checks against
-    it.
-
-  **[inferred]**
+- **Each paid write answers after commit and apply (D6).** Clients sign each next voucher from the previous
+  response, and the pre-check sees only applied state. So a channel has at most one paid write in flight,
+  and a client that wants parallel writes opens more channels. **[inferred]**
 - The verifier stage that re-queues proposals until a payment confirms (`ProposalQueueManagerOptimized`,
   pipeline at lines 63–69) is no longer needed for funded channels. **[inferred]**
-- A **deposit** payload funds or tops up a channel. The first write on a new channel waits for the deposit
-  under D2; later writes do not wait.
+- A **deposit** payload funds or tops up a channel. We relay it, as x402 clients expect, and also accept a
+  deposit the client submitted itself (D3). The first write on a new channel waits until the deposit is
+  finalized (D2); later writes do not wait, and a client that tops up before running out never waits.
+- **Signers:** we accept vouchers signed by an EOA `payerAuthorizer` only (D5), which needs no RPC. This is
+  the standard TypeScript client's default **[checked]**, and a smart-wallet payer can still name an EOA
+  session key as `payerAuthorizer`.
 
 ### 4.5 Claims, settlement and refunds
 
@@ -223,7 +228,13 @@ checks them. **[inferred]**
 - otherwise claim periodically.
 
 It signs `ClaimBatch` with the `receiverAuthorizer` key, simulates the batch, drops rows that would exceed a
-channel's balance (the spec's split-and-isolate rule), then submits `claimWithSignature` and `settle`.
+channel's balance (the spec's split-and-isolate rule), then submits `claimWithSignature` and `settle`. Every
+validator holds that key, and the same EOA pays gas from a small ETH balance (D4).
+
+**What the key can do if stolen [checked]:** claims only update accounting, `settle` pays only the
+channel's fixed `receiver`, and refunds pay only the channel's `payer`. So the worst a thief can do is refund
+unclaimed balances to payers, or claim up to what payers already signed for, into our own receiver. It
+cannot redirect funds. The ETH for gas is the only balance at risk.
 
 **Settlement.** `settle` pays the `receiver`, which can be a cold address that never signs anything in this
 flow. **[checked: settle permissionless]**
@@ -234,8 +245,12 @@ flow. **[checked: settle permissionless]**
 - If two leaders briefly submit with one key, their transactions collide on nonces and waste gas. No funds
   are lost. **[inferred]**
 
-**Refunds.** A cooperative refund returns a payer's unclaimed balance without the withdrawal wait, and
-standard clients may send refund payloads. Whether we support refunds is D10.
+**Withdrawal window.** We offer a 7-day `withdrawDelay` (D8), so a weekend of broken claiming still leaves
+time to claim.
+
+**Refunds.** We support cooperative refunds (D10). A refund payload returns a payer's unclaimed balance at
+once, without the 7-day wait. The leader signs `Refund` with the same key and submits `refundWithSignature`,
+claiming first as the spec's refund flow requires.
 
 ### 4.6 Mock mode
 
@@ -245,7 +260,14 @@ deposit is credited at once, and settlement reports `simulated` as it does today
 `PaymentModeBinding` records the payment mode and chain id when a store is created, and refuses to open the
 store in another mode. So a mock store never becomes a chain store. **[checked: binding; inferred: fit]**
 
-### 4.7 What retires
+### 4.7 Existing stores
+
+The new rail applies to new stores only (D7). Stores paid through `ValidatorPaymentV5` keep their history
+and are not migrated. Today `PaymentModeBinding` records only mode and chain id, which are the same for a V5
+store and an x402 store on Sepolia. So the binding will also record the payment rail, and a V5 store will
+refuse to open under x402.
+
+### 4.8 What retires
 
 - `ValidatorPaymentV5`, and its ETH price of 0.001 per write and per delete.
 - The proposal-id payment lookup in the EVM bridges.
@@ -259,54 +281,47 @@ This supersedes the "writes and deletes stay paid through the ETH contract" deci
 ## 5. Liabilities that remain
 
 No contract of ours remains. These remain:
-- **A hot `receiverAuthorizer` key,** needed to claim before a payer's withdrawal finalizes (D4).
-- **Gas:** an ETH balance to pay for claims, and for deposits too if we relay them (D3).
+- **A hot `receiverAuthorizer` key on every validator** (D4), needed to claim within the 7-day window. If
+  stolen, it cannot redirect funds (4.5).
+- **Gas:** a small ETH balance on that key, to pay for relayed deposits, claims, settle and refunds.
 - **USDC issuer risk:** Circle can pause the token or blacklist any address, including the receiver.
 - **Immutability cuts both ways:** a bug in `x402BatchSettlement` cannot be patched by anyone; moving off it
   means new channels.
-- **Trust in RPC** for observations, reduced by D1.
+- **Trust in RPC** for observations, reduced by quorum attestation (D1). It works best if members use
+  different RPC providers.
 - **Spec churn:** x402 v2 changes weekly; for example, a new `transaction-proof` payment method merged on
   2026-12-16. We pin the spec revision we implement.
 
-## 6. Decisions needed
+## 6. Decisions
 
-1. **D1: who verifies observations.**
-   - (a) Each follower re-reads the chain at the observed block after commit. A mismatch can only alarm:
-     stopping the member would turn an RPC disagreement into an outage.
-   - (b) The leader collects signed attestations from a quorum of members, and apply verifies them.
+Decided by the owner on 2026-12-18. The alternatives considered are listed after each decision.
 
-   (b) trusts no single RPC and keeps apply deterministic, at the cost of a round trip per observation.
-   **[inferred]**
-2. **D2: when a deposit counts.**
-   - `finalized`: about 16 minutes on mainnet.
-   - `safe`: about 10 minutes.
-   - On inclusion, keeping the signed EIP-3009 authorization so a reorged deposit can be broadcast again.
-     That works until the payer spends the funds elsewhere. **[inferred]**
-3. **D3: deposits.**
-   - Relayed by us: this is the x402 flow, and it needs a gas wallet.
-   - Submitted by the client: `deposit()` is permissionless **[checked]**. We then only observe it, but
-     standard x402 clients expect the relay.
-4. **D4: custody of `receiverAuthorizer`.**
-   - An operator EOA whose key every validator holds.
-   - A separate claim service holding the key.
-   - A multisig wallet. That is a contract we would administer, even if we did not write it.
-5. **D5: voucher signers.** EOA `payerAuthorizer` only, which needs no RPC. Or also EIP-1271 smart wallets,
-   which need an RPC call and so cannot be checked purely on apply.
-6. **D6: concurrency.** Answer each paid write after commit, or keep a leader-side reservation per channel
-   (4.4).
-7. **D7: existing chain-mode stores.** Use the new rail on new stores only, or define a charter amendment.
-8. **D8: `withdrawDelay`.** It must exceed the time to observe a withdrawal request plus the time to get a
-   claim included, with margin. Longer is safer for us; clients may refuse long values.
-9. **D9: how fresh withdrawal observations must be.** How often the leader polls, or whether it subscribes to
-   `WithdrawInitiated` events, for channels with unclaimed charges.
-10. **D10: cooperative refunds.** Support them, signing `Refund` with the receiver-side key, or not. Without
-    them, payers recover funds only through the timed withdrawal.
+| | Decision | Why | Alternatives considered |
+|---|---|---|---|
+| D1 | Observations count only with a quorum of member attestations, verified on apply | No single RPC is trusted, and apply stays deterministic | Followers audit after commit and can only alarm; leader-only on Sepolia |
+| D2 | A deposit counts at `finalized` | No reorg can undo it; the ~16-minute wait comes once per deposit, not per write | `safe`; on inclusion with re-broadcast |
+| D3 | We relay deposits, and also accept client-submitted ones | Standard x402 clients expect the relay; the gas wallet exists anyway | Relay only; clients only |
+| D4 | The `receiverAuthorizer` key is on every validator and also pays gas | Any leader can claim right after a failover; a stolen key cannot redirect funds | A separate claim service; a multisig (a contract we would administer) |
+| D5 | EOA `payerAuthorizer` only | Checked on apply with no RPC; the default of the standard client | Also EIP-1271 smart wallets |
+| D6 | Each paid write answers after commit and apply | Simplest; nothing is lost on failover | A leader-side reservation per channel |
+| D7 | The new rail applies to new stores only; the binding records the rail | V5 history stays intact, and no in-place migration is needed | A charter amendment |
+| D8 | `withdrawDelay` is 7 days | Survives a weekend of broken claiming; refunds give payers a quick exit | 1 day; 30 days |
+| D9 | `WithdrawInitiated` event subscription, plus a 5-minute poll | Charges stop within seconds; the poll catches missed events | Poll only |
+| D10 | Cooperative refunds are supported | Payers' quick exit; standard clients may send refund payloads | No refunds |
 
 ## 7. Phases
 
-1. **Mock:** charter terms, replicated channel state, the paid-mutation command with apply checks, x402
-   headers, and simulated observations. Live charter tests on the mock cluster.
-2. **Sepolia:** observations from chain under D1, D2 and D9; deposits under D3; claims and settle.
+1. **Mock:**
+   - charter terms, replicated channel state, the paid-mutation command with its apply checks, and the x402
+     headers;
+   - quorum-attested observations, with simulated chain reads;
+   - the store binding records the payment rail (D7);
+   - live charter tests on the mock cluster.
+2. **Sepolia:**
+   - observations read from the chain: deposits at `finalized`, withdrawal requests by event plus poll;
+   - relayed and client-submitted deposits;
+   - claims, settle and refunds;
+   - the claim key on every validator, funded with Sepolia ETH.
 3. **Mainnet:** after Sepolia evidence.
    - Glamsterdam has run on Sepolia since 2026-10-06, and mainnet clients do not schedule it yet.
    - It changes how chain data is verified (light-client headers carry only the execution block hash) and
