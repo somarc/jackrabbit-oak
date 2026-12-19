@@ -288,6 +288,11 @@ reported.
 | Other S3-compatible | As Cloudflare R2, with the store's endpoint. A custom endpoint uses path-style requests. |
 | Azure Blob | `"blob.backend": "azure"`, `blob.azure.connection.string`, `blob.azure.container`. A missing container is created. |
 
+On every backend a binary of up to 4,096 bytes is kept inside its blob id
+(`0x<hex>#<length>`), the file store's Oak default; larger binaries are stored in the
+directory, bucket or container. Oak's own S3 and Azure default of 16 KiB is not used:
+ids that long do not fit in a request URL.
+
 Create an S3 or R2 bucket beforehand: a missing bucket is created only when the
 credentials may create buckets, which a token scoped to one bucket may not. With
 S3, R2 or Azure, each validator caches binaries under `<store>/repository/datastore`;
