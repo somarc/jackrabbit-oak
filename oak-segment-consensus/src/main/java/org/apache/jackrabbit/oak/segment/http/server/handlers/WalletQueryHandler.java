@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import org.apache.jackrabbit.oak.api.Type;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.util.ApiErrorUtil;
@@ -92,8 +93,8 @@ public class WalletQueryHandler {
     }
 
     /**
-     * Up to {@code limit} items directly under the wallet's content roots: {@code <wallet>/content} and
-     * each {@code <wallet>/<organization>/content}; items under an organization name it.
+     * Up to {@code limit} records in the collections of the wallet's content roots: {@code <wallet>/content} and
+     * each {@code <wallet>/<organization>/content}; records under an organization name it.
      */
     static List<Map<String, Object>> walletContent(NodeState walletNode, int limit) {
         List<Map<String, Object>> content = new ArrayList<>();
@@ -108,20 +109,26 @@ public class WalletQueryHandler {
 
     private static void addContent(List<Map<String, Object>> content, NodeState contentNode, String organization,
                                    int limit) {
-        for (ChildNodeEntry entry : contentNode.getChildNodeEntries()) {
-            if (content.size() >= limit) {
-                return;
+        for (ChildNodeEntry collection : contentNode.getChildNodeEntries()) {
+            for (ChildNodeEntry entry : collection.getNodeState().getChildNodeEntries()) {
+                if (content.size() >= limit) {
+                    return;
+                }
+                NodeState item = entry.getNodeState();
+                Map<String, Object> itemJson = new LinkedHashMap<>();
+                itemJson.put("name", entry.getName());
+                itemJson.put("collection", collection.getName());
+                if (organization != null) {
+                    itemJson.put("organization", organization);
+                }
+                copyProperty(itemJson, item, RecordContract.CONTENT_TYPE, "contentType", Type.STRING);
+                Long created = RecordContract.millis(item, "jcr:created");
+                if (created != null) {
+                    itemJson.put("timestamp", created);
+                }
+                copyProperty(itemJson, item, RecordContract.MESSAGE, "message", Type.STRING);
+                content.add(itemJson);
             }
-            NodeState item = entry.getNodeState();
-            Map<String, Object> itemJson = new LinkedHashMap<>();
-            itemJson.put("name", entry.getName());
-            if (organization != null) {
-                itemJson.put("organization", organization);
-            }
-            copyProperty(itemJson, item, "contentType", Type.STRING);
-            copyProperty(itemJson, item, "timestamp", Type.LONG);
-            copyProperty(itemJson, item, "message", Type.STRING);
-            content.add(itemJson);
         }
     }
 
@@ -135,9 +142,10 @@ public class WalletQueryHandler {
         }
     }
 
-    private static void copyProperty(Map<String, Object> target, NodeState node, String name, Type<?> type) {
-        if (node.hasProperty(name)) {
-            target.put(name, node.getProperty(name).getValue(type));
+    private static void copyProperty(Map<String, Object> target, NodeState node, String property, String key,
+                                     Type<?> type) {
+        if (node.hasProperty(property)) {
+            target.put(key, node.getProperty(property).getValue(type));
         }
     }
 }

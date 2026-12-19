@@ -1343,11 +1343,10 @@
                 var clusterSummary = state.summary && state.summary.cluster ? state.summary.cluster : {};
 
                 var proposalId = scalarProperty(nodePayload, "oak:proposalId");
-                var wallet = scalarProperty(nodePayload, "wallet") || walletAuthority.wallet || "";
-                var signature = scalarProperty(nodePayload, "signature");
-                var timestamp = scalarProperty(nodePayload, "timestamp");
-                var source = scalarProperty(nodePayload, "source");
-                var organization = scalarProperty(nodePayload, "organization");
+                var wallet = scalarProperty(nodePayload, "jcr:createdBy") || walletAuthority.wallet || "";
+                var signature = scalarProperty(nodePayload, "oak:signature");
+                var created = scalarProperty(nodePayload, "jcr:created");
+                var organization = scalarProperty(nodePayload, "oak:organization");
                 var written = [];
                 if (proposalId) {
                     written.push(factField("Proposal ID", "<span class=\"font-mono text-xs\" title=\"" + escapeHtml(proposalId) + "\">" + escapeHtml(middleTruncate(proposalId)) + "</span>" + copyButton(proposalId)
@@ -1360,11 +1359,8 @@
                 if (organization) {
                     written.push(factField("Organization", escapeHtml(organization)));
                 }
-                if (timestamp) {
-                    written.push(factField("Written at", escapeHtml(epochMillisLabel("LONG", timestamp) || timestamp)));
-                }
-                if (source) {
-                    written.push(factField("Source", "<span class=\"font-mono text-xs\">" + escapeHtml(source) + "</span>"));
+                if (created) {
+                    written.push(factField("Written at", escapeHtml(created)));
                 }
                 if (signature) {
                     written.push(factField("Signature", "<span class=\"font-mono text-xs\" title=\"" + escapeHtml(signature) + "\">" + escapeHtml(middleTruncate(signature)) + "</span>" + copyButton(signature)

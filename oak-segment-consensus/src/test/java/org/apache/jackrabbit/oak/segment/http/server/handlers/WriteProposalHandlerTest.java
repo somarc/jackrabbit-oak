@@ -815,8 +815,8 @@ public class WriteProposalHandlerTest {
             anyString(), anyString(), anyString(), paths.capture(), anyString(), anyString(), anyString(), nullable(String.class), anyString());
         String first = paths.getAllValues().get(0);
         String second = paths.getAllValues().get(1);
-        assertTrue(first, first.endsWith("/acme/content/page-1791134070821-3f2a9c1e"));
-        assertTrue(second, second.endsWith("/acme/content/page-1791134070821-7b00aa11"));
+        assertTrue(first, first.endsWith("/acme/content/page/page-1791134070821-3f2a9c1e"));
+        assertTrue(second, second.endsWith("/acme/content/page/page-1791134070821-7b00aa11"));
     }
 
     @Test
@@ -848,7 +848,7 @@ public class WriteProposalHandlerTest {
         verify(queueManager).queueProposal(anyString(), anyString(), eq(VALID_WALLET), path.capture(), anyString(),
             anyString(), anyString(), nullable(String.class), anyString());
         assertTrue(path.getValue(), path.getValue().startsWith(
-            WalletPathUtil.getContentPath(FederationFixtures.NAMESPACE_A2, "acme") + "/page-"));
+            WalletPathUtil.getContentPath(FederationFixtures.NAMESPACE_A2, "acme") + "/page/page-"));
     }
 
     @Test

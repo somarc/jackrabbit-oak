@@ -67,13 +67,14 @@ public class AeronGenesisInitializerTest {
         assertEquals(Long.valueOf(123456789L), genesis.getProperty("genesisTimestamp").getValue(Type.LONG));
         assertEquals("http://leader:8090", genesis.getProperty("genesisValidator").getValue(Type.STRING));
         assertEquals(CanonicalGenesisContent.getGenesisPath(), genesis.getProperty("canonicalGenesisPath").getValue(Type.STRING));
-        assertEquals("Live validator surface manifest", apiDiscovery.getProperty("GET_v1_index").getValue(Type.STRING));
-        assertEquals("NOT_LEADER: Resolve the leader via /v1/consensus/leader and retry against that validator.",
+        assertEquals("GET /v1/index: Live validator surface manifest", apiDiscovery.getProperty("GET_v1_index").getValue(Type.STRING));
+        assertEquals("307 wrong_leader: follow the Location header to the leader. 503 leader_unknown: retry after Retry-After.",
             troubleshooting.getProperty("issue-not-leader").getValue(Type.STRING));
         assertNotNull(imageContent.getProperty("jcr:data").getValue(Type.BINARY));
         assertFalse(binaries.hasProperty("enabled"));
-        assertEquals("Developers will choose systems with stronger guarantees over familiar platforms.",
-            boldBets.getProperty("bet-5").getValue(Type.STRING));
+        assertEquals("Developers will choose stronger guarantees over familiar platforms.",
+            boldBets.getProperty("bet-4").getValue(Type.STRING));
+        assertFalse(boldBets.hasProperty("bet-5"));
     }
 
     @Test
@@ -109,7 +110,8 @@ public class AeronGenesisInitializerTest {
         NodeState binaries = genesis.getChildNode("binaries");
 
         assertFalse(imageContent.hasProperty("jcr:blobId"));
-        assertEquals(imageContent.getProperty("sha256").getValue(Type.STRING),
+        assertFalse(imageContent.hasProperty("sha256"));
+        assertEquals("ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442",
             binaries.getProperty("genesisImageSha256").getValue(Type.STRING));
         assertFalse(binaries.hasProperty("enabled"));
         verifyNoInteractions(blobStore);

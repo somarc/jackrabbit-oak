@@ -30,12 +30,30 @@ Genesis declares:
   bootstrap member;
 - formats dates in UTC, with JCR `NAME`, `DATE`, and `BINARY` property types;
 - omits node-local gateway URLs, backend enablement flags, and BlobStore IDs;
-- stores the bundled image through the NodeStore, with a pinned byte SHA-256;
-- records `version=2.3.0`, `integrityFormat=oak-chain-genesis-v1`, and an
+- stores the bundled image through the NodeStore as an `nt:file` whose `jcr:content`
+  is a non-referenceable `oak:Resource`, with its pinned byte SHA-256 under
+  `binaries/genesisImageSha256`;
+- records `version=2.4.0`, `networkName=oak-blockchain-aem` (the network's lineage,
+  not an EVM chain id), `integrityFormat=oak-chain-genesis-v1`, and an
   `integrityDigest` over the entire zero-wallet subtree;
 - publishes the content shapes at `genesis/shapes` (records, claims, attestations,
   assets, receipts). Each shape carries a typed example record; the shapes change
-  only with a new genesis version.
+  only with a new genesis version;
+- states no payment rail or price: those are cluster terms published at
+  `/v1/blockchain/config`, so a change of rail (ValidatorPaymentV5 to x402) needs no new
+  genesis.
+
+The `integrityDigest` is also the salt of the EIP-712 domain every write and delete
+envelope is signed under (`OakEnvelope.Domain`, published as `envelopeDomain` by
+`/v1/blockchain/config`). A new genesis, including a reseed of the same version at
+another time or member set, is a new signing domain: no signature carries across.
+
+Genesis is read through JCR as well as over HTTP: `oak-chain-connector` mounts the
+chain into AEM 6.5 LTS's repository. It is therefore valid content under Oak's
+built-in node types (a strict `TypeEditor` commit accepts it), and it is written for
+generic readers: child order is not stored, so the `sections` property lists every
+section in reading order; numbered keys (`step-1`, `item-1`) are sequences ordered by
+name; every section carries `jcr:title`. Each `api` entry reads `METHOD /path: purpose`.
 
 The image remains the original 22,216-byte `genesis-assets/do-it-live.jpeg`:
 `ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442`.
@@ -77,7 +95,8 @@ A local digest is not a signature or an external
 commitment: replacing both legitimate genesis proposal inputs and all derived state
 requires an independently retained proposal commitment to detect adversarially.
 
-There is no implicit v1-to-v2 migration. Disposable pre-production stores can be
+There is no implicit v1-to-v2 migration, nor from 2.3.0 to 2.4.0: a store sealed by an
+earlier version fails startup verification. Disposable pre-production stores can be
 reseeded deliberately. A deployed network would require an explicit migration plan.
 
 ## Mutation and failure boundaries
@@ -88,10 +107,45 @@ also reject the zero-wallet subtree and its ancestors. Internal replicated genes
 creation is the explicit bootstrap exception.
 
 Standalone replicated writes carry Aeron's command timestamp through immutable
-`MutationAuditMetadata.appliedAt`. It is never accepted from ingress JSON. Content
-`timestamp`, wallet `walletCreated`, and wallet `lastWrite` use that one value.
+`MutationAuditMetadata.appliedAt`. It is never accepted from ingress JSON. A record's
+`jcr:created` and `jcr:lastModified`, and its wallet root's `jcr:created` and
+`jcr:lastModified`, use that one value.
 Legacy direct-call helpers retain a local-clock fallback; they are not the
 standalone replicated ingress path.
+
+## Record storage
+
+Since genesis 2.4.0 a write is stored the way JCR, Sling and AEM expect, because AEM
+reads the chain through `oak-chain-connector`'s JCR mount. `RecordContract` is the one
+implementation; admission and every member's apply call it, and the only state it
+reads is genesis, so all members store the same record.
+
+- Path: `<content root>/<collection>/<contentType>-<millis>-<proposalId[2..10]>`. The
+  collection is the genesis shape's (`claims`, `attestations`, `assets`, `receipts`) or
+  else the contentType. It is derived from the signed contentType, so apply still
+  recomputes an envelope write's path from signed fields.
+- Record (`nt:unstructured`): `contentType`; `jcr:created` and `jcr:lastModified`
+  (log time, `DATE`); `jcr:createdBy` and `jcr:lastModifiedBy` (the signer);
+  `oak:message` and `oak:signature` verbatim; `oak:proposalId` (the replay guard);
+  `oak:organization` when there is one.
+- Fields: a JSON object message `{"title": ..., "payload": {...}}` becomes `jcr:title`
+  and one property per payload field. A field the genesis shape declares takes its
+  declared type (`Date` as `DATE`); any other field its JSON type (`STRING`, `LONG`,
+  `DECIMAL`, `BOOLEAN`, or a one-type array); a nested object a child node, at most four
+  levels deep. Names match `^[A-Za-z][A-Za-z0-9_-]{0,63}$`; `contentType` and `file` are
+  reserved. A violation is rejected at admission (`400 invalid_fields`) and, should one
+  reach the log, deterministically on apply. Other messages are stored only verbatim.
+- Bytes: the child `file` (`nt:file`), whose `jcr:content` (`oak:Resource`) holds
+  `jcr:data`, `jcr:mimeType` and `jcr:lastModified`. Sling streams `jcr:content` only
+  for `nt:file`, so this is the shape it serves as a file.
+- Wallet root (`oak:Unstructured`): `jcr:created`, `jcr:lastModified`,
+  `oak:contentCount`, `oak:totalWrites`.
+- Nothing Sling-specific is stored. A reader that wants a resource type per shape maps
+  `contentType` itself, for example with a Sling `ResourceDecorator`.
+
+A store is applied only by the code whose genesis version sealed it, so a store never
+mixes two layouts and needs no dual read. Any change to how writes are stored must ship
+as a new genesis version.
 
 A replicated write that carries a stored binary also records its blob identifier
 and length under the hidden `/:oak-chain-binaries/<aa>/<bb>/<sha-256>` index.
@@ -173,8 +227,10 @@ behavior rollback switch.
 
 The module tests cover failed-flush write/delete replay, command-derived clocks,
 flush-cohort races, genesis corruption and re-sealing, native Segment store reopen,
-zero-wallet HTTP/apply rejection, and apply-failure quarantine. Existing nominal
-and protocol assertions remain part of the module suite.
+zero-wallet HTTP/apply rejection, and apply-failure quarantine. Genesis also has
+three guards: its digest is pinned, every route it names must be served by the
+router, and it must pass Oak's built-in node-type validation. Existing nominal and
+protocol assertions remain part of the module suite.
 
 These changes do not claim to finish cluster-wide proposal-ID/intent idempotency,
 leader-transfer of the proposal ledger, transaction/GC correctness, complete

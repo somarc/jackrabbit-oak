@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.config.FileStoreFlushTuningConfig;
@@ -643,10 +644,12 @@ public class ConsensusApiHandlerTest {
             authoritativeStore,
             SIGNED_PATH
         );
-        assertEquals(Type.BINARY, contentNode.getProperty("jcr:data").getType());
-        assertEquals("blob-123#42", contentNode.getProperty("jcr:blobId").getValue(Type.STRING));
+        org.apache.jackrabbit.oak.spi.state.NodeState bytes =
+            contentNode.getChildNode(RecordContract.FILE).getChildNode("jcr:content");
+        assertEquals(Type.BINARY, bytes.getProperty("jcr:data").getType());
+        assertEquals("blob-123#42", bytes.getProperty("jcr:data").getValue(Type.BINARY).getContentIdentity());
         assertFalse(contentNode.hasProperty("ipfsCid"));
-        assertEquals("validator", contentNode.getProperty("oak:binaryStorageMode").getValue(Type.STRING));
+        assertFalse(contentNode.hasProperty("jcr:data"));
     }
 
     @Test

@@ -73,7 +73,7 @@ public class GenesisIntegrityTest {
         MemoryNodeStore store = new MemoryNodeStore();
         NodeBuilder root = store.getRoot().builder();
         new CanonicalGenesisContent(store, null).populate(root, 0L, CanonicalGenesisContent.DEFAULT_GENESIS_VALIDATOR_URL);
-        assertEquals("33257047580b39e1ef506c9e3d61cfc99a79eb54cb8cddc5f42e960d59487323",
+        assertEquals("f62cc5f1447be33ed027f04007641826d7613931152de8898660855ab2aafd1b",
             CanonicalGenesisContent.getGenesisNode(root.getNodeState()).getProperty(GenesisDigest.PROPERTY)
                 .getValue(Type.STRING));
     }
@@ -107,7 +107,7 @@ public class GenesisIntegrityTest {
     public void verificationRejectsChangedNestedContent() throws Exception {
         MemoryNodeStore store = populatedStore();
         NodeBuilder root = store.getRoot().builder();
-        genesis(root).getChildNode("protocol").setProperty("chainId", "tampered");
+        genesis(root).getChildNode("protocol").setProperty("networkName", "tampered");
         store.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
         assertThrows(IllegalStateException.class, () -> new CanonicalGenesisContent(store, null).verifyExisting());
     }
@@ -145,7 +145,7 @@ public class GenesisIntegrityTest {
     public void replacingBothContentAndStoredDigestDoesNotEvadeAuthoringCheck() throws Exception {
         MemoryNodeStore store = populatedStore();
         NodeBuilder root = store.getRoot().builder();
-        genesis(root).getChildNode("protocol").setProperty("chainId", "tampered");
+        genesis(root).getChildNode("protocol").setProperty("networkName", "tampered");
         NodeBuilder wallet = root.getChildNode("oak-chain").getChildNode("00").getChildNode("00")
             .getChildNode("00").getChildNode(CanonicalGenesisContent.GENESIS_ADDRESS);
         genesis(root).setProperty(GenesisDigest.PROPERTY, GenesisDigest.of(wallet.getNodeState()));
@@ -158,7 +158,7 @@ public class GenesisIntegrityTest {
         MemoryNodeStore store = populatedStore();
         NodeBuilder root = store.getRoot().builder();
         root.getChildNode("oak-chain").getChildNode("00").getChildNode("00").getChildNode("00")
-            .getChildNode(CanonicalGenesisContent.GENESIS_ADDRESS).setProperty("totalWrites", 2L);
+            .getChildNode(CanonicalGenesisContent.GENESIS_ADDRESS).setProperty(RecordContract.TOTAL_WRITES, 2L);
         store.merge(root, EmptyHook.INSTANCE, CommitInfo.EMPTY);
         assertThrows(IllegalStateException.class, () -> new CanonicalGenesisContent(store, null).verifyExisting());
 

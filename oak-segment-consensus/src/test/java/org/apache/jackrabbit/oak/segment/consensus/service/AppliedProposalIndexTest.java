@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.service;
 
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
@@ -92,7 +93,7 @@ public class AppliedProposalIndexTest {
         assertEquals("head", head);
         assertEquals(afterFirst, store.getRoot());
         assertEquals(1, contentNodes("acme").size());
-        assertEquals(1L, walletLong("totalWrites"));
+        assertEquals(1L, walletLong(RecordContract.TOTAL_WRITES));
         assertEquals("both applies report durability; the engine skips what the log already holds",
             List.of(PROPOSAL, PROPOSAL), durable);
         assertEquals(List.of("head", "head"), heads);

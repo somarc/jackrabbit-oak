@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.service;
 
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
@@ -65,9 +66,10 @@ public class BinaryIndexStampTest {
         write(service, "upload", BLOB + "#40000", 100, 1_000L);
 
         NodeState upload = content(member, "upload");
-        assertEquals(Type.BINARY, upload.getProperty("jcr:data").getType());
-        assertEquals(BLOB + "#40000", upload.getProperty("jcr:blobId").getValue(Type.STRING));
-        assertEquals("validator", upload.getProperty("oak:binaryStorageMode").getValue(Type.STRING));
+        NodeState bytes = upload.getChildNode(RecordContract.FILE).getChildNode("jcr:content");
+        assertEquals(Type.BINARY, bytes.getProperty("jcr:data").getType());
+        assertEquals(BLOB + "#40000", bytes.getProperty("jcr:data").getValue(Type.BINARY).getContentIdentity());
+        assertFalse(upload.hasProperty("jcr:data"));
         assertFalse(upload.hasProperty("ipfsCid"));
         assertFalse(upload.hasProperty("ipfsGateway"));
         assertEquals(Map.of(BLOB, "100@1000"), entries(member));
@@ -75,7 +77,7 @@ public class BinaryIndexStampTest {
         write(service, "text", null, 200, 2_000L);
         NodeState text = content(member, "text");
         assertFalse(text.hasProperty("jcr:data"));
-        assertFalse(text.hasProperty("oak:binaryStorageMode"));
+        assertFalse(text.hasChildNode(RecordContract.FILE));
         assertEquals(Map.of(BLOB, "100@1000"), entries(member));
     }
 

@@ -17,17 +17,16 @@
 package org.apache.jackrabbit.oak.segment.consensus.service;
 
 import org.agrona.concurrent.AgentTerminationException;
-import org.apache.jackrabbit.oak.api.Blob;
 import org.apache.jackrabbit.oak.api.PropertyState;
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.blob.BlobStoreBlob;
 import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.consensus.federation.NamespaceAuthority;
 import org.apache.jackrabbit.oak.segment.consensus.genesis.CanonicalGenesisContent;
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.segment.consensus.security.ReplicatedSignatureCheck;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
-import org.apache.jackrabbit.oak.segment.http.server.util.JsonParser;
 import org.apache.jackrabbit.oak.spi.blob.BlobStore;
 import org.apache.jackrabbit.oak.spi.state.NodeBuilder;
 import org.apache.jackrabbit.oak.spi.state.NodeState;
@@ -37,9 +36,6 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
 import java.util.function.Supplier;
 
 /**
@@ -64,7 +60,6 @@ import java.util.function.Supplier;
 public class WriteApplicationService {
     
     private static final Logger log = LoggerFactory.getLogger(WriteApplicationService.class);
-    private static final String PROPOSAL_ID_PROPERTY = "oak:proposalId";
     
     private final FileStore fileStore;
     private final Supplier<NodeStore> nodeStoreSupplier;
@@ -157,7 +152,7 @@ public class WriteApplicationService {
                 return acknowledgeDuplicateReplay(proposalId);
             }
             // Federated clusters decide ownership from the committed directory; null means unfederated
-            String namespace = NamespaceAuthority.requireWritable(root, walletAddress, path);
+            NamespaceAuthority.requireWritable(root, walletAddress, path);
             BlobStore blobStore = blobStoreSupplier.get();
             
             // Validate path format
@@ -215,17 +210,19 @@ public class WriteApplicationService {
 
             // Enrich wallet node with metadata
             if (walletNode != null && walletNodeName != null) {
-                enrichWalletNode(walletNode, walletNodeName, namespace != null ? namespace : walletAddress,
-                    !contentNodeExists, appliedAt);
+                enrichWalletNode(walletNode, walletNodeName, !contentNodeExists, appliedAt);
             }
             
             // Set properties
-            setContentProperties(contentNode, walletAddress, contentType, message, signature, path, proposalId, appliedAt);
+            String storedType = contentType != null && !contentType.isEmpty() ? contentType : "page";
+            String storedMessage = message != null ? message : "";
+            RecordContract.stamp(contentNode, storedType, storedMessage, signature, walletAddress,
+                MutationApplySupport.extractOrganizationFromPath(path), proposalId, appliedAt);
+            RecordContract.project(root, storedType, storedMessage, contentNode);
             
             // Handle binary content (ADR 059: validator-hosted storage)
             if (blobId != null && !blobId.isEmpty()) {
-                contentNode.setProperty("oak:binaryStorageMode", "validator");
-                handleBinaryContent(contentNode, blobStore, blobId, mimeType);
+                handleBinaryContent(contentNode, blobStore, blobId, mimeType, appliedAt);
                 // Registers the binary for binary GC, which never releases an entry referenced at or after its mark.
                 ReplicatedBinaryIndex.record(rootBuilder, blobId);
                 ReplicatedBinaryIndex.stamp(rootBuilder, blobId,
@@ -278,7 +275,7 @@ public class WriteApplicationService {
         if (!contentNodeExists || proposalId == null || proposalId.isEmpty()) {
             return false;
         }
-        PropertyState existingProposalId = contentNode.getProperty(PROPOSAL_ID_PROPERTY);
+        PropertyState existingProposalId = contentNode.getProperty(RecordContract.PROPOSAL_ID);
         return existingProposalId != null && proposalId.equals(existingProposalId.getValue(Type.STRING));
     }
 
@@ -304,162 +301,34 @@ public class WriteApplicationService {
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     
     /**
-     * Set content properties on the node.
-     */
-    private void setContentProperties(
-            NodeBuilder contentNode,
-            String walletAddress,
-            String contentType,
-            String message,
-            String signature,
-            String path,
-            @Nullable String proposalId,
-            long appliedAt) {
-        
-        contentNode.setProperty("jcr:primaryType", WalletPathUtil.RECORD_TYPE, Type.NAME);
-        contentNode.setProperty("contentType", contentType != null ? contentType : "page");
-        contentNode.setProperty("message", message != null ? message : "");
-        contentNode.setProperty("timestamp", appliedAt);
-        contentNode.setProperty("wallet", walletAddress);
-        contentNode.setProperty("signature", signature);
-        contentNode.setProperty("source", "aeron-replicated");
-        if (proposalId != null && !proposalId.isEmpty()) {
-            contentNode.setProperty(PROPOSAL_ID_PROPERTY, proposalId);
-        }
-
-        // ADR 059: Canonical JSON→JCR mapping (best-effort normalization)
-        normalizeCanonicalPayload(contentNode, message);
-        
-        // ADR 037: Extract and store organization from path
-        String extractedOrg = MutationApplySupport.extractOrganizationFromPath(path);
-        if (extractedOrg != null && !extractedOrg.isEmpty()) {
-            contentNode.setProperty("organization", extractedOrg);
-            log.debug("🏢 Stored organization property: {}", extractedOrg);
-        }
-    }
-
-    private void normalizeCanonicalPayload(NodeBuilder contentNode, String message) {
-        if (message == null) {
-            return;
-        }
-        String trimmed = message.trim();
-        if (!(trimmed.startsWith("{") && trimmed.endsWith("}"))) {
-            return;
-        }
-        Map<String, Object> fields;
-        try {
-            fields = JsonParser.parseObject(trimmed);
-        } catch (IllegalArgumentException e) {
-            log.debug("Message is not a JSON object; skipping canonical mapping");
-            return;
-        }
-
-        Object title = fields.get("title");
-        if (title instanceof String) {
-            contentNode.setProperty("oak:title", (String) title);
-        }
-
-        Object body = fields.get("body");
-        if (body instanceof String) {
-            contentNode.setProperty("oak:body", (String) body);
-        }
-
-        Object tags = fields.get("tags");
-        if (tags instanceof List) {
-            List<String> values = new ArrayList<>();
-            for (Object tag : (List<?>) tags) {
-                if (tag instanceof String) {
-                    values.add((String) tag);
-                }
-            }
-            if (!values.isEmpty() || ((List<?>) tags).isEmpty()) {
-                contentNode.setProperty("oak:tags", values, Type.STRINGS);
-            }
-        }
-
-        Object meta = fields.get("meta");
-        if (meta instanceof Map) {
-            contentNode.setProperty("oak:metaJson", JsonParser.toJson(meta));
-        }
-
-        Object payload = fields.get("payload");
-        if (payload instanceof Map) {
-            contentNode.setProperty("oak:payloadJson", JsonParser.toJson(payload));
-        }
-    }
-    
-    /**
-     * Handle binary content with BlobStore.
+     * Puts the binary in the record's {@code file} child.
      *
      * <p>A missing BlobStore is node-local wiring, not a property of the replicated entry: writing anything else
      * would make this member's state differ from the others, so the apply fails and the member stops.
      */
-    private void handleBinaryContent(
-            NodeBuilder contentNode,
-            BlobStore blobStore,
-            String blobId,
-            String mimeType) {
-        
+    private void handleBinaryContent(NodeBuilder contentNode, BlobStore blobStore, String blobId, String mimeType,
+                                     long appliedAt) {
         if (blobStore == null) {
             throw new IllegalStateException("BlobStore unavailable on this member: cannot apply replicated binary "
                 + "write for blobId " + blobId + " (node-local failure; stopping instead of diverging)");
         }
-        
-        // Create proper Blob object from blob ID
-        Blob blob = new BlobStoreBlob(blobStore, blobId);
-        
-        // Set as proper BINARY type property
-        contentNode.setProperty("jcr:data", blob, Type.BINARY);
-        
-        if (mimeType != null && !mimeType.isEmpty()) {
-            contentNode.setProperty("jcr:mimeType", mimeType);
-        }
-        
-        // Store raw blob ID
-        contentNode.setProperty("jcr:blobId", blobId);
-        log.info("✅ Binary stored: jcr:blobId={}", blobId);
+        RecordContract.file(contentNode, new BlobStoreBlob(blobStore, blobId), mimeType, appliedAt);
+        log.info("✅ Binary stored: blobId={}", blobId);
     }
-    
-    /**
-     * Enrich wallet node with metadata.
-     */
-    private void enrichWalletNode(NodeBuilder walletNode,
-                                  String walletNodeName,
-                                  String walletAddress,
-                                  boolean newContentNode,
-                                  long appliedAt) {
-        boolean isNewWallet = !walletNode.hasProperty("wallet");
-        
-        if (isNewWallet) {
-            log.info("🆕 Creating new wallet node with metadata: {}", walletNodeName);
-            
-            walletNode.setProperty("wallet", walletAddress);
-            walletNode.setProperty("walletCreated", appliedAt);
-            walletNode.setProperty("nodeType", "wallet-root");
-            walletNode.setProperty("description", "Wallet-scoped content root for " + walletAddress);
-            
-            // First write creates the wallet node and its initial content entry.
-            walletNode.setProperty("contentCount", 1L);
-            walletNode.setProperty("totalWrites", 1L);
-            walletNode.setProperty("lastWrite", appliedAt);
-            
-            log.debug("✅ Wallet node metadata initialized: {}", walletAddress);
-        } else {
-            // Update existing wallet node
-            PropertyState contentCountProp = walletNode.getProperty("contentCount");
-            PropertyState totalWritesProp = walletNode.getProperty("totalWrites");
-            
-            long contentCount = contentCountProp != null ? contentCountProp.getValue(Type.LONG) : 0L;
-            long totalWrites = totalWritesProp != null ? totalWritesProp.getValue(Type.LONG) : 0L;
-            long nextContentCount = contentCount + (newContentNode ? 1L : 0L);
-            
-            walletNode.setProperty("contentCount", nextContentCount);
-            walletNode.setProperty("totalWrites", totalWrites + 1);
-            walletNode.setProperty("lastWrite", appliedAt);
-            
-            log.debug("📊 Wallet node updated: {} (contentCount: {}, totalWrites: {})", 
-                walletAddress, nextContentCount, totalWrites + 1);
+
+    /** Dates the wallet root on its first write and counts its records and writes. */
+    private void enrichWalletNode(NodeBuilder walletNode, String walletNodeName, boolean newContentNode, long appliedAt) {
+        String applied = RecordContract.date(appliedAt);
+        if (!walletNode.hasProperty("jcr:created")) {
+            log.info("🆕 Creating new wallet node: {}", walletNodeName);
+            walletNode.setProperty("jcr:created", applied, Type.DATE);
         }
+        PropertyState contentCount = walletNode.getProperty(RecordContract.CONTENT_COUNT);
+        PropertyState totalWrites = walletNode.getProperty(RecordContract.TOTAL_WRITES);
+        walletNode.setProperty(RecordContract.CONTENT_COUNT,
+            (contentCount != null ? contentCount.getValue(Type.LONG) : 0L) + (newContentNode ? 1L : 0L));
+        walletNode.setProperty(RecordContract.TOTAL_WRITES, (totalWrites != null ? totalWrites.getValue(Type.LONG) : 0L) + 1L);
+        walletNode.setProperty("jcr:lastModified", applied, Type.DATE);
     }
     
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

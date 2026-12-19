@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueuedProposal;
@@ -64,8 +65,8 @@ public class ReplayIdempotencyTest {
 
         assertEquals("nothing re-applied", 0, restarted.applies.size());
         assertFalse(node(store, BASE + "a").exists());
-        assertEquals(1L, walletLong(store, "totalWrites"));
-        assertEquals(1_000L, walletLong(store, "lastWrite"));
+        assertEquals(1L, walletLong(store, RecordContract.TOTAL_WRITES));
+        assertEquals(Long.valueOf(1_000L), RecordContract.millis(node(store, WALLET_PATH), "jcr:lastModified"));
         assertEquals(afterFirstRun, store.getRoot());
     }
 
@@ -80,7 +81,7 @@ public class ReplayIdempotencyTest {
         restarted.apply(log);
 
         assertEquals(0, restarted.applies.size());
-        assertEquals(1L, walletLong(store, "totalWrites"));
+        assertEquals(1L, walletLong(store, RecordContract.TOTAL_WRITES));
     }
 
     @Test
@@ -102,7 +103,7 @@ public class ReplayIdempotencyTest {
 
         assertEquals(Arrays.asList(BASE + "b2"), restarted.applies);
         assertTrue(node(store, BASE + "b2").exists());
-        assertEquals(4L, walletLong(store, "totalWrites"));
+        assertEquals(4L, walletLong(store, RecordContract.TOTAL_WRITES));
         assertEquals(new AppliedLogPosition(300, 2, TERM), AppliedLogPosition.read(store.getRoot()));
     }
 
@@ -138,7 +139,7 @@ public class ReplayIdempotencyTest {
         restarted.apply(Arrays.asList(first, second));
 
         assertEquals(Arrays.asList(BASE + "b"), restarted.applies);
-        assertEquals(2L, walletLong(store, "totalWrites"));
+        assertEquals(2L, walletLong(store, RecordContract.TOTAL_WRITES));
     }
 
     static QueuedProposal batchItem(String proposalId, String path) {

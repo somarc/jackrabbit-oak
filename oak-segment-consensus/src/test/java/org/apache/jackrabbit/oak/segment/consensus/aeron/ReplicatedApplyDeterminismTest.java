@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
+import org.apache.jackrabbit.oak.segment.consensus.genesis.RecordContract;
 import org.apache.jackrabbit.oak.api.Type;
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueuedProposal;
@@ -57,11 +58,11 @@ public class ReplicatedApplyDeterminismTest {
         assertEquals(nodeA.getRoot(), nodeB.getRoot());
 
         NodeState wallet = nodeAt(nodeA, "/oak-chain/12/34/56/" + WALLET);
-        assertEquals(T1, (long) wallet.getProperty("walletCreated").getValue(Type.LONG));
-        assertEquals(T3, (long) wallet.getProperty("lastWrite").getValue(Type.LONG));
-        assertEquals(T1, (long) nodeAt(nodeA, BASE + "doc-1").getProperty("timestamp").getValue(Type.LONG));
-        assertEquals(T3, (long) nodeAt(nodeA, BASE + "doc-2").getProperty("timestamp").getValue(Type.LONG));
-        assertEquals(T3, (long) nodeAt(nodeA, BASE + "doc-3").getProperty("timestamp").getValue(Type.LONG));
+        assertEquals(Long.valueOf(T1), RecordContract.millis(wallet, "jcr:created"));
+        assertEquals(Long.valueOf(T3), RecordContract.millis(wallet, "jcr:lastModified"));
+        assertEquals(Long.valueOf(T1), RecordContract.millis(nodeAt(nodeA, BASE + "doc-1"), "jcr:created"));
+        assertEquals(Long.valueOf(T3), RecordContract.millis(nodeAt(nodeA, BASE + "doc-2"), "jcr:created"));
+        assertEquals(Long.valueOf(T3), RecordContract.millis(nodeAt(nodeA, BASE + "doc-3"), "jcr:created"));
         assertTrue(nodeAt(nodeA, BASE + "doc-1").exists());
     }
 

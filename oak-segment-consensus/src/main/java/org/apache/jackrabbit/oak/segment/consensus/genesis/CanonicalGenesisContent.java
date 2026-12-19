@@ -36,7 +36,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Canonical authoring surface for OakChain genesis content.
+ * Canonical authoring surface for Oak Chain genesis content.
  *
  * <p>This class is the single source of truth for:
  * <ul>
@@ -52,8 +52,12 @@ public final class CanonicalGenesisContent {
 
     private static final String GENESIS_IMAGE_RESOURCE = "genesis-assets/do-it-live.jpeg";
     private static final String GENESIS_MESSAGE = "DO IT LIVE!";
-    private static final String CHAIN_ID = "oak-blockchain-aem";
-    private static final String VERSION = "2.3.0";
+    private static final String NETWORK_NAME = "oak-blockchain-aem";
+    private static final String VERSION = "2.4.0";
+    private static final String AUTH_HEADER = "-H \"Authorization: Bearer $OAK_TOKEN\" ";
+    private static final List<String> SECTIONS = List.of("protocol", "content-contract", "shapes", "architecture", "api",
+        "getting-started", "examples", "economics", "guarantees", "troubleshooting", "thesis", "bold-bets", "non-goals",
+        "operator-oath", "about", "binaries", "do-it-live.jpeg");
     private static final String IMAGE_SHA256 = "ed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442";
     private static final String GENESIS_WALLET_PATH = WalletPathUtil.getShardRoot(GENESIS_ADDRESS);
     private static final String CANONICAL_GENESIS_PATH = WalletPathUtil.getContentPath(GENESIS_ADDRESS) + "/genesis";
@@ -124,7 +128,7 @@ public final class CanonicalGenesisContent {
             throw new IllegalStateException("Canonical genesis is missing at " + CANONICAL_GENESIS_PATH);
         }
         verifyString(genesis, "message", GENESIS_MESSAGE);
-        verifyString(genesis, "chainId", CHAIN_ID);
+        verifyString(genesis, "networkName", NETWORK_NAME);
         if (!genesis.getChildNode("content-contract").exists()) {
             throw new IllegalStateException("Canonical genesis is missing content-contract guidance");
         }
@@ -200,15 +204,14 @@ public final class CanonicalGenesisContent {
 
         NodeBuilder genesisWallet = level3.child(GENESIS_ADDRESS);
         genesisWallet.setProperty("jcr:primaryType", WalletPathUtil.CONTAINER_TYPE, Type.NAME);
-        genesisWallet.setProperty("wallet", GENESIS_ADDRESS);
+        genesisWallet.setProperty("jcr:title", "Genesis wallet");
+        genesisWallet.setProperty("jcr:description", "Canonical bootstrap knowledge capsule for the Oak Chain fabric");
+        genesisWallet.setProperty("jcr:created", genesisDate, Type.DATE);
+        genesisWallet.setProperty("jcr:lastModified", genesisDate, Type.DATE);
+        genesisWallet.setProperty(RecordContract.CONTENT_COUNT, 1L);
+        genesisWallet.setProperty(RecordContract.TOTAL_WRITES, 1L);
         genesisWallet.setProperty("role", "genesis");
-        genesisWallet.setProperty("walletCreated", normalizedTimestamp);
-        genesisWallet.setProperty("nodeType", "wallet-root");
-        genesisWallet.setProperty("description", "Genesis wallet - canonical bootstrap knowledge capsule for the OakChain fabric");
-        genesisWallet.setProperty("contentCount", 1L);
-        genesisWallet.setProperty("totalWrites", 1L);
-        genesisWallet.setProperty("lastWrite", normalizedTimestamp);
-        genesisWallet.setProperty("owner", "OakChain Network");
+        genesisWallet.setProperty("owner", "Oak Chain Network");
         genesisWallet.setProperty("verified", true);
 
         NodeBuilder content = genesisWallet.child("content");
@@ -223,13 +226,13 @@ public final class CanonicalGenesisContent {
                 + "a verified durable quorum. Genesis is reserved, versioned, and verified; failures must remain explicit rather "
                 + "than being reported as success.");
         genesis.setProperty("message", GENESIS_MESSAGE);
-        genesis.setProperty("tagline", "Billions of enterprise content rides these rails. We're making it decentralized.");
+        genesis.setProperty("tagline", "Billions of dollars of enterprise content ride these rails. We're making them decentralized.");
         genesis.setProperty("ethos", "Trust the data, not the operator. Determinism first. Availability without ambiguity.");
         genesis.setProperty("northStar", "Make content verifiable, portable, and durable at global enterprise scale.");
         genesis.setProperty("version", VERSION);
         genesis.setProperty("integrityFormat", GenesisDigest.FORMAT);
         genesis.setProperty("integrityAlgorithm", "SHA-256");
-        genesis.setProperty("chainId", CHAIN_ID);
+        genesis.setProperty("networkName", NETWORK_NAME);
         genesis.setProperty("consensusModel", "aeron-raft");
         genesis.setProperty("genesisTimestamp", normalizedTimestamp);
         genesis.setProperty("genesisDate", genesisDate);
@@ -240,12 +243,15 @@ public final class CanonicalGenesisContent {
         genesis.setProperty("contentShapePolicy", "Records below /content follow the shapes published at " + SHAPES_PATH
             + ". Pages stay at the edge and cite records.");
         genesis.setProperty("startHere", "Read protocol, content-contract, shapes, architecture, api, and getting-started before writing clients.");
+        genesis.setProperty("sections", SECTIONS, Type.STRINGS);
+        genesis.setProperty("readingConvention", "Child order is not stored: read the sections in the order of sections. "
+            + "Numbered keys such as step-1 and item-1 are sequences, ordered by name. Every section carries jcr:title.");
         genesis.setProperty("governedSurface", "/v1/index");
 
         populateProtocol(genesis, normalizedTimestamp, genesisDate, genesisValidator, genesisHost);
         populateContentContract(genesis);
         populateShapes(genesis);
-        populateGettingStarted(genesis, genesisHost);
+        populateGettingStarted(genesis);
         populateApi(genesis);
         populateExamples(genesis);
         populateArchitecture(genesis);
@@ -256,6 +262,7 @@ public final class CanonicalGenesisContent {
         populateGenesisImage(genesis, genesisDate, image);
 
         NodeBuilder binaries = node(genesis, "binaries");
+        binaries.setProperty("jcr:title", "Binaries");
         binaries.setProperty("genesisImageSha256", IMAGE_SHA256);
         binaries.setProperty("description", "Binary identity is its content hash; the cluster's blob store (one shared "
             + "directory, Amazon S3, Cloudflare R2 or Azure Blob) holds the bytes.");
@@ -264,16 +271,26 @@ public final class CanonicalGenesisContent {
 
     private void populateProtocol(NodeBuilder genesis, long timestamp, String genesisDate, String genesisValidator, String genesisHost) {
         NodeBuilder protocol = node(genesis, "protocol");
+        protocol.setProperty("jcr:title", "Protocol");
         protocol.setProperty("message", GENESIS_MESSAGE);
         protocol.setProperty("version", VERSION);
-        protocol.setProperty("chainId", CHAIN_ID);
+        protocol.setProperty("networkName", NETWORK_NAME);
+        protocol.setProperty("networkNameRole", "networkName names this network's lineage. It is not an EVM chainId: "
+            + "the settlement chain is cluster configuration, published at /v1/blockchain/config.");
         protocol.setProperty("consensusModel", "aeron-raft");
         protocol.setProperty("genesisTimestamp", timestamp);
         protocol.setProperty("genesisDate", genesisDate);
         protocol.setProperty("genesisValidator", genesisValidator);
         protocol.setProperty("genesisHost", genesisHost);
         protocol.setProperty("canonicalGenesisPath", CANONICAL_GENESIS_PATH);
-        protocol.setProperty("sourceOfTruth", "This node and /v1/index are the canonical bootstrap references for OakChain.");
+        protocol.setProperty("sourceOfTruth", "This node and /v1/index are the canonical bootstrap references for Oak Chain.");
+        protocol.setProperty("signingDomain", "integrityDigest is the salt of the EIP-712 domain (name \"Oak Chain\", version 1) "
+            + "that every write and delete envelope is signed under. A new genesis is a new signing domain; signatures never "
+            + "carry across networks.");
+        protocol.setProperty("access",
+            "Every route except /health and /health/local requires the cluster's API token in the Authorization header.");
+        protocol.setProperty("storageContract", "A store is applied under the genesis version that sealed it. A change to "
+            + "how writes are stored ships as a new genesis version, so every member and every replay stores the same records.");
         protocol.setProperty("description",
             "Genesis is a code-authored briefing for the network fabric. Update the authoring code, not live instances.");
     }
@@ -305,7 +322,8 @@ public final class CanonicalGenesisContent {
                 + "Pages, layout, and drafts stay at the edge; pages cite records.");
         shapes.setProperty("pathPattern", "/oak-chain/{L1}/{L2}/{L3}/{wallet}[/{organization}]/content/{collection}/{name}");
         shapes.setProperty("nodeTypes", "Every node above {name} is " + WalletPathUtil.CONTAINER_TYPE
-            + " (unordered, so wide collections stay cheap); the record at {name} is " + WalletPathUtil.RECORD_TYPE + ".");
+            + " (unordered, so wide collections stay cheap); the record at {name} is " + WalletPathUtil.RECORD_TYPE
+            + "; its bytes, if any, are its nt:file child file.");
         shapes.setProperty("fieldTypes", "String, String[], Long, Boolean, Date (ISO-8601, UTC)");
         shapes.setProperty("howToRead",
             "Every shape lists its fields and carries an example that is itself a well-formed record. The example is the specification.");
@@ -333,18 +351,22 @@ public final class CanonicalGenesisContent {
         today.setProperty("jcr:description",
             "The shapes bind clients and readers now. These are the places where the validator has not caught up.");
         today.setProperty("write",
-            "Every write creates one flat node named {contentType}-{millis}-{proposalId prefix} directly under content. "
-                + "Collections and client-chosen names are not accepted yet.");
+            "Every write creates one record named {contentType}-{millis}-{proposalId prefix} in its shape's collection, or in a "
+                + "collection named after its contentType; an envelope write takes millis from its signed createdAt. "
+                + "Client-chosen names are not accepted yet.");
         today.setProperty("fields",
-            "Send fields in message as JSON {\"title\": ..., \"payload\": {...}}. The title is stored as oak:title and the payload "
-                + "as the JSON string oak:payloadJson, not as typed properties.");
+            "Send fields in message as JSON {\"title\": ..., \"payload\": {...}}. The title becomes jcr:title and each payload "
+                + "field a typed property; the signed message stays verbatim as oak:message.");
         today.setProperty("signature",
-            "The write signature covers message only: it covers the fields but not contentType or organization. "
-                + "A shaped write must be signed over wallet, path, contentType, and fields.");
-        today.setProperty("validation", "contentType and fields are not validated. Clients validate before writing; readers validate before trusting.");
+            "An envelope write (envelopeVersion=1, required on chain-backed clusters) is signed over wallet, namespace, "
+                + "organization, contentType, the message hash, the binary's SHA-256, size and MIME type, createdAt, deadline, "
+                + "and salt; the node name follows from signed fields. Only a legacy mock-mode write signs the message alone.");
+        today.setProperty("validation", "contentType is format-checked ([a-zA-Z0-9_-]{1,64}). Field names and the types of "
+            + "declared fields are enforced; required fields and allowedValues are not. Clients validate before writing; "
+            + "readers validate before trusting.");
         today.setProperty("reads",
-            "There is no content query, and /v1/wallets/content omits organization content. Follow /v1/events/stream?organizations=... "
-                + "and build indexes outside the validator.");
+            "There is no content query. /v1/wallets/content lists the records in a wallet's collections, organizations "
+                + "included; follow /v1/events/stream?organizations=... and build indexes outside the validator.");
     }
 
     private static void populateRecordContract(NodeBuilder shapes) {
@@ -359,13 +381,23 @@ public final class CanonicalGenesisContent {
         record.setProperty("references", "A reference is an absolute record path. Pin a version by also storing the oak:proposalId that wrote it.");
         record.setProperty("crossWallet", "Records may reference any wallet. Writes never leave the writer's own namespace.");
         record.setProperty("binaries", "Bytes are identified by SHA-256. Storage locations and gateway URLs are not identity.");
+        record.setProperty("storage", "A record is " + WalletPathUtil.RECORD_TYPE + ". The validator stamps contentType, "
+            + "jcr:created and jcr:lastModified (log time, DATE), jcr:createdBy and jcr:lastModifiedBy (the signer), oak:message "
+            + "and oak:signature (verbatim), oak:proposalId, and oak:organization when there is one. The message title becomes "
+            + "jcr:title. Each payload field becomes a property: a field the shape declares takes its declared type (Date as "
+            + "DATE), any other field its JSON type, and a nested object a child node. Field names match "
+            + "^[A-Za-z][A-Za-z0-9_-]{0,63}$. Bytes go in the child file, an nt:file whose jcr:content (oak:Resource) holds "
+            + "jcr:data and jcr:mimeType.");
         record.setProperty("deletion",
             "Delete is hard removal and erases the trail. Reserve it for content that must not exist; withdraw everything else.");
         record.setProperty("reservedNames",
-            List.of("wallet", "organization", "signature", "timestamp", "source", "message", "oak:proposalId"), Type.STRINGS);
+            List.of("file", "jcr:created", "jcr:createdBy", "jcr:lastModified", "jcr:lastModifiedBy",
+                RecordContract.MESSAGE, RecordContract.SIGNATURE, RecordContract.ORGANIZATION, RecordContract.PROPOSAL_ID),
+            Type.STRINGS);
         record.setProperty("reservedPrefixes", List.of("oak:", "jcr:"), Type.STRINGS);
         record.setProperty("reservedNote",
-            "The validator stamps the reserved names on every write. Shape fields never reuse them or the reserved prefixes, except jcr:title.");
+            "The validator stamps the reserved names on every write; file holds the bytes. Shape fields never reuse them or "
+                + "the reserved prefixes, except jcr:title, which comes from the message title.");
 
         NodeBuilder fields = node(record, "fields");
         field(fields, "contentType", "String", true, "The shape name, sent as the write's contentType.",
@@ -431,8 +463,8 @@ public final class CanonicalGenesisContent {
                 + "where, and until when.",
             EXAMPLE_ASSET_PATH);
         asset.setProperty("bytes",
-            "A write carries the bytes as its validator-hosted payload. The validator stores them and stamps jcr:data, jcr:mimeType, "
-                + "and jcr:blobId; sha256 must match.");
+            "A write carries the bytes as its validator-hosted payload. The validator stores them in the record's file child "
+                + "(nt:file; jcr:content holds jcr:data and jcr:mimeType); sha256 must match.");
 
         NodeBuilder fields = node(asset, "fields");
         field(fields, "sha256", "String", true, "SHA-256 of the bytes, lowercase hex.");
@@ -520,28 +552,30 @@ public final class CanonicalGenesisContent {
         return child;
     }
 
-    private void populateGettingStarted(NodeBuilder genesis, String genesisHost) {
+    private void populateGettingStarted(NodeBuilder genesis) {
         NodeBuilder gettingStarted = node(genesis, "getting-started");
-        gettingStarted.setProperty("jcr:title", "Getting Started with OakChain");
+        gettingStarted.setProperty("jcr:title", "Getting Started with Oak Chain");
         gettingStarted.setProperty("jcr:description",
-            "The shortest path to understanding the fabric, joining a cluster, and reading canonical chain state.");
+            "The shortest path to understanding the fabric, writing to it, and reading canonical chain state.");
 
         NodeBuilder prereqs = node(gettingStarted, "1-prerequisites");
-        prereqs.setProperty("title", "Prerequisites");
+        prereqs.setProperty("jcr:title", "Prerequisites");
         prereqs.setProperty("item-1", "A validator URL");
-        prereqs.setProperty("item-2", "curl, jq, or another HTTP client");
-        prereqs.setProperty("item-3", "An Ethereum wallet for write/payment flows");
-        prereqs.setProperty("item-4", "The discipline to trust the live contract surface, not stale examples");
+        prereqs.setProperty("item-2", "The cluster's API token, exported here as OAK_TOKEN");
+        prereqs.setProperty("item-3", "curl, jq, or another HTTP client");
+        prereqs.setProperty("item-4", "An Ethereum wallet for signing and payment");
+        prereqs.setProperty("item-5", "The discipline to trust the live contract surface, not stale examples");
 
         NodeBuilder discover = node(gettingStarted, "2-discover-surface");
-        discover.setProperty("title", "Discover the Live Surface");
+        discover.setProperty("jcr:title", "Discover the Live Surface");
         discover.setProperty("curl-health", "curl http://VALIDATOR:8090/health");
-        discover.setProperty("curl-manifest", "curl http://VALIDATOR:8090/v1/index | jq .");
-        discover.setProperty("curl-consensus", "curl http://VALIDATOR:8090/v1/consensus/status | jq .");
-        discover.setProperty("note", "Use /v1/index as route truth. Local HTML routes are diagnostic veneers.");
+        discover.setProperty("curl-manifest", "curl " + AUTH_HEADER + "http://VALIDATOR:8090/v1/index | jq .");
+        discover.setProperty("curl-consensus", "curl " + AUTH_HEADER + "http://VALIDATOR:8090/v1/consensus/status | jq .");
+        discover.setProperty("note", "Use /v1/index as route truth. Every route except /health and /health/local needs the token. "
+            + "Local HTML routes are diagnostic veneers.");
 
         NodeBuilder browseGenesis = node(gettingStarted, "3-browse-genesis");
-        browseGenesis.setProperty("title", "Open the Canonical Genesis Node");
+        browseGenesis.setProperty("jcr:title", "Open the Canonical Genesis Node");
         browseGenesis.setProperty("step-1", "GET /v1/explorer/content/nav and pick a clusterId.");
         browseGenesis.setProperty("step-2", "Use the selected clusterId with the node endpoint.");
         browseGenesis.setProperty("step-3",
@@ -550,84 +584,102 @@ public final class CanonicalGenesisContent {
             "GET /v1/explorer/content/clusters/{clusterId}/provenance?path=" + CANONICAL_GENESIS_PATH);
         browseGenesis.setProperty("note", "CRX/OC should open here by default; future CLI bootstrap should read this same node.");
 
-        NodeBuilder joinCluster = node(gettingStarted, "4-join-cluster");
-        joinCluster.setProperty("title", "Join the Cluster");
-        joinCluster.setProperty("env-1", "BOOTSTRAP_PRIMARY_HOST=" + genesisHost);
-        joinCluster.setProperty("env-2", "BOOTSTRAP_PRIMARY_PORT=8091");
-        joinCluster.setProperty("env-3", "CONSENSUS_ENABLED=true");
-        joinCluster.setProperty("env-4", "CONSENSUS_MODE=aeron");
-        joinCluster.setProperty("env-5", "CONSENSUS_SELF_URL=http://your-validator:8090");
-        joinCluster.setProperty("env-6", "AERON_CLUSTER_NODE_ID=<unique-id>");
-        joinCluster.setProperty("note", "A joining validator should sync the same genesis and then follow Aeron cluster authority.");
+        NodeBuilder membership = node(gettingStarted, "4-membership");
+        membership.setProperty("jcr:title", "Cluster Membership");
+        membership.setProperty("fixed", "Membership is fixed when the cluster is created: every member is configured with the "
+            + "same HTTP member set, and genesis records the first URL of that set as genesisValidator.");
+        membership.setProperty("replacement", "A replacement member restores a snapshot of a healthy member. A member whose "
+            + "configured set differs from the committed one stops instead of serving.");
+        membership.setProperty("configuration", "Validators are configured through OSGi configuration files; GET /v1/config "
+            + "shows the effective values.");
+        membership.setProperty("note", "Every member reproduces this genesis and then follows Aeron cluster authority.");
 
         NodeBuilder writeFlow = node(gettingStarted, "5-write-flow");
-        writeFlow.setProperty("title", "Submit a Write");
-        writeFlow.setProperty("step-1", "Obtain a chain-backed proposalId from the authorize/payment contract flow.");
-        writeFlow.setProperty("step-2",
-            "POST walletAddress, signature, message, contentType, and proposalId to /v1/propose-write.");
-        writeFlow.setProperty("step-3", "202 means accepted, not committed. Poll /v1/ops/operations/{proposalId} until state=COMMITTED.");
-        writeFlow.setProperty("step-4", "Inspect queue and adaptive release state via /v1/proposals/queue/stats and /v1/proposals/release-flow.");
+        writeFlow.setProperty("jcr:title", "Submit a Write");
+        writeFlow.setProperty("step-1", "Register the wallet once: POST /v1/register-client with walletAddress.");
+        writeFlow.setProperty("step-2", "Read envelopeDomain and the payment terms from GET /v1/blockchain/config.");
+        writeFlow.setProperty("step-3", "Sign an EIP-712 envelope (envelopeVersion=1) over the write; its digest is the proposalId.");
+        writeFlow.setProperty("step-4", "Pay as the cluster's terms require, then POST the envelope fields, signature, and message "
+            + "to /v1/propose-write.");
+        writeFlow.setProperty("step-5", "202 means accepted, not committed. Poll /v1/ops/operations/{proposalId} until state=COMMITTED.");
+        writeFlow.setProperty("step-6", "Inspect queue and adaptive release state via /v1/proposals/queue/stats and /v1/proposals/release-flow.");
         writeFlow.setProperty("note", "The validator allocates the resulting storage path under your wallet namespace.");
         writeFlow.setProperty("shape", "Set contentType to a shape from " + SHAPES_PATH + " and send its fields as shapes/today describes.");
 
         NodeBuilder readWallet = node(gettingStarted, "6-read-wallet");
-        readWallet.setProperty("title", "Read Wallet-Centric State");
-        readWallet.setProperty("curl-wallet-stats",
-            "curl --get http://VALIDATOR:8090/v1/wallets/stats --data-urlencode 'wallet=0xYOUR_WALLET' | jq .");
+        readWallet.setProperty("jcr:title", "Read Wallet-Centric State");
+        readWallet.setProperty("curl-wallet-summary",
+            "curl " + AUTH_HEADER + "http://VALIDATOR:8090/v1/explorer/wallets/0xYOUR_WALLET | jq .");
         readWallet.setProperty("curl-wallet-content",
-            "curl --get http://VALIDATOR:8090/v1/wallets/content --data-urlencode 'wallet=0xYOUR_WALLET' | jq .");
+            "curl --get " + AUTH_HEADER + "http://VALIDATOR:8090/v1/wallets/content --data-urlencode 'wallet=0xYOUR_WALLET' | jq .");
         readWallet.setProperty("note", "Use the explorer content contract for tree/node/provenance and wallet queries for wallet-centric listings.");
     }
 
     private void populateApi(NodeBuilder genesis) {
         NodeBuilder api = node(genesis, "api");
         api.setProperty("jcr:title", "API Reference");
-        api.setProperty("jcr:description", "Live validator contracts that matter for bootstrap, operations, and content.");
+        api.setProperty("jcr:description", "Live validator contracts that matter for bootstrap, operations, and content. "
+            + "Each entry reads METHOD /path: purpose; /v1/index lists every route.");
         api.setProperty("baseUrl", "http://VALIDATOR:8090");
         api.setProperty("manifest", "/v1/index");
+        api.setProperty("access", "Only /health and /health/local are public; send the cluster's API token to every other route.");
 
         NodeBuilder discovery = node(api, "discovery");
-        discovery.setProperty("GET_health", "Shallow health");
-        discovery.setProperty("GET_health_deep", "Deep dependency health");
-        discovery.setProperty("GET_v1_index", "Live validator surface manifest");
-        discovery.setProperty("GET_v1_head", "Head status");
+        discovery.setProperty("GET_health", "GET /health: Liveness, quorum, and the latest head");
+        discovery.setProperty("GET_health_local", "GET /health/local: This member's own liveness");
+        discovery.setProperty("GET_v1_index", "GET /v1/index: Live validator surface manifest");
+        discovery.setProperty("GET_v1_blockchain_config", "GET /v1/blockchain/config: Payment mode, prices, and the envelope signing domain");
+
+        NodeBuilder clients = node(api, "clients");
+        clients.setProperty("POST_v1_register_client", "POST /v1/register-client: Register a wallet before its first write");
 
         NodeBuilder consensus = node(api, "consensus");
-        consensus.setProperty("GET_v1_consensus_status", "Consensus status and cluster health");
-        consensus.setProperty("GET_v1_consensus_leader", "Canonical leader resolution");
-        consensus.setProperty("POST_v1_propose_write", "Submit signed write proposal");
-        consensus.setProperty("POST_v1_propose_delete", "Submit signed delete proposal");
-        consensus.setProperty("GET_v1_proposals_id_status", "Proposal status by id");
-        consensus.setProperty("GET_v1_ops_operations_id", "Operation outcome: only COMMITTED includes the durability acknowledgement.");
-        consensus.setProperty("GET_v1_proposals_queue_stats", "Queue, backpressure, and finality counters");
-        consensus.setProperty("GET_v1_proposals_release_flow", "Adaptive verified-release state");
+        consensus.setProperty("GET_v1_consensus_status", "GET /v1/consensus/status: Consensus status and cluster health");
+        consensus.setProperty("GET_v1_consensus_leader", "GET /v1/consensus/leader: Canonical leader resolution");
+        consensus.setProperty("POST_v1_propose_write", "POST /v1/propose-write: Submit a signed write proposal");
+        consensus.setProperty("POST_v1_propose_delete", "POST /v1/propose-delete: Submit a signed delete proposal");
+        consensus.setProperty("GET_v1_proposals_id_status", "GET /v1/proposals/{proposalId}/status: Proposal status by id");
+        consensus.setProperty("GET_v1_ops_operations_id",
+            "GET /v1/ops/operations/{proposalId}: Operation outcome; only COMMITTED includes the durability acknowledgement");
+        consensus.setProperty("GET_v1_proposals_queue_stats", "GET /v1/proposals/queue/stats: Queue, backpressure, and finality counters");
+        consensus.setProperty("GET_v1_proposals_release_flow", "GET /v1/proposals/release-flow: Adaptive verified-release state");
+        consensus.setProperty("GET_v1_events_stream", "GET /v1/events/stream: Server-sent content events, filterable by wallets, "
+            + "organizations, types, and path");
 
         NodeBuilder explorer = node(api, "explorer");
-        explorer.setProperty("GET_v1_explorer_summary", "Explorer summary contract");
-        explorer.setProperty("GET_v1_explorer_content_nav", "Cluster-aware content navigation");
-        explorer.setProperty("GET_v1_explorer_content_tree", "Cluster-scoped content tree browse");
-        explorer.setProperty("GET_v1_explorer_content_node", "Cluster-scoped node detail");
-        explorer.setProperty("GET_v1_explorer_content_provenance", "Cluster-scoped provenance and authority facts");
+        explorer.setProperty("GET_v1_explorer_summary", "GET /v1/explorer/summary: Explorer summary contract");
+        explorer.setProperty("GET_v1_explorer_wallets_address", "GET /v1/explorer/wallets/{address}: Wallet summary and counts");
+        explorer.setProperty("GET_v1_explorer_content_nav", "GET /v1/explorer/content/nav: Cluster-aware content navigation");
+        explorer.setProperty("GET_v1_explorer_content_tree",
+            "GET /v1/explorer/content/clusters/{clusterId}/tree: Cluster-scoped content tree browse");
+        explorer.setProperty("GET_v1_explorer_content_node",
+            "GET /v1/explorer/content/clusters/{clusterId}/node: Cluster-scoped node detail");
+        explorer.setProperty("GET_v1_explorer_content_provenance",
+            "GET /v1/explorer/content/clusters/{clusterId}/provenance: Cluster-scoped provenance and authority facts");
 
         NodeBuilder wallets = node(api, "wallets");
-        wallets.setProperty("GET_v1_wallets_stats", "Wallet usage and counts");
-        wallets.setProperty("GET_v1_wallets_content", "Wallet content query");
+        wallets.setProperty("GET_v1_wallets_content", "GET /v1/wallets/content: Items under a wallet's content roots, organizations included");
 
         NodeBuilder binary = node(api, "binary");
-        binary.setProperty("GET_v1_binary_download_url_blobId", "Issue a signed, expiring download URL");
+        binary.setProperty("GET_v1_binary_download_url_blobId", "GET /v1/binary/download-url/{blobId}: Issue a signed, expiring download URL");
         binary.setProperty("note", "Binaries live in the cluster's blob store (one shared directory, Amazon S3, "
             + "Cloudflare R2 or Azure Blob) while consensus stores the references.");
 
+        NodeBuilder operations = node(api, "operations");
+        operations.setProperty("GET_v1_ops_snapshots_health", "GET /v1/ops/snapshots/health: Health and quorum snapshot");
+        operations.setProperty("GET_v1_ops_snapshots_runtime", "GET /v1/ops/snapshots/runtime: Runtime dependency snapshot");
+        operations.setProperty("GET_v1_ops_snapshots_storage", "GET /v1/ops/snapshots/storage: Storage snapshot");
+        operations.setProperty("GET_v1_ops_snapshots_cluster", "GET /v1/ops/snapshots/cluster: Aeron cluster snapshot");
+        operations.setProperty("GET_v1_ops_snapshots_replication", "GET /v1/ops/snapshots/replication: Replication lag snapshot");
+        operations.setProperty("GET_v1_gc_status", "GET /v1/gc/status: Revision garbage collection status");
+
         NodeBuilder config = node(api, "configuration");
-        config.setProperty("GET_v1_config_osgi", "Effective OSGi config values");
-        config.setProperty("GET_v1_config_osgi_schema", "OSGi config metadata schema");
-        config.setProperty("GET_v1_config_osgi_sources", "OSGi config source map");
-        config.setProperty("GET_v1_config_osgi_delta", "Current values vs defaults");
+        config.setProperty("GET_v1_config", "GET /v1/config: Effective OSGi configuration; credentials show only whether they are set");
 
         NodeBuilder replication = node(api, "replication");
-        replication.setProperty("GET_journal_log", "Journal file for segment sync");
-        replication.setProperty("GET_manifest", "Segment manifest");
-        replication.setProperty("GET_segments_segmentId", "Fetch specific segment by id");
+        replication.setProperty("GET_journal_log", "GET /journal.log: Journal file for segment sync");
+        replication.setProperty("GET_manifest", "GET /manifest: Segment manifest");
+        replication.setProperty("GET_segments_segmentId", "GET /segments/{segmentId}: Fetch a specific segment by id");
     }
 
     private void populateExamples(NodeBuilder genesis) {
@@ -636,27 +688,27 @@ public final class CanonicalGenesisContent {
         examples.setProperty("jcr:description", "Copy-paste discovery flow for operators, explorers, and future CLI tooling.");
 
         NodeBuilder curlDiscovery = node(examples, "curl-discovery");
-        curlDiscovery.setProperty("title", "Validator Discovery");
-        curlDiscovery.setProperty("health", "curl http://localhost:8090/health");
-        curlDiscovery.setProperty("manifest", "curl http://localhost:8090/v1/index | jq .");
-        curlDiscovery.setProperty("consensus", "curl http://localhost:8090/v1/consensus/status | jq .");
+        curlDiscovery.setProperty("jcr:title", "Validator Discovery");
+        curlDiscovery.setProperty("health", "curl http://VALIDATOR:8090/health");
+        curlDiscovery.setProperty("manifest", "curl " + AUTH_HEADER + "http://VALIDATOR:8090/v1/index | jq .");
+        curlDiscovery.setProperty("consensus", "curl " + AUTH_HEADER + "http://VALIDATOR:8090/v1/consensus/status | jq .");
 
         NodeBuilder curlGenesis = node(examples, "curl-genesis");
-        curlGenesis.setProperty("title", "Read Genesis Through Explorer");
-        curlGenesis.setProperty("discover-nav", "curl http://localhost:8090/v1/explorer/content/nav | jq .");
+        curlGenesis.setProperty("jcr:title", "Read Genesis Through Explorer");
+        curlGenesis.setProperty("discover-nav", "curl " + AUTH_HEADER + "http://VALIDATOR:8090/v1/explorer/content/nav | jq .");
         curlGenesis.setProperty("read-node",
-            "curl --get http://localhost:8090/v1/explorer/content/clusters/<clusterId>/node "
+            "curl --get " + AUTH_HEADER + "http://VALIDATOR:8090/v1/explorer/content/clusters/<clusterId>/node "
                 + "--data-urlencode 'path=" + CANONICAL_GENESIS_PATH + "' | jq .");
         curlGenesis.setProperty("read-provenance",
-            "curl --get http://localhost:8090/v1/explorer/content/clusters/<clusterId>/provenance "
+            "curl --get " + AUTH_HEADER + "http://VALIDATOR:8090/v1/explorer/content/clusters/<clusterId>/provenance "
                 + "--data-urlencode 'path=" + CANONICAL_GENESIS_PATH + "' | jq .");
 
         NodeBuilder curlWallet = node(examples, "curl-wallet");
-        curlWallet.setProperty("title", "Inspect Wallet State");
-        curlWallet.setProperty("wallet-stats",
-            "curl --get http://localhost:8090/v1/wallets/stats --data-urlencode 'wallet=0xYOUR_WALLET' | jq .");
+        curlWallet.setProperty("jcr:title", "Inspect Wallet State");
+        curlWallet.setProperty("wallet-summary",
+            "curl " + AUTH_HEADER + "http://VALIDATOR:8090/v1/explorer/wallets/0xYOUR_WALLET | jq .");
         curlWallet.setProperty("wallet-content",
-            "curl --get http://localhost:8090/v1/wallets/content --data-urlencode 'wallet=0xYOUR_WALLET' | jq .");
+            "curl --get " + AUTH_HEADER + "http://VALIDATOR:8090/v1/wallets/content --data-urlencode 'wallet=0xYOUR_WALLET' | jq .");
 
         NodeBuilder readOrder = node(examples, "read-order");
         readOrder.setProperty("step-1", "protocol");
@@ -670,7 +722,7 @@ public final class CanonicalGenesisContent {
     private void populateArchitecture(NodeBuilder genesis) {
         NodeBuilder architecture = node(genesis, "architecture");
         architecture.setProperty("jcr:title", "System Architecture");
-        architecture.setProperty("jcr:description", "How OakChain composes storage, consensus, and contract surfaces.");
+        architecture.setProperty("jcr:description", "How Oak Chain composes storage, consensus, and contract surfaces.");
 
         NodeBuilder components = node(architecture, "components");
         components.setProperty("oak-segment-store", "Apache Oak TarMK - proven content storage from Adobe AEM");
@@ -700,32 +752,40 @@ public final class CanonicalGenesisContent {
         bootstrapAuthority.setProperty("genesis-node", CANONICAL_GENESIS_PATH);
         bootstrapAuthority.setProperty("route-manifest", "/v1/index");
         bootstrapAuthority.setProperty("explorer-entry", "/v1/explorer/content/nav");
+        bootstrapAuthority.setProperty("signing-domain", "/v1/blockchain/config envelopeDomain, salted with this genesis's integrityDigest");
     }
 
     private void populateEconomics(NodeBuilder genesis) {
         NodeBuilder economics = node(genesis, "economics");
         economics.setProperty("jcr:title", "Settlement and Resource Model");
-        economics.setProperty("jcr:description", "What OakChain currently enforces around authorization, settlement, and resource accountability.");
+        economics.setProperty("jcr:description", "What Oak Chain enforces around payment, settlement, and resource accountability, "
+            + "whatever the payment rail.");
         economics.setProperty("philosophy", "The validator should describe enforced economics, not speculative product packaging.");
 
         NodeBuilder model = node(economics, "settlement-model");
-        model.setProperty("authority", "The contract/payment flow authorizes writes and anchors settlement facts.");
-        model.setProperty("runtime", "The validator verifies chain-backed proposal intent, stages work, and applies deterministic consensus.");
+        model.setProperty("authority", "The cluster's payment rail authorizes writes and deletes and anchors settlement facts.");
+        model.setProperty("runtime", "The validator verifies the signed proposal and its payment, stages work, and applies deterministic consensus.");
+        model.setProperty("terms", "Prices and the payment rail are cluster terms published at /v1/blockchain/config, not genesis content; "
+            + "they can change without a new genesis.");
         model.setProperty("positioning", "Oak Segment Consensus publishes runtime economics as settlement and accountability facts, not commercial packaging.");
         model.setProperty("current-truth", "Treat economics here as protocol/accountability guidance, not SKU language.");
 
         NodeBuilder resourceSignals = node(economics, "resource-signals");
-        resourceSignals.setProperty("fragmentation", "Fragmentation and batching still matter operationally because they shape storage pressure and release behavior.");
+        resourceSignals.setProperty("storage", "Batching and revision garbage collection shape storage pressure and release behavior.");
         resourceSignals.setProperty("queue", "Queue depth, backpressure, and release flow are the observable runtime signals.");
-        resourceSignals.setProperty("routes", "/v1/proposals/queue/stats, /v1/proposals/release-flow, /v1/fragmentation/*");
+        resourceSignals.setProperty("routes", "/v1/proposals/queue/stats, /v1/proposals/release-flow, /v1/gc/status");
         resourceSignals.setProperty("note", "Use metrics and settlement evidence to reason about cost, not marketing tier names.");
 
         NodeBuilder paymentFlow = node(economics, "payment-flow");
-        paymentFlow.setProperty("step-1", "Client obtains or derives a chain-backed proposalId.");
-        paymentFlow.setProperty("step-2", "Validator verifies signature and stages the proposal.");
+        paymentFlow.setProperty("step-1", "Every write and delete is paid; the client signs its proposal and pays on the cluster's rail.");
+        paymentFlow.setProperty("step-2", "No proposal enters the consensus log before its signature and payment are verified "
+            + "(payment is simulated in mock mode).");
         paymentFlow.setProperty("step-3", "Consensus and release governance determine when work is applied.");
-        paymentFlow.setProperty("step-4", "Settlement and authorization facts remain auditable.");
-        paymentFlow.setProperty("step-5", "Committed content becomes durable chain state.");
+        paymentFlow.setProperty("step-4", "One paid proposal has one effect on every member, however often it is sent.");
+        paymentFlow.setProperty("step-5", "Settlement facts remain auditable on the settlement chain; /v1/index lists the "
+            + "validator's settlement routes.");
+        paymentFlow.setProperty("step-6", "Committed content becomes durable chain state.");
+        paymentFlow.setProperty("store", "A store is bound to the payment mode it was created under and never opens under another.");
     }
 
     private void populateTroubleshooting(NodeBuilder genesis) {
@@ -734,22 +794,35 @@ public final class CanonicalGenesisContent {
         troubleshooting.setProperty("jcr:description", "Common issues and how to close the loop quickly");
 
         NodeBuilder issues = node(troubleshooting, "common-issues");
-        issues.setProperty("issue-signature-invalid", "SIGNATURE_INVALID: Ensure the wallet signature matches the exact payload submitted to the validator.");
-        issues.setProperty("issue-not-leader", "NOT_LEADER: Resolve the leader via /v1/consensus/leader and retry against that validator.");
-        issues.setProperty("issue-path-forbidden", "PATH_FORBIDDEN: Operate only inside your wallet namespace.");
-        issues.setProperty("issue-epoch-stale", "EPOCH_STALE: Refresh your local state and resubmit with current chain facts.");
+        issues.setProperty("issue-unauthorized", "401 unauthorized: send the cluster's API token in the Authorization header.");
+        issues.setProperty("issue-signature-invalid",
+            "401 signature_invalid: sign the exact envelope you submit, with the wallet it names.");
+        issues.setProperty("issue-envelope", "400 envelope_required, envelope_expired, invalid_envelope or proposal_id_mismatch: "
+            + "sign envelopeVersion=1 under the envelopeDomain of /v1/blockchain/config before its deadline, and send its digest "
+            + "as proposalId or none.");
+        issues.setProperty("issue-not-leader", "307 wrong_leader: follow the Location header to the leader. "
+            + "503 leader_unknown: retry after Retry-After.");
+        issues.setProperty("issue-not-registered", "403 wallet not registered: POST /v1/register-client before the first write.");
+        issues.setProperty("issue-path-forbidden", "403 path enforcement violation: a registered client writes only under its own wallet.");
+        issues.setProperty("issue-genesis-reserved", "403 genesis_namespace_reserved: the zero wallet belongs to genesis; write under your own wallet.");
+        issues.setProperty("issue-duplicate", "409 duplicate_proposal: the proposal id is already queued or applied; "
+            + "poll /v1/ops/operations/{proposalId} instead of resending.");
+        issues.setProperty("issue-overloaded", "503 queue_overloaded: back off and retry; /v1/proposals/queue/stats shows the pressure.");
+        issues.setProperty("issue-genesis-pending", "503 genesis_pending: the cluster has not written genesis yet; retry shortly.");
+        issues.setProperty("issue-quarantined", "503 replicated_apply_failed: this member stopped applying and needs restart and repair; "
+            + "use another member.");
         issues.setProperty("issue-cluster-id", "Unknown clusterId: refresh /v1/explorer/content/nav before using tree, node, or provenance endpoints.");
 
         NodeBuilder healthChecks = node(troubleshooting, "health-checks");
         healthChecks.setProperty("check-1", "curl /health - should return a healthy local response");
-        healthChecks.setProperty("check-2", "curl /v1/consensus/status - verify cluster role and health");
-        healthChecks.setProperty("check-3", "curl /v1/consensus/leader - verify canonical leader resolution");
-        healthChecks.setProperty("check-4", "curl /v1/index - verify expected contracts are present");
+        healthChecks.setProperty("check-2", "curl /v1/consensus/status with the token - verify cluster role and health");
+        healthChecks.setProperty("check-3", "curl /v1/consensus/leader with the token - verify canonical leader resolution");
+        healthChecks.setProperty("check-4", "curl /v1/index with the token - verify expected contracts are present");
     }
 
     private void populateAbout(NodeBuilder genesis) {
         NodeBuilder about = node(genesis, "about");
-        about.setProperty("jcr:title", "About OakChain");
+        about.setProperty("jcr:title", "About Oak Chain");
         about.setProperty("mission", "Decentralizing enterprise content management");
         about.setProperty("foundation", "Built on Apache Oak - the proven content repository behind Adobe AEM");
         about.setProperty("value-proposition", "Billions of dollars of enterprise content already runs on Oak. We're adding decentralization, cryptographic ownership, and blockchain finality.");
@@ -763,30 +836,35 @@ public final class CanonicalGenesisContent {
         thesis.setProperty("premise-1", "Enterprise content is the most valuable data no one can prove.");
         thesis.setProperty("premise-2", "Audit trails should be data, not policy.");
         thesis.setProperty("premise-3", "Determinism is the only safe way to scale trust.");
-        thesis.setProperty("result", "OakChain makes content provable, portable, and economically secure.");
+        thesis.setProperty("result", "Oak Chain makes content provable, portable, and economically secure.");
         thesis.setProperty("audience", "Builders who want boring reliability and bold guarantees.");
 
         NodeBuilder boldBets = node(genesis, "bold-bets");
+        boldBets.setProperty("jcr:title", "Bold Bets");
         boldBets.setProperty("bet-1", "Every serious enterprise will demand verifiable content history.");
         boldBets.setProperty("bet-2", "AEM-scale systems can be decentralized without losing performance.");
         boldBets.setProperty("bet-3", "Proof of custody will become the default compliance standard.");
-        boldBets.setProperty("bet-4", "Developers will choose APIs over platforms if guarantees are stronger.");
-        boldBets.setProperty("bet-5", "Developers will choose systems with stronger guarantees over familiar platforms.");
+        boldBets.setProperty("bet-4", "Developers will choose stronger guarantees over familiar platforms.");
 
         NodeBuilder guarantees = node(genesis, "guarantees");
+        guarantees.setProperty("jcr:title", "Guarantees");
         guarantees.setProperty("scope", "Required invariants, not a substitute for release tests or recovery evidence.");
         guarantees.setProperty("determinism", "Same ordered commands, same typed logical state; physical Segment IDs may differ.");
         guarantees.setProperty("auditability", "Every change is traceable by ID, time, and signer.");
         guarantees.setProperty("durability", "COMMITTED must survive the declared failure envelope; restart and replacement drills are release gates.");
-        guarantees.setProperty("portability", "Content is readable without privileged infrastructure.");
-        guarantees.setProperty("integrity", "The genesis digest verifies code-authored content. Production signed-intent and settlement binding require separate validation.");
+        guarantees.setProperty("portability", "Content is stored in Apache Oak's open segment format; any copy of the store is "
+            + "readable with stock Oak tooling.");
+        guarantees.setProperty("integrity", "The genesis digest verifies code-authored content and salts the signing domain of every "
+            + "envelope. Production signed-intent and settlement binding require separate validation.");
 
         NodeBuilder nonGoals = node(genesis, "non-goals");
+        nonGoals.setProperty("jcr:title", "Non-Goals");
         nonGoals.setProperty("non-goal-1", "We do not chase maximal throughput at the expense of determinism.");
         nonGoals.setProperty("non-goal-2", "We do not require custodial identity or closed networks.");
         nonGoals.setProperty("non-goal-3", "We do not hide failures; we surface them early and loudly.");
 
         NodeBuilder oath = node(genesis, "operator-oath");
+        oath.setProperty("jcr:title", "Operator Oath");
         oath.setProperty("oath-1", "Run the node as if the audit depends on you.");
         oath.setProperty("oath-2", "Do not change history. Fix the system.");
         oath.setProperty("oath-3", "Measure everything; guess nothing.");
@@ -799,11 +877,9 @@ public final class CanonicalGenesisContent {
         genesisImage.setProperty("jcr:created", genesisDate, Type.DATE);
 
         NodeBuilder imageContent = genesisImage.child("jcr:content");
-        imageContent.setProperty("jcr:primaryType", "nt:resource", Type.NAME);
+        imageContent.setProperty("jcr:primaryType", "oak:Resource", Type.NAME);
         imageContent.setProperty("jcr:mimeType", "image/jpeg");
         imageContent.setProperty("jcr:lastModified", genesisDate, Type.DATE);
-        imageContent.setProperty("size", image.length());
-        imageContent.setProperty("sha256", IMAGE_SHA256);
         imageContent.setProperty("jcr:data", image, Type.BINARY);
     }
 
