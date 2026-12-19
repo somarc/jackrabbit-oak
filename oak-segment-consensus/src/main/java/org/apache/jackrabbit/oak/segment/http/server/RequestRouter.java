@@ -55,6 +55,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -473,6 +474,17 @@ public class RequestRouter implements AutoCloseable {
      */
     private void handleDownloadUrl(HttpServletRequest request, HttpServletResponse response, String blobId)
             throws IOException {
+        byte[] inline = BlobUrlSigner.inlineContent(blobId);
+        if (inline != null) {
+            // The id is the content: answer with it, since there is no stored object for a signed URL to name.
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("inline", true);
+            payload.put("size", inline.length);
+            payload.put("url", "data:application/octet-stream;base64," + Base64.getEncoder().encodeToString(inline));
+            response.setHeader("Cache-Control", "no-store");
+            JsonOutputUtil.send(response, 200, JsonOutputUtil.toJson(payload));
+            return;
+        }
         if (BlobUrlSigner.normalizeBlobId(blobId) == null) {
             ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "invalid_blob_id",
                 "blobId must match [A-Za-z0-9._-]{1,256}, optionally with a #length suffix");
