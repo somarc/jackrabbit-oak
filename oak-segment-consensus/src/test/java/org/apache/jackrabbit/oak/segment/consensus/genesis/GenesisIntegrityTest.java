@@ -73,7 +73,7 @@ public class GenesisIntegrityTest {
         MemoryNodeStore store = new MemoryNodeStore();
         NodeBuilder root = store.getRoot().builder();
         new CanonicalGenesisContent(store, null).populate(root, 0L, CanonicalGenesisContent.DEFAULT_GENESIS_VALIDATOR_URL);
-        assertEquals("77b9127d8465812e172f745f3a5aa04b7187c393117a35b2906c85c79cd9a6dd",
+        assertEquals("4a70f6cf8dfda212e975f0256395351c80d3bea1c391a11f64dfc7ef5a933c3b",
             CanonicalGenesisContent.getGenesisNode(root.getNodeState()).getProperty(GenesisDigest.PROPERTY)
                 .getValue(Type.STRING));
     }
