@@ -17,9 +17,11 @@
 package org.apache.jackrabbit.oak.segment.consensus.mount;
 
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.federation.Charter;
 import org.apache.jackrabbit.oak.segment.consensus.federation.DirectoryEntry;
 import org.apache.jackrabbit.oak.segment.consensus.federation.DirectorySnapshot;
+import org.apache.jackrabbit.oak.segment.consensus.federation.FederationTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
 import org.apache.jackrabbit.oak.spi.commit.EmptyHook;
@@ -62,6 +64,19 @@ public class FederatedReadViewTest {
     private final FakeRemotes remotes = new FakeRemotes().serve(B0, "b0").serve(B1, "b1").serve(C0, "c0");
 
     @Test
+    public void testMountTokenIsReadTrimmedAndEmptyMeansNone() {
+        ValidatorConfiguration previous = ValidatorConfiguration.current();
+        try {
+            ValidatorConfiguration.install(ValidatorConfiguration.of(Map.of(FederationTuningConfig.class, Map.of("mount.token", " secret "))));
+            assertEquals("secret", FederatedReadView.mountToken());
+            ValidatorConfiguration.install(ValidatorConfiguration.of(Map.of(FederationTuningConfig.class, Map.of("mount.token", " "))));
+            assertNull(FederatedReadView.mountToken());
+        } finally {
+            ValidatorConfiguration.install(previous);
+        }
+    }
+
+    @Test
     public void testOnlyActiveRemoteEnterprisesAreMounted() {
         DirectorySnapshot snapshot = directory(1L, entryA("ACTIVE"), entryB("ACTIVE", B0),
             entry(ENTERPRISE_C, "SUSPENDED", List.of(C0), List.of(NAMESPACE_C), List.of()));
@@ -85,7 +100,7 @@ public class FederatedReadViewTest {
 
         try (FederatedReadView view = new FederatedReadView(local,
             ShardingRuntimeConfig.fromSpecs(true, "00-7f", "80-ff=http://cluster-b:8190"),
-            new ValidatorReadViewBuilder((endpoint, mountName) -> staticRemote), remotes::mount)) {
+            new ValidatorReadViewBuilder((endpoint, mountName, token) -> staticRemote), remotes::mount)) {
 
             assertFalse(view.remoteMounts().fromDirectory());
             assertEquals(1, view.remoteMounts().statuses().size());
@@ -215,7 +230,7 @@ public class FederatedReadViewTest {
 
         try (FederatedReadView view = new FederatedReadView(local,
             ShardingRuntimeConfig.fromSpecs(true, "00-7f", "80-ff=http://cluster-b:8190"),
-            new ValidatorReadViewBuilder((endpoint, mountName) -> staticRemote), remotes::mount)) {
+            new ValidatorReadViewBuilder((endpoint, mountName, token) -> staticRemote), remotes::mount)) {
             commit(local, directory(1L, entryA("ACTIVE"), entryB("ACTIVE", B0)));
 
             assertTrue(view.refresh());

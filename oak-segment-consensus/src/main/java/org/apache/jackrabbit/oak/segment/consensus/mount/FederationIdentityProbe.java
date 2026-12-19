@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.consensus.mount;
 
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonParser;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.net.URI;
@@ -39,23 +40,33 @@ final class FederationIdentityProbe implements FederatedMountStore.IdentityProbe
 
     private final HttpClient client;
     private final Duration requestTimeout;
+    private final String authorization;
 
-    FederationIdentityProbe() {
-        this(CONNECT_TIMEOUT, REQUEST_TIMEOUT);
+    /** A probe sending {@code token} as Bearer (none when null); redirects are not followed. */
+    FederationIdentityProbe(@Nullable String token) {
+        this(CONNECT_TIMEOUT, REQUEST_TIMEOUT, token);
     }
 
     FederationIdentityProbe(Duration connectTimeout, Duration requestTimeout) {
+        this(connectTimeout, requestTimeout, null);
+    }
+
+    FederationIdentityProbe(Duration connectTimeout, Duration requestTimeout, @Nullable String token) {
         this.client = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
         this.requestTimeout = requestTimeout;
+        this.authorization = token != null ? "Bearer " + token : null;
     }
 
     @Override
     public void verify(@NotNull String endpoint, @NotNull String enterpriseId, @NotNull String clusterId)
             throws IOException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint + "/v1/federation"))
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(endpoint + "/v1/federation"))
             .timeout(requestTimeout)
-            .GET()
-            .build();
+            .GET();
+        if (authorization != null) {
+            builder.header("Authorization", authorization);
+        }
+        HttpRequest request = builder.build();
         HttpResponse<String> response;
         try {
             response = client.send(request, HttpResponse.BodyHandlers.ofString());

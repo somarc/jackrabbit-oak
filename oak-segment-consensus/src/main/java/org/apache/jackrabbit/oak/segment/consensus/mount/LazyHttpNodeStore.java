@@ -98,7 +98,13 @@ public class LazyHttpNodeStore implements NodeStore, Closeable {
      * @param mountName Mount name for logging
      */
     public LazyHttpNodeStore(String endpoint, String mountName) {
-        this(endpoint, mountName, new CircuitBreaker(mountName), LazyHttpNodeStore::createRemoteNodeStore);
+        this(endpoint, mountName, (String) null);
+    }
+
+    /** A store reading {@code endpoint} with {@code authToken}, sent as Bearer on every request (none when null). */
+    public LazyHttpNodeStore(String endpoint, String mountName, @Nullable String authToken) {
+        this(endpoint, mountName, new CircuitBreaker(mountName),
+            (url, name) -> createRemoteNodeStore(url, name, authToken));
     }
 
     LazyHttpNodeStore(String endpoint,
@@ -456,7 +462,11 @@ public class LazyHttpNodeStore implements NodeStore, Closeable {
     }
 
     static NodeStore createRemoteNodeStore(String endpoint, String mountName) throws Exception {
-        return new RefreshingRemoteNodeStore(endpoint, mountName);
+        return createRemoteNodeStore(endpoint, mountName, null);
+    }
+
+    static NodeStore createRemoteNodeStore(String endpoint, String mountName, @Nullable String authToken) throws Exception {
+        return new RefreshingRemoteNodeStore(endpoint, mountName, authToken);
     }
 
     private static final class RefreshingRemoteNodeStore extends ProxyNodeStore implements RefreshingNodeStore, Closeable {
@@ -465,8 +475,8 @@ public class LazyHttpNodeStore implements NodeStore, Closeable {
         private final NodeStore nodeStore;
         private volatile String currentRevision;
 
-        private RefreshingRemoteNodeStore(String endpoint, String mountName) throws Exception {
-            this.persistence = new HttpPersistence(endpoint);
+        private RefreshingRemoteNodeStore(String endpoint, String mountName, @Nullable String authToken) throws Exception {
+            this.persistence = new HttpPersistence(endpoint, authToken);
 
             java.io.File tempDir = java.nio.file.Files.createTempDirectory("oak-http-" + mountName).toFile();
             tempDir.deleteOnExit();

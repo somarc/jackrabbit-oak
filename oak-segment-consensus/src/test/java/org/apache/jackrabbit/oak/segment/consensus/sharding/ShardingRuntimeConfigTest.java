@@ -16,7 +16,10 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.sharding;
 
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.junit.Test;
+
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
@@ -73,5 +76,26 @@ public class ShardingRuntimeConfigTest {
     public void testDisabledConfigDigestIgnoresLeftoverSpecs() {
         assertEquals(ShardingRuntimeConfig.disabled().configDigest(),
             ShardingRuntimeConfig.fromSpecs(false, "00-7f", "80-ff=http://cluster-b:8190").configDigest());
+    }
+
+    @Test
+    public void testRemoteTokenIsLoadedTrimmedAndKeptOutOfTheDigest() {
+        String digest = ShardingRuntimeConfig.fromSpecs(true, "00-7f", "80-ff=http://cluster-b:8190").configDigest();
+        ShardingRuntimeConfig withToken = ShardingRuntimeConfig.fromSpecs(true, "00-7f", "80-ff=http://cluster-b:8190", " secret ");
+
+        assertEquals("secret", withToken.remoteToken());
+        assertEquals(digest, withToken.configDigest());
+        assertNull(ShardingRuntimeConfig.fromSpecs(true, "00-7f", "80-ff=http://cluster-b:8190", "  ").remoteToken());
+        assertNull(ShardingRuntimeConfig.fromSpecs(true, "00-7f", "80-ff=http://cluster-b:8190").remoteToken());
+
+        ValidatorConfiguration previous = ValidatorConfiguration.current();
+        try {
+            ValidatorConfiguration.install(ValidatorConfiguration.of(Map.of(ShardingTuningConfig.class, Map.of(
+                "enabled", true, "local.prefixes", "00-7f", "remote.routes", "80-ff=http://cluster-b:8190",
+                "remote.token", "secret"))));
+            assertEquals("secret", ShardingRuntimeConfig.load().remoteToken());
+        } finally {
+            ValidatorConfiguration.install(previous);
+        }
     }
 }

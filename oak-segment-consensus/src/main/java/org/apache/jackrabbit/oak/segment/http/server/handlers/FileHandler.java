@@ -90,9 +90,19 @@ public class FileHandler {
         response.setContentType(contentType);
         response.setContentLengthLong(fileSize);
         
+        // journal.log grows while it is served: send exactly the length declared, a consistent prefix.
         try (InputStream in = Files.newInputStream(filePath);
              OutputStream out = response.getOutputStream()) {
-            in.transferTo(out);
+            byte[] buffer = new byte[8192];
+            long remaining = fileSize;
+            while (remaining > 0) {
+                int read = in.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+                if (read < 0) {
+                    break;
+                }
+                out.write(buffer, 0, read);
+                remaining -= read;
+            }
         }
         
         log.info("📄 File GET: {} FROM {}:{} ({} bytes)", filename, remoteAddr, remotePort, fileSize);

@@ -17,9 +17,11 @@
 package org.apache.jackrabbit.oak.segment.consensus.mount;
 
 import org.apache.jackrabbit.oak.composite.CompositeNodeStore;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.federation.Charter;
 import org.apache.jackrabbit.oak.segment.consensus.federation.DirectoryEntry;
 import org.apache.jackrabbit.oak.segment.consensus.federation.DirectorySnapshot;
+import org.apache.jackrabbit.oak.segment.consensus.federation.FederationTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.segment.consensus.util.WalletPathUtil;
 import org.apache.jackrabbit.oak.spi.mount.MountInfoProvider;
@@ -80,7 +82,7 @@ public final class FederatedReadView implements Closeable {
     private boolean closed;
 
     public FederatedReadView(@NotNull NodeStore authoritative, @Nullable ShardingRuntimeConfig staticRoutes) {
-        this(authoritative, staticRoutes, new ValidatorReadViewBuilder(), httpMounts(new FederationIdentityProbe()));
+        this(authoritative, staticRoutes, new ValidatorReadViewBuilder(), httpMounts(mountToken()));
     }
 
     FederatedReadView(@NotNull NodeStore authoritative, @Nullable ShardingRuntimeConfig staticRoutes,
@@ -94,8 +96,17 @@ public final class FederatedReadView implements Closeable {
         this.current = build(DirectorySnapshot.read(root), Charter.read(root), View.EMPTY);
     }
 
-    static Function<DirectoryEntry, FederatedMountStore> httpMounts(FederatedMountStore.IdentityProbe probe) {
-        return entry -> new FederatedMountStore(entry, mountName(entry), probe, FederatedMountStore.HTTP_ENDPOINTS);
+    /** {@code mount.token} of {@link FederationTuningConfig}, or null when it is empty. */
+    @Nullable
+    static String mountToken() {
+        String token = ValidatorConfiguration.current().get(FederationTuningConfig.class).mount_token();
+        return token == null || token.trim().isEmpty() ? null : token.trim();
+    }
+
+    static Function<DirectoryEntry, FederatedMountStore> httpMounts(@Nullable String token) {
+        FederatedMountStore.IdentityProbe probe = new FederationIdentityProbe(token);
+        FederatedMountStore.EndpointStoreFactory endpoints = FederatedMountStore.httpEndpoints(token);
+        return entry -> new FederatedMountStore(entry, mountName(entry), probe, endpoints);
     }
 
     /** The read view; always delegates to the current composite. */
