@@ -30,8 +30,8 @@ lineage, not a second product mainline. The initial promotion is recorded in the
 
 ## Build and validate
 
-Use Maven 3.6.1+ and a JDK capable of building the Java 17 target. Product CI checks
-JDK 17 and 21. From the repository root:
+Use Maven 3.6.1+ and JDK 25, the JDK the validators run; the build compiles for Java 17.
+Product CI tests on JDK 25. From the repository root:
 
 ```sh
 mvn -B -ntp -pl oak-segment-consensus -am verify -DskipITs

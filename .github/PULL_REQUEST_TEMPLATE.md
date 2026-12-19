@@ -16,7 +16,7 @@ rebase them.**
 
 ## Validation
 
-- [ ] Java 17 and Java 21 unit/package checks pass.
+- [ ] The Java 25 unit/package check passes (it skips the build for Markdown-only changes).
 - [ ] Affected modules were tested without weakening assertions.
 - [ ] Package/baseline/license results and known skips are recorded.
 - [ ] Consensus/storage changes include bounded runtime evidence, or are explicitly blocked pending it.
