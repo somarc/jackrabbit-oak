@@ -408,7 +408,7 @@ See the repository [security policy](../SECURITY.md).
 | `GET /v1/blockchain/config` | Payment mode, chain id, pricing and, once genesis exists, `envelopeDomain` (`name`, `version`, `chainId` except in mock, `salt`). |
 | `GET /v1/ops/operations/{id}` | Operation state through to `COMMITTED`, `FAILED` or `TIMED_OUT`; an applied proposal is reported `COMMITTED` from replicated state by any validator. |
 | `GET /v1/wallets/content?wallet=…`, `/v1/explorer/*` | Read and browse repository content. |
-| `GET /api/blob/{blobId}`, `/v1/binary/download-url/{blobId}` | Download a binary, and issue a signed, expiring URL for it. |
+| `GET /api/blob/{blobId}`, `/v1/binary/download-url/{blobId}` | Download a binary, and issue a signed, expiring URL for it (an inline `0x…` id is answered with a `data:` URL of its bytes). |
 | `GET /v1/config` | Every configuration property: type, default, value, source and whether it changed; then the JVM settings. |
 | `GET /v1/gc/status` | This member's segment GC state; see [Garbage collection](#garbage-collection). |
 | `GET /metrics` | Prometheus metrics. |

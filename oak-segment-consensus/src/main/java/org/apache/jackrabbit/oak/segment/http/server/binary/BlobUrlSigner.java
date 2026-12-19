@@ -25,6 +25,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -44,6 +45,8 @@ public final class BlobUrlSigner {
 
     private static final Pattern KEY_ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private static final Pattern BLOB_ID = Pattern.compile("(?!\\.+$)[A-Za-z0-9._-]{1,256}");
+    /** {@code 0x} plus the hex of at most 64 KiB, far above any data store's minimum record length. */
+    private static final int MAX_INLINE_ID = 2 + 2 * 65536;
     private static final int KEY_BYTES = 32;
     private static final int SIGNATURE_BYTES = 32;
 
@@ -158,6 +161,22 @@ public final class BlobUrlSigner {
         int end = hash >= 0 ? hash : encodedHash >= 0 ? encodedHash : blobId.length();
         String id = blobId.substring(0, end);
         return BLOB_ID.matcher(id).matches() ? id : null;
+    }
+
+    /**
+     * The content of an inline blob id, or null when {@code blobId} names a stored blob. Oak's data store keeps a
+     * binary below its minimum record length inside the id itself ({@code 0x} + hex), so such an id has no stored
+     * object to sign a URL for.
+     */
+    public static byte[] inlineContent(String blobId) {
+        if (blobId == null || !blobId.startsWith("0x") || blobId.length() % 2 != 0 || blobId.length() > MAX_INLINE_ID) {
+            return null;
+        }
+        try {
+            return HexFormat.of().parseHex(blobId, 2, blobId.length());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**

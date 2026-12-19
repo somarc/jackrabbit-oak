@@ -1555,6 +1555,31 @@ public class RequestRouterTest {
         });
     }
 
+    /** A binary below the data store's minimum record length lives in its id: the answer carries the bytes. */
+    @Test
+    public void anInlineBlobIdIsAnsweredWithItsContentWithoutSigningKeys() throws Exception {
+        withRoutingProperties(true, () -> {
+            RequestRouter router = new RequestRouter(newContext());
+            HttpServletResponse response = responseWithBody();
+
+            router.route(attributedRequest("GET", "/v1/binary/download-url/0x010203ff", Map.of()), response);
+
+            verify(response).setStatus(HttpServletResponse.SC_OK);
+            assertEquals("{\"inline\":true,\"size\":4,\"url\":\"data:application/octet-stream;base64,AQID/w==\"}",
+                body.toString());
+        });
+    }
+
+    @Test
+    public void onlyWellFormedInlineIdsAreDecoded() {
+        assertArrayEquals(new byte[] {1, 2, 3}, BlobUrlSigner.inlineContent("0x010203"));
+        assertArrayEquals(new byte[0], BlobUrlSigner.inlineContent("0x"));
+        assertNull(BlobUrlSigner.inlineContent("0x0102z3"));
+        assertNull(BlobUrlSigner.inlineContent("0x123"));
+        assertNull(BlobUrlSigner.inlineContent("ed06f9cb-demo"));
+        assertNull(BlobUrlSigner.inlineContent("0x" + "00".repeat(65537)));
+    }
+
     private HttpServletRequest attributedRequest(String method, String uri, Map<String, String> parameters) {
         HttpServletRequest request = request(method, uri);
         Map<String, Object> attributes = new HashMap<>();
