@@ -7,7 +7,8 @@ This is Somarc's permanent downstream Oak distribution, whose product is
 one shared local directory (validators on one host) or cloud object storage
 (Amazon S3, Cloudflare R2 or Azure Blob). Apache
 Jackrabbit Oak supplies the inherited hierarchical content repository platform.
-The reactor targets Java 17; product CI validates JDK 17 and 21.
+The reactor compiles for Java 17 (`javaTargetVersion`, as Apache ships it). The
+validators run on JDK 25, the current LTS, and product CI tests on JDK 25.
 
 Read `docs/FORK-MAIN-CONTRACT.md`, `docs/FORK-UPSTREAM-SYNC-RUNBOOK.md`, and
 `docs/PRODUCT-PROMOTION.md` before changing branch authority, shared Oak behavior,
@@ -268,7 +269,11 @@ via the Apache RAT plugin. Use this exact header:
 ## CI
 
 - **GitHub Actions:** Runs the consensus dependency reactor
-  (`mvn -pl oak-segment-consensus -am verify -DskipITs`) on JDK 17 and 21.
+  (`mvn -pl oak-segment-consensus -am verify -DskipITs`) on JDK 25, the JDK the
+  validators run. A PR or trunk merge that changes only `oak-segment-consensus/`
+  tests that module and builds the upstream modules without their tests; a
+  Markdown-only change skips the build. Apache syncs, other modules, root POMs,
+  the workflow itself and a nightly run test the full reactor.
   This is a unit/package gate, not live consensus or production proof.
 - **Publication:** Maven deployment is disabled by default. CI does not deploy,
   publish containers/packages, create releases, or use Apache release credentials.

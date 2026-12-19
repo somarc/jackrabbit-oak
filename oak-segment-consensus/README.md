@@ -65,7 +65,7 @@ Details: [operation lifecycle](docs/OPERATION-LIFECYCLE.md) and the
 
 ### Prerequisites
 
-- JDK 17 or 21 and Maven 3.6.1+
+- JDK 25 (the current LTS, which CI tests) and Maven 3.6.1+; the jar is compiled for Java 17
 - A bucket for binaries: Amazon S3, Cloudflare R2 (or another S3-compatible
   store), or an Azure Blob container. The validator does not start without one;
   see [Binary storage](#binary-storage).
@@ -645,7 +645,7 @@ mvn -B -ntp -pl oak-segment-consensus -am verify -DskipITs
 ```
 
 This runs the module and dependency unit tests, packaging, license (RAT) and
-bundle baseline checks; CI runs it on JDK 17 and 21. It does not exercise a live
+bundle baseline checks; CI runs it on JDK 25. It does not exercise a live
 cluster. A fresh build needs at least the `package` phase, because
 `oak-shaded-guava` produces its relocated artifact there.
 
@@ -669,7 +669,7 @@ fork's Segment Tar exports and is not a drop-in for stock Apache Oak or AEM.
 
 ## Maturity
 
-**Demonstrated:** unit and package gates on JDK 17 and 21; a bounded three-validator
+**Demonstrated:** unit and package gates on JDK 25; a bounded three-validator
 mock-mode campaign (39 assertions) in which writes reached `COMMITTED` and the typed
 repository state converged on every validator. The
 [promotion record](../docs/PRODUCT-PROMOTION.md#validation-record) lists the
