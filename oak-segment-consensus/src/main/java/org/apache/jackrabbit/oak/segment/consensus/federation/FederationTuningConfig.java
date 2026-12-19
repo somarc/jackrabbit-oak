@@ -56,4 +56,10 @@ public @interface FederationTuningConfig {
 
     @AttributeDefinition(name = "Poll Interval (ms)", description = "How often the directory is checked; at least 1000.")
     long poll_ms() default FederationConfig.DEFAULT_POLL_MS;
+
+    @AttributeDefinition(name = "Mount Token", type = AttributeType.PASSWORD,
+        description = "Token sent as Bearer to other enterprises' endpoints (identity check and segment reads). Set it "
+            + "only when they accept it, e.g. $[env:OAK_VALIDATOR_AUTH_TOKEN] for clusters that share one token. "
+            + "Empty: mounts read without a token.")
+    String mount_token() default "";
 }

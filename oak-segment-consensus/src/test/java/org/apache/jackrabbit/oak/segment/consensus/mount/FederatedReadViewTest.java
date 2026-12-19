@@ -17,9 +17,11 @@
 package org.apache.jackrabbit.oak.segment.consensus.mount;
 
 import org.apache.jackrabbit.oak.plugins.memory.MemoryNodeStore;
+import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
 import org.apache.jackrabbit.oak.segment.consensus.federation.Charter;
 import org.apache.jackrabbit.oak.segment.consensus.federation.DirectoryEntry;
 import org.apache.jackrabbit.oak.segment.consensus.federation.DirectorySnapshot;
+import org.apache.jackrabbit.oak.segment.consensus.federation.FederationTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingRuntimeConfig;
 import org.apache.jackrabbit.oak.spi.commit.CommitInfo;
 import org.apache.jackrabbit.oak.spi.commit.EmptyHook;
@@ -60,6 +62,19 @@ public class FederatedReadViewTest {
     private static final String C0 = "http://c0:8290";
 
     private final FakeRemotes remotes = new FakeRemotes().serve(B0, "b0").serve(B1, "b1").serve(C0, "c0");
+
+    @Test
+    public void testMountTokenIsReadTrimmedAndEmptyMeansNone() {
+        ValidatorConfiguration previous = ValidatorConfiguration.current();
+        try {
+            ValidatorConfiguration.install(ValidatorConfiguration.of(Map.of(FederationTuningConfig.class, Map.of("mount.token", " secret "))));
+            assertEquals("secret", FederatedReadView.mountToken());
+            ValidatorConfiguration.install(ValidatorConfiguration.of(Map.of(FederationTuningConfig.class, Map.of("mount.token", " "))));
+            assertNull(FederatedReadView.mountToken());
+        } finally {
+            ValidatorConfiguration.install(previous);
+        }
+    }
 
     @Test
     public void testOnlyActiveRemoteEnterprisesAreMounted() {

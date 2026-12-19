@@ -61,8 +61,11 @@ final class FederatedMountStore implements NodeStore, Closeable {
         LazyHttpNodeStore create(String url, String mountName, CircuitBreaker breaker);
     }
 
-    static final EndpointStoreFactory HTTP_ENDPOINTS = (url, mountName, breaker) ->
-        new LazyHttpNodeStore(url, mountName, breaker, LazyHttpNodeStore::createRemoteNodeStore);
+    /** Endpoints read over HTTP, sending {@code token} as Bearer (none when null). */
+    static EndpointStoreFactory httpEndpoints(@Nullable String token) {
+        return (url, mountName, breaker) -> new LazyHttpNodeStore(url, mountName, breaker,
+            (endpoint, name) -> LazyHttpNodeStore.createRemoteNodeStore(endpoint, name, token));
+    }
 
     private final String enterpriseId;
     private final String clusterId;

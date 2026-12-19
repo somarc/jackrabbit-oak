@@ -184,6 +184,16 @@ public class MountReaderAcrossRemoteCompactionTest {
 
         mount = new LazyHttpNodeStore(url, "owner", "secret-token");
         assertEquals("1", read(mount.getRoot()));
+
+        LazyHttpNodeStore federated = FederatedMountStore.httpEndpoints("secret-token").create(url, "federated", new CircuitBreaker("federated"));
+        LazyHttpNodeStore anonymousFederated = FederatedMountStore.httpEndpoints(null).create(url, "anonymous-federated", new CircuitBreaker("anonymous-federated"));
+        try {
+            assertEquals("federation endpoints send the mount token", "1", read(federated.getRoot()));
+            assertFalse(anonymousFederated.getRoot().exists());
+        } finally {
+            federated.close();
+            anonymousFederated.close();
+        }
     }
 
     private LazyHttpNodeStore mount() {

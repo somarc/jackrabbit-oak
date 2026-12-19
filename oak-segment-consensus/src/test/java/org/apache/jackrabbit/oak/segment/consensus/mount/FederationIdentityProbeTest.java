@@ -45,6 +45,7 @@ public class FederationIdentityProbeTest {
     private volatile int status = 200;
     private volatile String body;
     private volatile long delayMs;
+    private volatile String requiredAuthorization;
     private final FederationIdentityProbe probe =
         new FederationIdentityProbe(Duration.ofMillis(500), Duration.ofMillis(500));
 
@@ -58,7 +59,9 @@ public class FederationIdentityProbeTest {
                 Thread.currentThread().interrupt();
             }
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(status, bytes.length);
+            boolean refused = requiredAuthorization != null
+                && !requiredAuthorization.equals(exchange.getRequestHeaders().getFirst("Authorization"));
+            exchange.sendResponseHeaders(refused ? 401 : status, bytes.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(bytes);
             }
@@ -123,6 +126,15 @@ public class FederationIdentityProbeTest {
         payload.put("charter", Map.of("enterpriseId", enterpriseId));
         payload.put("clusterId", clusterId);
         body = JsonParser.toJson(payload);
+    }
+
+    /** An endpoint that requires its validator token (#28 guards every route) passes only a probe that sends it. */
+    @Test
+    public void testSendsTheMountTokenToAGuardedEndpoint() throws Exception {
+        requiredAuthorization = "Bearer secret-token";
+        new FederationIdentityProbe(Duration.ofMillis(500), Duration.ofMillis(500), "secret-token")
+            .verify(endpoint(), ENTERPRISE_B, CLUSTER_B);
+        assertRejected(ENTERPRISE_B, CLUSTER_B, "HTTP 401");
     }
 
     private String endpoint() {
