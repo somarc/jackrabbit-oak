@@ -7,7 +7,7 @@ Decided by the owner on 2026-12-18:
 - the price is in USDC;
 - the validators speak x402 v2 and verify payments themselves;
 - no smart contract that we deploy, own, upgrade or keep funds in;
-- decisions D1 to D10 as recorded in [section 6](#6-decisions).
+- decisions D1 to D11 as recorded in [section 6](#6-decisions).
 
 Earlier x402 memos are background only.
 
@@ -145,6 +145,12 @@ pin:
 
 Every price must be above zero (Rule 10). Every member then builds identical requirements and checks charges
 against the same terms. **[inferred]**
+
+Every paying cluster commits a charter, standalone clusters included (D11). Today only federated clusters
+have one: a standalone cluster reports `charter: null` at `/v1/federation` **[checked]**. Phase 1 therefore
+commits a charter on a standalone cluster too, once, after genesis: the static registry, mode and chain id,
+plus the terms above. `/v1/blockchain/config` publishes the terms from the charter. Genesis carries no terms;
+since 2.4.0 it sends readers to `/v1/blockchain/config` for them, so a change of rail needs no new genesis.
 
 ### 4.2 Channel state is replicated content
 
@@ -308,10 +314,12 @@ Decided by the owner on 2026-12-18. The alternatives considered are listed after
 | D8 | `withdrawDelay` is 7 days | Survives a weekend of broken claiming; refunds give payers a quick exit | 1 day; 30 days |
 | D9 | `WithdrawInitiated` event subscription, plus a 5-minute poll | Charges stop within seconds; the poll catches missed events | Poll only |
 | D10 | Cooperative refunds are supported | Payers' quick exit; standard clients may send refund payloads | No refunds |
+| D11 | Every paying cluster commits a charter, standalone clusters included | One replicated, immutable source of terms for every cluster, published at `/v1/blockchain/config`, where genesis 2.4.0 sends readers | Terms in node configuration on standalone clusters; deciding in phase 1 |
 
 ## 7. Phases
 
 1. **Mock:**
+   - a charter on every paying cluster, standalone included (D11);
    - charter terms, replicated channel state, the paid-mutation command with its apply checks, and the x402
      headers;
    - quorum-attested observations, with simulated chain reads;
