@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
+import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.ValidatorConfiguration;
@@ -89,12 +90,8 @@ public class StartupPreflightCoordinatorTest {
     public void testPrepareRefusesAStoreCreatedInAnotherMode() throws Exception {
         Path storeDir = tempFolder.newFolder("mock-store").toPath();
         PaymentModeBinding.bind(storeDir, BlockchainConfig.Mode.MOCK);
-        BlockchainConfig sepolia = mock(BlockchainConfig.class);
-        when(sepolia.getMode()).thenReturn(BlockchainConfig.Mode.SEPOLIA);
-        when(sepolia.getRpcUrl()).thenReturn("https://rpc.example.invalid");
-        when(sepolia.getContractAddress()).thenReturn("0x1111111111111111111111111111111111111112");
-        ValidatorConfiguration configured = ValidatorConfiguration.of(
-            Map.of(BlockchainConfigTuningConfig.class, Map.of("mode", "sepolia")));
+        BlockchainConfig sepolia = chainBacked(BlockchainConfig.Mode.SEPOLIA);
+        ValidatorConfiguration configured = chainConfiguration("sepolia", "ml-dsa-65");
 
         try {
             new StartupPreflightCoordinator(() -> sepolia, () -> configured).prepare(storeDir.toString());
@@ -102,6 +99,53 @@ public class StartupPreflightCoordinatorTest {
         } catch (IllegalStateException e) {
             assertTrue(e.getMessage(), e.getMessage().contains("created in payment mode 'mock'"));
         }
+    }
+
+    @Test
+    public void testPrepareRefusesAChainBackedModeWithoutIngressAuthenticationBeforeCreatingStore() throws Exception {
+        Path storeDir = tempFolder.getRoot().toPath().resolve("unauthenticated-ingress");
+        for (BlockchainConfig.Mode mode : new BlockchainConfig.Mode[] {BlockchainConfig.Mode.LOCAL,
+                BlockchainConfig.Mode.SEPOLIA}) {
+            for (String ingressAuth : new String[] {null, "off"}) {
+                BlockchainConfig blockchain = chainBacked(mode);
+                ValidatorConfiguration configured = chainConfiguration(mode.getKey(), ingressAuth);
+                try {
+                    new StartupPreflightCoordinator(() -> blockchain, () -> configured).prepare(storeDir.toString());
+                    fail("Expected IllegalStateException for " + mode + " with ingressAuth " + ingressAuth);
+                } catch (IllegalStateException e) {
+                    assertTrue(e.getMessage(), e.getMessage().contains(
+                        "Payment mode '" + mode.getKey() + "' requires Aeron ingress authentication"));
+                    assertTrue(e.getMessage(), e.getMessage().contains("(it is 'off')"));
+                }
+                assertFalse(Files.exists(storeDir));
+            }
+        }
+    }
+
+    @Test
+    public void testPrepareAcceptsAChainBackedModeWithAuthenticatedIngress() throws Exception {
+        Path storeDir = tempFolder.getRoot().toPath().resolve("authenticated-ingress");
+        BlockchainConfig sepolia = chainBacked(BlockchainConfig.Mode.SEPOLIA);
+        ValidatorConfiguration configured = chainConfiguration("sepolia", " ML-DSA-65 ");
+
+        new StartupPreflightCoordinator(() -> sepolia, () -> configured).prepare(storeDir.toString());
+
+        assertTrue(Files.exists(storeDir.resolve(PaymentModeBinding.FILE_NAME)));
+    }
+
+    private static BlockchainConfig chainBacked(BlockchainConfig.Mode mode) {
+        BlockchainConfig config = mock(BlockchainConfig.class);
+        when(config.getMode()).thenReturn(mode);
+        when(config.getRpcUrl()).thenReturn("https://rpc.example.invalid");
+        when(config.getContractAddress()).thenReturn("0x1111111111111111111111111111111111111112");
+        return config;
+    }
+
+    private static ValidatorConfiguration chainConfiguration(String mode, String ingressAuth) {
+        return ingressAuth == null
+            ? ValidatorConfiguration.of(Map.of(BlockchainConfigTuningConfig.class, Map.of("mode", mode)))
+            : ValidatorConfiguration.of(Map.of(BlockchainConfigTuningConfig.class, Map.of("mode", mode),
+                AeronClusterConfig.class, Map.of("ingressAuth", ingressAuth)));
     }
 
     @Test

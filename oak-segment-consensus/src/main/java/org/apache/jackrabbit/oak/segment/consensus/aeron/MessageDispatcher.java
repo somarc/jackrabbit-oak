@@ -18,6 +18,7 @@ package org.apache.jackrabbit.oak.segment.consensus.aeron;
 
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.AgentTerminationException;
+import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.apache.jackrabbit.oak.segment.consensus.service.AppliedLogPosition;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
@@ -114,6 +115,7 @@ public class MessageDispatcher {
     private BinaryReleaseCallback binaryReleaseCallback;
     private LongSupplier termProvider;
     private String paymentMode;
+    private boolean chainBacked;
     private BooleanSupplier envelopeRequired = () -> false;
     private AppliedLogPosition replayFloor = AppliedLogPosition.NONE;
     private static final AtomicBoolean RETIRED_GC_ENTRY_LOGGED = new AtomicBoolean();
@@ -141,17 +143,23 @@ public class MessageDispatcher {
     /**
      * The payment mode of this member. A write, delete, charter, directory update or binary release stamped with
      * another mode stops this member instead of being applied: content admitted under one payment mode must not
-     * become the state of a member in another. So does a charter for another mode. Entries without a stamp
-     * (written before stamping) are applied. Null turns the check off.
+     * become the state of a member in another. So does a charter for another mode. Null turns the check off.
+     * <p>
+     * Entries without a stamp were written before stamping: a mock member still applies them. A chain-backed member
+     * rejects them, and a write or delete whose admission stamp is missing or unknown. Every member writes both
+     * stamps, so such an entry was not admitted by a member, and its legacy signature binds neither the chain nor
+     * the path.
      */
     public void setPaymentMode(String paymentMode) {
         this.paymentMode = paymentMode;
+        this.chainBacked = paymentMode != null && BlockchainConfig.Mode.fromString(paymentMode).isChainBacked();
     }
 
     /**
      * Whether this member requires the signed admission envelope. While it does, a write or delete stamped
      * {@code "admission":"legacy"} stops this member instead of being applied, so a leader configured more loosely
-     * cannot weaken admission. Entries without the stamp (written before stamping) are applied.
+     * cannot weaken admission. Entries without the stamp (written before stamping) are applied, except by a
+     * chain-backed member ({@link #setPaymentMode}).
      */
     public void setEnvelopeRequired(BooleanSupplier envelopeRequired) {
         this.envelopeRequired = envelopeRequired != null ? envelopeRequired : () -> false;
@@ -427,6 +435,9 @@ public class MessageDispatcher {
             return false;
         }
         requireSamePaymentMode(stringField(json, "paymentMode"), what);
+        if (isUnstampedOnChain(json, true, what)) {
+            return false;
+        }
         requireAdmission(stringField(json, "admission"), what);
         if (isStaleTerm(longField(json, "term"))) {
             return false;
@@ -463,6 +474,9 @@ public class MessageDispatcher {
             return false;
         }
         requireSamePaymentMode(stringField(json, "paymentMode"), what);
+        if (isUnstampedOnChain(json, true, what)) {
+            return false;
+        }
         requireAdmission(stringField(json, "admission"), what);
         if (isStaleTerm(longField(json, "term"))) {
             return false;
@@ -514,6 +528,9 @@ public class MessageDispatcher {
             return false;
         }
         requireSamePaymentMode(stringField(json, "paymentMode"), what);
+        if (isUnstampedOnChain(json, false, what)) {
+            return false;
+        }
         try {
             apply.accept(json, entry);
         } catch (RuntimeException e) {
@@ -565,6 +582,27 @@ public class MessageDispatcher {
             + "payment mode, so it stops; run every member of the cluster in the same mode.";
         log.error("❌ {}", reason);
         throw new ReplicatedApplyException(reason, null);
+    }
+
+    /**
+     * On a chain-backed member, rejects an entry without the stamps every member writes: the payment mode and, for a
+     * write or delete, its admission. The result depends only on the entry, so every member rejects it alike. A
+     * {@code legacy} admission stamp is left to {@link #requireAdmission}: only a misconfigured member writes one.
+     */
+    private boolean isUnstampedOnChain(Map<String, Object> json, boolean mutation, String what) {
+        if (!chainBacked) {
+            return false;
+        }
+        String admission = stringField(json, "admission");
+        String missing = stringField(json, "paymentMode") == null ? "payment mode stamp"
+            : mutation && !OakEnvelope.ADMISSION_ENVELOPE.equals(admission)
+                && !OakEnvelope.ADMISSION_LEGACY.equals(admission) ? "admission stamp" : null;
+        if (missing == null) {
+            return false;
+        }
+        log.warn("❌ Rejected {} without a {}: a member in payment mode '{}' applies only commands its members "
+            + "admitted and stamped", what, missing, paymentMode);
+        return true;
     }
 
     /** A charter for another payment mode never becomes this member's charter, stamped or not: it stops. */

@@ -20,6 +20,7 @@ import org.agrona.DirectBuffer;
 import org.agrona.concurrent.AgentTerminationException;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalState;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueuedProposal;
+import org.apache.jackrabbit.oak.segment.consensus.security.TestEnvelopes;
 import org.apache.jackrabbit.oak.segment.consensus.service.AppliedLogPosition;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
@@ -140,6 +141,71 @@ public class MessageDispatcherTest {
         dispatcher.setPaymentMode(null);
         assertTrue(dispatchAt(dispatcher, SimpleMessageHeader.TEMPLATE_ID_CHARTER, sepoliaCharter, 64));
         assertEquals(List.of("charter"), applied);
+    }
+
+    @Test
+    public void aChainBackedMemberRejectsCommandsNoMemberStamped() {
+        for (String mode : List.of("local", "sepolia")) {
+            List<String> applied = new ArrayList<>();
+            MessageDispatcher dispatcher = new MessageDispatcher(recording(applied));
+            dispatcher.setPaymentMode(mode);
+            for (AeronEncodedMessage command : mockAdmittedCommands(new AeronIngressWritePayloadBuilder())) {
+                assertFalse(mode + ": " + command.json, dispatch(dispatcher, command.templateId, command.json));
+            }
+            MessageDispatcher stores = storeCommandDispatcher(applied);
+            stores.setPaymentMode(mode);
+            for (AeronEncodedMessage command : storeCommands(new AeronIngressControlPayloadBuilder(), mode)) {
+                assertFalse(mode + ": " + command.json, dispatchAt(stores, command.templateId, command.json, 64));
+            }
+            assertTrue(mode + ": nothing unstamped is applied", applied.isEmpty());
+        }
+    }
+
+    @Test
+    public void aChainBackedMemberRejectsAWriteOrDeleteWithoutAnAdmissionStamp() {
+        List<String> applied = new ArrayList<>();
+        MessageDispatcher dispatcher = new MessageDispatcher(recording(applied));
+        dispatcher.setPaymentMode("sepolia");
+        dispatcher.setEnvelopeRequired(() -> true);
+        String fields = "\"walletAddress\":\"0xabc\",\"path\":\"/oak-chain/test/a\",\"message\":\"m\","
+            + "\"signature\":\"0xsig\",\"paymentMode\":\"sepolia\"";
+
+        for (String admission : List.of("", ",\"admission\":\"envelope-v2\"")) {
+            String command = "{" + fields + admission + "}";
+            assertFalse(command, dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_WRITE_PROPOSAL, command));
+            assertFalse(command, dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_DELETE_PROPOSAL, command));
+        }
+        assertTrue("a legacy signature never applies on a chain-backed member", applied.isEmpty());
+    }
+
+    @Test
+    public void aChainBackedMemberStopsOnALegacyAdmissionStamp() {
+        List<String> applied = new ArrayList<>();
+        MessageDispatcher dispatcher = new MessageDispatcher(recording(applied));
+        dispatcher.setPaymentMode("sepolia");
+        dispatcher.setEnvelopeRequired(() -> true);
+
+        for (AeronEncodedMessage command : mockAdmittedCommands(new AeronIngressWritePayloadBuilder("sepolia"))) {
+            MessageDispatcher.ReplicatedApplyException error = assertThrows(MessageDispatcher.ReplicatedApplyException.class,
+                () -> dispatch(dispatcher, command.templateId, command.json));
+            assertTrue(error.getMessage(), error.getMessage().contains("requires the signed admission envelope"));
+        }
+        assertTrue(applied.isEmpty());
+    }
+
+    @Test
+    public void aChainBackedMemberAppliesAnEnvelopeWriteItsMembersStamped() {
+        List<String> applied = new ArrayList<>();
+        MessageDispatcher dispatcher = new MessageDispatcher(recording(applied));
+        dispatcher.setPaymentMode("sepolia");
+        dispatcher.setEnvelopeRequired(() -> true);
+        AeronEncodedMessage write = new AeronIngressWritePayloadBuilder("sepolia").buildWriteProposal(
+            TestEnvelopes.WALLET, "/oak-chain/test/a", "page", "m", "0xsig", 3,
+            MutationAuditMetadata.write(null, null, "p1", null, null, null, null)
+                .withEnvelope(TestEnvelopes.textWrite("m")));
+
+        assertTrue(write.json, dispatch(dispatcher, write.templateId, write.json));
+        assertEquals(List.of("write"), applied);
     }
 
     private static List<AeronEncodedMessage> storeCommands(AeronIngressControlPayloadBuilder leader, String charterMode) {
