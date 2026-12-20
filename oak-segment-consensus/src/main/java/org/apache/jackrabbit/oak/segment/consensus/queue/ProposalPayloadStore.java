@@ -20,12 +20,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -134,6 +137,24 @@ final class ProposalPayloadStore {
         deleteIfExistsQuietly(payloadPath);
         if (bytes > 0L) {
             totalBytes.addAndGet(-bytes);
+        }
+    }
+
+    void discardUnreferencedPayloads(Set<String> referenced) {
+        try (var files = Files.list(payloadDirectory)) {
+            for (var iterator = files.iterator(); iterator.hasNext();) {
+                Path file = iterator.next();
+                String name = file.getFileName().toString();
+                if (!referenced.contains(name) && (name.endsWith(".payload") || name.endsWith(".payload.tmp"))
+                        && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                    long bytes = Files.size(file);
+                    if (Files.deleteIfExists(file)) {
+                        totalBytes.addAndGet(-bytes);
+                    }
+                }
+            }
+        } catch (IOException | UncheckedIOException e) {
+            log.warn("Failed to discard unreferenced proposal payloads: {}", e.getMessage());
         }
     }
 

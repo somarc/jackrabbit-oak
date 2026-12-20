@@ -42,6 +42,7 @@ public final class ProposalQueueTuningIntrospection {
         values.put("persistence_enabled", tuning.persistenceEnabled());
         values.put("persistence_flush_interval_ms", tuning.persistenceFlushIntervalMs());
         values.put("persistence_flush_batch", tuning.persistenceFlushBatch());
+        values.put("persistence_compact_checkpoints", tuning.compactCheckpoints());
         values.put("max_pending_messages", tuning.maxPendingMessages());
         values.put("backpressure_timeout_ms", tuning.backpressureTimeoutMs());
         values.put("backpressure_park_nanos", tuning.backpressureParkNanos());

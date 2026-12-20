@@ -113,6 +113,27 @@ currently reported as `WRITE_PROPOSAL` for deletes as well, except in answers fr
 replicated state, which report `DELETE_PROPOSAL`. Those answers use
 `sourceState=APPLIED`, which is not one of the queue states above.
 
+### Leader-local queue checkpoints
+
+The queue checkpoint is for recovering unfinished proposals on the same member;
+it does not make an HTTP `202` durable or replace the replicated durability vote.
+The async writer checkpoints on the configured interval or when the batch
+threshold is reached. It retries failed publications without discarding newer
+changes. An interval of `0` with a batch of `0` or `1` keeps synchronous mode.
+
+`persistence.compact.checkpoints` is on by default. It leaves terminal status in
+memory until the normal retention deadline but omits terminal entries from the
+checkpoint. At startup a readable checkpoint lets the default `payloads/`
+directory reclaim sidecars it does not reference. A custom or symlinked spool
+is not swept: terminal entries that reference its payloads remain in the file
+for targeted cleanup on restore.
+
+Queue stats expose `persistenceFlushCount` and `persistenceFlushLastNanos` for
+successful publications, `persistenceFlushFailureCount` for failed attempts, and
+`persistenceFlushOverrunCount` for successful flushes longer than the configured
+positive interval. Use counter deltas rather than samples of the last flush to
+detect missed overruns.
+
 ## Genesis
 
 A newly elected leader that finds no genesis sends a parameter-free `CREATE_GENESIS`

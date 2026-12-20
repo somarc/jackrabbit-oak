@@ -100,6 +100,12 @@ public @interface ProposalQueueTuningConfig {
     int persistence_flush_batch() default ProposalQueueTuning.DEFAULT_PERSISTENCE_FLUSH_BATCH;
 
     @AttributeDefinition(
+        name = "Compact Proposal Checkpoints",
+        description = "Omit terminal entries unless they still reference a payload in a custom spool."
+    )
+    boolean persistence_compact_checkpoints() default true;
+
+    @AttributeDefinition(
         name = "Max Pending Messages",
         description = "Maximum pending (unacknowledged) messages before backpressure applies."
     )

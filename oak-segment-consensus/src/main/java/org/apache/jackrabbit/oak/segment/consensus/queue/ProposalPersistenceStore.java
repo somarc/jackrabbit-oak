@@ -17,6 +17,7 @@
 package org.apache.jackrabbit.oak.segment.consensus.queue;
 
 import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +29,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.Predicate;
 
 final class ProposalPersistenceStore {
     private static final Logger log = LoggerFactory.getLogger(ProposalPersistenceStore.class);
@@ -43,45 +45,42 @@ final class ProposalPersistenceStore {
         }
     }
 
+    @Nullable
     List<QueuedProposal> load() {
         if (!Files.exists(storeFile)) {
-            return new ArrayList<>();
+            return null;
         }
         try (ObjectInputStream in = new ObjectInputStream(Files.newInputStream(storeFile))) {
             Object data = in.readObject();
-            if (!(data instanceof List)) {
-                return new ArrayList<>();
+            if (!(data instanceof List<?> rawList)) {
+                return null;
             }
-            List<?> rawList = (List<?>) data;
-            if (rawList.isEmpty()) {
-                return new ArrayList<>();
-            }
-            Object first = rawList.get(0);
-            if (first instanceof StoredProposal) {
-                List<QueuedProposal> proposals = new ArrayList<>(rawList.size());
-                for (Object item : rawList) {
-                    if (item instanceof StoredProposal) {
-                        proposals.add(((StoredProposal) item).toQueuedProposal());
-                    }
+            List<QueuedProposal> proposals = new ArrayList<>(rawList.size());
+            for (Object item : rawList) {
+                if (item instanceof StoredProposal stored) {
+                    proposals.add(stored.toQueuedProposal());
+                } else if (item instanceof QueuedProposal legacy) {
+                    proposals.add(legacy);
+                } else {
+                    return null;
                 }
-                return proposals;
             }
-            if (first instanceof QueuedProposal) {
-                @SuppressWarnings("unchecked")
-                List<QueuedProposal> legacy = (List<QueuedProposal>) data;
-                return legacy != null ? legacy : new ArrayList<QueuedProposal>();
-            }
+            return proposals;
         } catch (Exception e) {
             log.warn("Failed to load persisted proposals: {}", e.getMessage());
         }
-        return new ArrayList<>();
+        return null;
     }
 
-    void save(Collection<QueuedProposal> proposals) {
+    boolean save(Collection<QueuedProposal> proposals) {
+        return save(proposals, proposal -> true);
+    }
+
+    boolean save(Collection<QueuedProposal> proposals, Predicate<QueuedProposal> include) {
         try {
             List<StoredProposal> manifest = new ArrayList<>();
             for (QueuedProposal proposal : proposals) {
-                if (proposal != null) {
+                if (proposal != null && include.test(proposal)) {
                     manifest.add(StoredProposal.from(proposal));
                 }
             }
@@ -90,8 +89,10 @@ final class ProposalPersistenceStore {
                 out.writeObject(manifest);
             }
             Files.move(tempFile, storeFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            return true;
         } catch (Exception e) {
             log.warn("Failed to persist proposals: {}", e.getMessage());
+            return false;
         }
     }
 
