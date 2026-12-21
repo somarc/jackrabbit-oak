@@ -1,0 +1,462 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements. See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+/* Timetable language shared by Dashboard, Aeron and API Browser: white ground, ink bars, one signal red. */
+:root {
+    --ink: #141414;
+    --paper: #ffffff;
+    --zebra: #f4f4f4;
+    --rule: #d6d6d6;
+    --muted: #555555;
+    --faint: #6b6b6b;
+    --signal: #d8232a;
+    --go: #1b8046;
+    --amber: #e8a33d;
+    --amber-ink: #7a4a00;
+    --amber-wash: #fdf1dd;
+    --critical: #b3141b;
+    --critical-wash: #fbe9ea;
+    --notice-wash: #eef3fa;
+    --m0: #1f5fae;
+    --m1: #141414;
+    --m2: #6b4fa3;
+    --m3: #0f7a6e;
+    --m4: #9a5b13;
+    --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --mono: Menlo, "SF Mono", Consolas, monospace;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    background: var(--paper);
+    scrollbar-color: #9a9a9a var(--zebra);
+}
+
+body {
+    margin: 0;
+    color: var(--ink);
+    background: var(--paper);
+    font: 14px/1.45 var(--sans);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+    background: var(--ink);
+    color: var(--paper);
+}
+
+a {
+    color: inherit;
+}
+
+a.link {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+}
+
+a.link:hover {
+    text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+code,
+.mono {
+    font-family: var(--mono);
+    font-size: 12.5px;
+}
+
+.page {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 24px 32px 56px;
+}
+
+.page-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+}
+
+.page-head h1 {
+    margin: 0;
+    font-size: 34px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    line-height: 1.1;
+}
+
+/* Ruled strip: each item opens with a rule; the strip clips the rule that starts a line. */
+.facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--muted);
+    overflow: hidden;
+    margin-left: -13px;
+}
+
+.facts > * {
+    margin-left: -1px;
+    padding: 0 14px 0 13px;
+    border-left: 1px solid var(--rule);
+}
+
+.facts.stale-reading .stale {
+    color: var(--amber-ink);
+    background: var(--amber-wash);
+}
+
+.facts b {
+    color: var(--ink);
+    font-weight: 600;
+}
+
+.actions {
+    margin-left: auto;
+    display: flex;
+    gap: 8px;
+}
+
+.btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border: 1.5px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+    font: 600 13px/1.2 var(--sans);
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 150ms ease-out, color 150ms ease-out;
+}
+
+.btn:hover {
+    background: var(--zebra);
+}
+
+.btn[aria-pressed="true"],
+.btn.primary {
+    background: var(--ink);
+    color: var(--paper);
+}
+
+.btn.primary:hover {
+    background: #333333;
+}
+
+.btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.section {
+    margin-top: 28px;
+}
+
+.section > h2,
+.section-head {
+    margin: 0 0 12px;
+    padding-top: 10px;
+    border-top: 3px solid var(--ink);
+}
+
+.section > h2,
+.section-head h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.005em;
+}
+
+[role="tabpanel"] > .section-head:first-child,
+[role="tabpanel"] > .cols > div > .section-head:first-child {
+    padding-top: 0;
+    border-top: 0;
+}
+
+.section-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+}
+
+.lede {
+    margin: 0;
+    color: var(--muted);
+    max-width: 62ch;
+    text-wrap: pretty;
+}
+
+.cols {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px;
+}
+
+@media (max-width: 1100px) {
+    .cols {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.tt {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.tt.fit {
+    width: auto;
+    min-width: 60%;
+}
+
+.scroll-x {
+    position: relative;
+    overflow-x: auto;
+}
+
+.tt .explain-inline {
+    display: none;
+}
+
+.tt thead th {
+    padding: 7px 10px;
+    background: var(--ink);
+    color: var(--paper);
+    font-size: 12px;
+    font-weight: 700;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.tt td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+}
+
+.tt tbody tr:nth-child(even) td {
+    background: var(--zebra);
+}
+
+.tt .r {
+    text-align: right;
+}
+
+.tt .nowrap {
+    white-space: nowrap;
+}
+
+.tt .wrap {
+    overflow-wrap: anywhere;
+}
+
+.tt tbody tr.sev-critical td {
+    background: var(--critical-wash);
+}
+
+.tt tbody tr.sev-degraded td {
+    background: var(--amber-wash);
+}
+
+.tt tbody tr.sev-notice td {
+    background: var(--notice-wash);
+}
+
+.tt .key {
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.tt td.explain {
+    color: var(--muted);
+}
+
+.sev {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.sev svg {
+    width: 14px;
+    height: 14px;
+    flex: 0 0 auto;
+}
+
+.sev-critical .sev,
+.text-critical {
+    color: var(--critical);
+}
+
+.sev-degraded .sev {
+    color: var(--amber-ink);
+}
+
+.text-go {
+    color: var(--go);
+}
+
+.muted {
+    color: var(--muted);
+}
+
+.sw {
+    display: inline-grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    margin-right: 8px;
+    color: var(--paper);
+    font-size: 11px;
+    font-weight: 700;
+    vertical-align: -3px;
+}
+
+.tabs {
+    display: flex;
+    flex-wrap: wrap;
+    margin-top: 32px;
+    border-bottom: 3px solid var(--ink);
+}
+
+.tabs [role="tab"] {
+    padding: 8px 18px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: 600 14px/1.3 var(--sans);
+    cursor: pointer;
+    transition: background 150ms ease-out, color 150ms ease-out;
+}
+
+.tabs [role="tab"]:hover {
+    color: var(--ink);
+    background: var(--zebra);
+}
+
+.tabs [role="tab"][aria-selected="true"] {
+    background: var(--ink);
+    color: var(--paper);
+}
+
+.tabs .count {
+    margin-left: 6px;
+    font-weight: 400;
+    opacity: 0.8;
+}
+
+[role="tabpanel"] {
+    padding-top: 18px;
+}
+
+.field {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.field input,
+.field select {
+    min-width: 280px;
+    padding: 6px 10px;
+    border: 1.5px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+    font: 14px/1.3 var(--sans);
+}
+
+.state {
+    padding: 16px 0;
+    color: var(--muted);
+}
+
+.state.error {
+    padding: 12px 14px;
+    border: 1.5px solid var(--critical);
+    background: var(--critical-wash);
+    color: var(--ink);
+}
+
+details > summary {
+    cursor: pointer;
+}
+
+pre.trace {
+    margin: 8px 0 0;
+    padding: 10px 12px;
+    max-height: 320px;
+    overflow: auto;
+    background: var(--zebra);
+    font: 12px/1.5 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+    .page {
+        padding: 18px 16px 40px;
+    }
+
+    .page-head h1 {
+        font-size: 28px;
+    }
+
+    .actions {
+        margin-left: 0;
+    }
+
+    .tt.facts-table .explain {
+        display: none;
+    }
+
+    .tt.facts-table .explain-inline {
+        display: block;
+        margin-top: 2px;
+        color: var(--muted);
+        font-weight: 400;
+        white-space: normal;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * {
+        transition: none !important;
+    }
+}

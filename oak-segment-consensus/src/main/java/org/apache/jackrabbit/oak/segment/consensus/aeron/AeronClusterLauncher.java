@@ -329,6 +329,11 @@ public class AeronClusterLauncher {
     public String getAeronDirectoryName() {
         return aeronDirectoryName;
     }
+
+    /** The consensus module's directory, holding {@code recording.log} and the mark files. */
+    public File getClusterDir() {
+        return new File(baseDir, "cluster");
+    }
     
     private String getHostname() {
         return hostnames.get(nodeId);

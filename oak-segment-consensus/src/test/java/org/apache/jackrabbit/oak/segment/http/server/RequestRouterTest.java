@@ -295,6 +295,33 @@ public class RequestRouterTest {
     }
 
     @Test
+    public void testAeronRouteRendersCockpitWhenBrowserUiEnabled() throws Exception {
+        withRoutingProperties(true, () -> {
+            RequestRouter router = new RequestRouter(newContext());
+            HttpServletRequest request = request("GET", "/aeron");
+            HttpServletResponse response = responseWithBody();
+
+            router.route(request, response);
+
+            verify(response).setStatus(HttpServletResponse.SC_OK);
+            assertTrue(body.toString().contains("Aeron | Blockchain AEM Validator"));
+        });
+    }
+
+    @Test
+    public void testAeronRouteDisabledWhenHeadlessToggleIsFalse() throws Exception {
+        withRoutingProperties(false, () -> {
+            RequestRouter router = new RequestRouter(newContext());
+            HttpServletRequest request = request("GET", "/aeron");
+            HttpServletResponse response = responseWithBody();
+
+            router.route(request, response);
+
+            verify(response).setStatus(HttpServletResponse.SC_GONE);
+        });
+    }
+
+    @Test
     public void testConfigConsoleRouteRendersReadOnlyConfigManager() throws Exception {
         withRoutingProperties(true, () -> {
             RequestRouter router = new RequestRouter(newContext());

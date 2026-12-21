@@ -1,0 +1,944 @@
+<!--
+  Licensed to the Apache Software Foundation (ASF) under one or more
+  contributor license agreements. See the NOTICE file distributed with
+  this work for additional information regarding copyright ownership.
+  The ASF licenses this file to You under the Apache License, Version 2.0
+  (the "License"); you may not use this file except in compliance with
+  the License. You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Aeron | Blockchain AEM Validator</title>
+    <style>
+{{OPERATOR_UI_STYLES}}
+{{SHARED_HEADER_STYLES}}
+        .line-wrap {
+            position: relative;
+            min-height: 196px;
+        }
+
+        .line-wrap svg {
+            display: block;
+            width: 100%;
+            height: 196px;
+            overflow: visible;
+        }
+
+        .line-caption {
+            margin: 4px 0 0;
+            font-weight: 700;
+        }
+
+        .line-caption .muted {
+            font-weight: 400;
+        }
+
+        .chart {
+            position: relative;
+        }
+
+        .chart svg {
+            display: block;
+            width: 100%;
+            overflow: visible;
+        }
+
+        .chart-note {
+            margin: 6px 0 12px;
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .segmented {
+            display: flex;
+            margin-left: auto;
+        }
+
+        .segmented .btn {
+            padding: 4px 10px;
+            font-size: 12px;
+        }
+
+        .segmented .btn + .btn {
+            margin-left: -1.5px;
+        }
+
+        #members tr[data-member],
+        #links tr[data-link] {
+            cursor: pointer;
+        }
+
+        #members tr.selected td,
+        #links tr.selected td {
+            box-shadow: inset 0 -2px var(--ink);
+        }
+
+        .net-track {
+            cursor: pointer;
+        }
+
+        .counter-filter {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            margin-bottom: 12px;
+        }
+    </style>
+</head>
+<body>
+{{SHARED_HEADER}}
+<main class="page" id="main">
+    <div class="page-head">
+        <h1>Aeron</h1>
+        <ul class="facts" id="facts">
+            <li>Reading Aeron counters…</li>
+        </ul>
+        <p class="visually-hidden" id="announce" aria-live="polite"></p>
+        <div class="actions">
+            <button type="button" class="btn" id="auto" aria-pressed="true">Auto 2 s</button>
+            <button type="button" class="btn" id="refresh">Refresh</button>
+            <a class="btn" href="/v1/aeron/stat" target="_blank" rel="noopener">JSON</a>
+        </div>
+    </div>
+
+    <div id="alert" role="alert"></div>
+
+    <section class="section" aria-labelledby="line-title">
+        <div class="section-head">
+            <h2 id="line-title">Replication log</h2>
+            <p class="lede">One line, drawn to scale in bytes. Each validator is a train at the position it has recorded to its copy of the log; the signal is the commit position, the point a majority has recorded.</p>
+        </div>
+        <div class="line-wrap" id="line"></div>
+        <p class="line-caption" id="line-caption"></p>
+    </section>
+
+    <section class="section" aria-labelledby="timetable-title">
+        <div class="section-head">
+            <h2 id="timetable-title">Timetable</h2>
+            <p class="lede">Each validator's recorded log position over time, newest at the top, the way a railway draws its graphical timetable. A vertical line is a stall, a line falling left is lag, a rule across is an election.</p>
+            <div class="segmented" role="group" aria-label="Time window" id="windows">
+                <button type="button" class="btn" data-window="60000" aria-pressed="false">1 min</button>
+                <button type="button" class="btn" data-window="300000" aria-pressed="true">5 min</button>
+                <button type="button" class="btn" data-window="900000" aria-pressed="false">15 min</button>
+            </div>
+        </div>
+        <div class="chart" id="timetable"></div>
+        <p class="chart-note" id="timetable-note"></p>
+    </section>
+
+    <div class="cols">
+        <section class="section" aria-labelledby="network-title">
+            <div class="section-head">
+                <h2 id="network-title">Network</h2>
+                <p class="lede">The Aeron streams between validators. Departures leave at the measured byte rate: the heavy line is the leader's log, thin lines are consensus, dashed lines are ingress.</p>
+            </div>
+            <div class="chart" id="network"></div>
+            <p class="chart-note" id="network-note"></p>
+            <div class="scroll-x"><table class="tt" id="links-table">
+                <thead><tr><th scope="col">Link</th><th scope="col">Stream</th><th scope="col" class="r">Sent</th><th scope="col" class="r">Received</th><th scope="col" class="r">In flight</th><th scope="col" class="r">Rate</th></tr></thead>
+                <tbody id="links"><tr><td colspan="6" class="muted">Reading…</td></tr></tbody>
+            </table></div>
+        </section>
+        <div>
+            <section class="section" aria-labelledby="members-title">
+                <h2 id="members-title">Members</h2>
+                <div class="scroll-x"><table class="tt">
+                    <thead><tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col" class="r">Recorded position</th><th scope="col" class="r">Behind commit</th><th scope="col">Validator</th></tr></thead>
+                    <tbody id="members"><tr><td colspan="5" class="muted">Reading…</td></tr></tbody>
+                </table></div>
+            </section>
+            <section class="section" aria-labelledby="watch-title">
+                <h2 id="watch-title">Watch</h2>
+                <div class="scroll-x"><table class="tt">
+                    <thead><tr><th scope="col">Signal</th><th scope="col" class="r">Since start</th><th scope="col">Reading</th></tr></thead>
+                    <tbody id="watch"><tr><td colspan="3" class="muted">Reading…</td></tr></tbody>
+                </table></div>
+            </section>
+        </div>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="Aeron detail" id="tabs">
+        <button type="button" role="tab" id="tab-health" aria-controls="panel" data-tab="health">Health</button>
+        <button type="button" role="tab" id="tab-transport" aria-controls="panel" data-tab="transport">Transport<span class="count" data-count="transport"></span></button>
+        <button type="button" role="tab" id="tab-archive" aria-controls="panel" data-tab="archive">Archive<span class="count" data-count="archive"></span></button>
+        <button type="button" role="tab" id="tab-terms" aria-controls="panel" data-tab="terms">Terms &amp; snapshots<span class="count" data-count="terms"></span></button>
+        <button type="button" role="tab" id="tab-counters" aria-controls="panel" data-tab="counters">All counters<span class="count" data-count="counters"></span></button>
+        <button type="button" role="tab" id="tab-errors" aria-controls="panel" data-tab="errors">Error log<span class="count" data-count="errors"></span></button>
+        <button type="button" role="tab" id="tab-loss" aria-controls="panel" data-tab="loss">Loss report<span class="count" data-count="loss"></span></button>
+    </div>
+    <div role="tabpanel" id="panel" tabindex="0"></div>
+</main>
+<script>
+(function () {
+    const STAT_URL = '/v1/aeron/stat';
+    const REFRESH_MS = 2000;
+    const MEMBER_COLORS = ['#1f5fae', '#141414', '#6b4fa3', '#0f7a6e', '#9a5b13'];
+    const TABS = ['health', 'transport', 'archive', 'terms', 'counters', 'errors', 'loss'];
+    const nf = new Intl.NumberFormat('en-US');
+    const ICONS = {
+        critical: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="currentColor" stroke-width="1.75"/></svg>',
+        degraded: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8l6.6 12H1.4z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="M8 6.2v3.6M8 11.2v1.4" stroke="currentColor" stroke-width="1.75"/></svg>',
+        notice: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M8 7v4.6M8 4.4v1.4" stroke="currentColor" stroke-width="1.75"/></svg>',
+        ok: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M5 8.2l2 2 4-4.4" fill="none" stroke="currentColor" stroke-width="1.75"/></svg>'
+    };
+    const state = { data: null, sourceMs: 0, paused: false, tab: 'health', filter: '', error: null, announced: null,
+        windowMs: 300000, selected: null, selectedLink: null };
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const num = (value) => value == null ? '—' : nf.format(value);
+    const isNum = (value) => typeof value === 'number' && isFinite(value);
+    const title = (value) => value == null ? '—' : String(value).charAt(0) + String(value).slice(1).toLowerCase().replace(/_/g, ' ');
+
+    function bytes(value) {
+        if (!isNum(value)) return '—';
+        if (Math.abs(value) < 10000) return nf.format(value) + ' B';
+        const units = ['KB', 'MB', 'GB', 'TB'];
+        let scaled = value / 1024;
+        let unit = 0;
+        while (Math.abs(scaled) >= 1024 && unit < units.length - 1) { scaled /= 1024; unit++; }
+        return scaled.toFixed(1) + ' ' + units[unit];
+    }
+
+    function duration(ns) {
+        if (!isNum(ns)) return '—';
+        if (ns >= 1e9) return (ns / 1e9).toFixed(2) + ' s';
+        if (ns >= 1e6) return (ns / 1e6).toFixed(1) + ' ms';
+        return (ns / 1e3).toFixed(0) + ' µs';
+    }
+
+    function when(ms) {
+        if (!isNum(ms) || ms <= 0) return '—';
+        const d = new Date(ms);
+        const pad = (n) => String(n).padStart(2, '0');
+        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+    }
+
+    function counterValue(counter) {
+        if (counter.typeId === 11 && counter.value > 1e12) {
+            return '<span title="' + esc(nf.format(counter.value)) + '">' + ago(counter.value) + ' ago</span>';
+        }
+        return num(counter.value);
+    }
+
+    function ago(ms) {
+        const seconds = Math.max(0, Math.round((Date.now() - ms) / 1000));
+        return seconds < 60 ? seconds + ' s' : Math.round(seconds / 60) + ' min';
+    }
+
+    const posOf = (m) => isNum(m.appendPosition) ? m.appendPosition : m.logPosition;
+    const memberColor = (id) => MEMBER_COLORS[((Number(id) % MEMBER_COLORS.length) + MEMBER_COLORS.length) % MEMBER_COLORS.length];
+    const swatch = (id) => '<span class="sw" style="background:' + memberColor(id) + '">' + esc(id) + '</span>';
+    const unavailable = (section) => section && section.unavailable ? '<p class="state">Unavailable: ' + esc(section.unavailable) + '</p>' : null;
+
+    function members(data) {
+        return (data.members || []).slice().sort((a, b) => Number(a.memberId) - Number(b.memberId));
+    }
+
+    function leaderOf(data) {
+        const leader = members(data).find((m) => String(m.role).toUpperCase() === 'LEADER');
+        return leader ? leader.memberId : null;
+    }
+
+    function renderFacts(data) {
+        const self = members(data).find((m) => m.self);
+        const leader = leaderOf(data);
+        const cluster = data.cluster || {};
+        const readAt = state.sourceMs || data.readAtMs;
+        const stale = Date.now() - readAt > 3 * REFRESH_MS;
+        $('facts').classList.toggle('stale-reading', stale);
+        $('facts').innerHTML = [
+            'Aeron <b>' + esc(data.aeronVersion) + '</b>',
+            'This validator <b>' + (self ? 'Node ' + esc(self.memberId) + ' · ' + esc(title(self.role)) : 'unknown') + '</b>',
+            'Leader <b>' + (leader != null ? 'Node ' + esc(leader) : 'none') + '</b>',
+            'Term <b>' + num(cluster.leadershipTermId) + '</b>'
+        ].map((item) => '<li>' + item + '</li>').join('')
+            + '<li class="stale">Read <b>' + ago(readAt) + '</b> ago' + (stale ? ' · stale' : '') + '</li>';
+        const headline = 'This validator is ' + (self ? title(self.role).toLowerCase() : 'unknown') + '; leader Node ' + (leader != null ? leader : 'none') + ', term ' + num(cluster.leadershipTermId) + '.';
+        if (headline !== state.announced) {
+            state.announced = headline;
+            $('announce').textContent = headline;
+        }
+    }
+
+    function tickStep(max) {
+        const raw = max / 6;
+        const power = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1))));
+        return [1, 2, 5, 10].map((m) => m * power).find((step) => raw <= step) || power * 10;
+    }
+
+    function renderLine(data) {
+        const wrap = $('line');
+        const width = Math.max(wrap.clientWidth, 320);
+        const cluster = data.cluster || {};
+        const commit = isNum(cluster.commitPosition) ? cluster.commitPosition : null;
+        const log = data.recordingLog && !data.recordingLog.unavailable ? data.recordingLog : { terms: [] };
+        const terms = (log.terms || []).filter((t) => t.valid !== false);
+        const reachable = members(data).filter((m) => m.reachable && isNum(posOf(m)));
+        const positions = reachable.map(posOf);
+        const max = Math.max(1, commit || 0, ...positions, ...terms.map((t) => t.termBaseLogPosition || 0));
+        const left = 12, right = 12, lineY = 112;
+        const x = (pos) => left + (Math.max(0, pos) / max) * (width - left - right);
+        const parts = [];
+
+        terms.forEach((term, index) => {
+            const start = x(term.termBaseLogPosition || 0);
+            const end = x(term.open || term.logPosition == null ? max : term.logPosition);
+            const current = index === terms.length - 1;
+            parts.push('<rect x="' + start.toFixed(1) + '" y="26" width="' + Math.max(1, end - start).toFixed(1) + '" height="18" fill="' + (current ? '#d8232a' : (index % 2 ? '#d2d2d2' : '#e6e6e6')) + '"/>');
+            const label = 'Term ' + term.leadershipTermId + (current && leaderOf(data) != null ? ' · leader Node ' + leaderOf(data) : '');
+            if (end - start > label.length * 7.2 + 8) {
+                parts.push('<text x="' + (start + 6).toFixed(1) + '" y="18" font-size="12" font-weight="700" fill="#141414">' + esc(label) + '</text>');
+            } else if (end - start > 26) {
+                parts.push('<text x="' + (start + 4).toFixed(1) + '" y="18" font-size="12" font-weight="700" fill="#141414">T' + esc(term.leadershipTermId) + '</text>');
+            }
+        });
+
+        parts.push('<line x1="' + x(0) + '" y1="' + lineY + '" x2="' + x(max) + '" y2="' + lineY + '" stroke="#141414" stroke-width="6"/>');
+
+        const step = tickStep(max);
+        for (let tick = 0; tick <= max; tick += step) {
+            const tx = x(tick);
+            parts.push('<line x1="' + tx.toFixed(1) + '" y1="' + (lineY + 6) + '" x2="' + tx.toFixed(1) + '" y2="' + (lineY + 13) + '" stroke="#141414" stroke-width="1.5"/>');
+            parts.push('<text x="' + tx.toFixed(1) + '" y="' + (lineY + 28) + '" font-size="11" fill="#555555" text-anchor="' + (tick === 0 ? 'start' : 'middle') + '" font-family="Menlo, SF Mono, monospace">' + esc(tick >= 1e7 ? nf.format(tick / 1e6) + ' M' : nf.format(tick)) + '</text>');
+        }
+
+        let lastLabelEnd = -Infinity;
+        terms.forEach((term) => {
+            const sx = x(term.termBaseLogPosition || 0);
+            parts.push('<circle cx="' + sx.toFixed(1) + '" cy="' + lineY + '" r="' + (term.termBaseLogPosition ? 7 : 9) + '" fill="#ffffff" stroke="#141414" stroke-width="3"/>');
+            const label = term.termBaseLogPosition ? 'election' : 'genesis';
+            if (sx > lastLabelEnd + 8) {
+                parts.push('<text x="' + sx.toFixed(1) + '" y="' + (lineY + 48) + '" font-size="12" fill="#555555">' + label + '</text>');
+                lastLabelEnd = sx + label.length * 6.5;
+            }
+        });
+
+        if (commit != null) {
+            const cx = x(commit);
+            const behind = reachable.filter((m) => posOf(m) < commit);
+            const missing = members(data).length - reachable.length;
+            const aspect = behind.length === 0 && missing === 0 ? '#1b8046' : '#e8a33d';
+            parts.push('<line x1="' + cx.toFixed(1) + '" y1="' + (lineY - 50) + '" x2="' + cx.toFixed(1) + '" y2="' + (lineY - 14) + '" stroke="#141414" stroke-width="2"/>');
+            parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + (lineY - 50) + '" r="7" fill="' + aspect + '" stroke="#141414" stroke-width="2"/>');
+            parts.push('<text x="' + (cx - 14).toFixed(1) + '" y="' + (lineY - 46) + '" font-size="12" font-weight="700" fill="#141414" text-anchor="end">commit ' + esc(num(commit)) + '</text>');
+        }
+
+        const placed = [];
+        reachable.slice().sort((a, b) => posOf(b) - posOf(a) || Number(a.memberId) - Number(b.memberId)).forEach((m) => {
+            let front = x(posOf(m));
+            placed.forEach((other) => { if (front > other - 36) front = other - 36; });
+            placed.push(front);
+            const tx = Math.max(left, front - 26);
+            parts.push('<g><title>Node ' + esc(m.memberId) + (m.self ? ' (this validator)' : '') + ': ' + esc(num(posOf(m))) + '</title>'
+                + (m.self ? '<rect x="' + (tx - 4).toFixed(1) + '" y="' + (lineY - 16) + '" width="34" height="32" fill="#ffffff" stroke="#141414" stroke-width="2"/>' : '')
+                + '<rect x="' + tx.toFixed(1) + '" y="' + (lineY - 12) + '" width="26" height="24" fill="' + memberColor(m.memberId) + '"/>'
+                + '<text x="' + (tx + 13).toFixed(1) + '" y="' + (lineY + 5) + '" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">' + esc(m.memberId) + '</text></g>');
+        });
+
+        const caption = lineCaption(data, commit, reachable);
+        wrap.innerHTML = '<svg role="img" aria-label="' + esc(caption.text) + '" viewBox="0 0 ' + width + ' 196" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">' + parts.join('') + '</svg>';
+        $('line-caption').innerHTML = caption.html;
+    }
+
+    function lineCaption(data, commit, reachable) {
+        const all = members(data);
+        const missing = all.filter((m) => !m.reachable);
+        const behind = reachable.filter((m) => commit != null && posOf(m) < commit);
+        const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'];
+        let text = commit == null ? 'Commit position unknown' : 'Commit ' + num(commit);
+        if (behind.length === 0 && missing.length === 0 && all.length) {
+            text += ' · all ' + (words[all.length] || all.length) + ' members at the signal';
+        } else {
+            behind.forEach((m) => { text += ' · Node ' + m.memberId + ' is ' + bytes(commit - posOf(m)) + ' behind'; });
+            missing.forEach((m) => { text += ' · Node ' + m.memberId + ' did not answer'; });
+        }
+        const note = 'Trains: ' + all.map((m) => 'Node ' + m.memberId + (m.self ? ' (this validator, framed)' : '')).join(', ');
+        return { text: text, html: esc(text) + ' <span class="muted">' + esc(note) + '</span>' };
+    }
+
+    const HISTORY_MS = 900000;
+    const TRACKED_STREAMS = { 100: 'log', 108: 'consensus', 101: 'ingress' };
+    const STREAM_ORDER = [100, 108, 101];
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const readings = [];
+    let links = [];
+    let dotLayer = [];
+
+    function streamsOf(data, member) {
+        return member.self ? (data.streams || []) : (member.streams || []);
+    }
+
+    function pushSample(data) {
+        const t = state.sourceMs || data.readAtMs;
+        if (readings.length && readings[readings.length - 1].t === t) return;
+        const cluster = data.cluster || {};
+        const sample = { t: t, term: cluster.leadershipTermId, commit: cluster.commitPosition, members: {}, pubs: {}, rcvs: {} };
+        members(data).forEach((m) => {
+            sample.members[m.memberId] = { pos: m.reachable && isNum(posOf(m)) ? posOf(m) : null, role: m.role };
+            streamsOf(data, m).forEach((c) => {
+                if (!isNum(c.sessionId) || !TRACKED_STREAMS[c.streamId] || String(c.channel).indexOf('aeron:udp') !== 0) return;
+                const key = m.memberId + '|' + c.sessionId + ':' + c.streamId;
+                if (c.typeId === 12) sample.pubs[key] = c.value;
+                if (c.typeId === 5) sample.rcvs[key] = c.value;
+            });
+        });
+        readings.push(sample);
+        while (readings.length && readings[0].t < t - HISTORY_MS) readings.shift();
+    }
+
+    function rateOf(key) {
+        const last = readings[readings.length - 1];
+        for (let i = readings.length - 2; i >= 0; i--) {
+            const earlier = readings[i];
+            if (last.t - earlier.t >= 3500 && isNum(earlier.pubs[key])) {
+                return Math.max(0, (last.pubs[key] - earlier.pubs[key]) * 1000 / (last.t - earlier.t));
+            }
+        }
+        return null;
+    }
+
+    function buildLinks() {
+        const last = readings[readings.length - 1];
+        if (!last) return [];
+        const byRoute = {};
+        Object.keys(last.pubs).forEach((pubKey) => {
+            const [from, session] = pubKey.split('|');
+            Object.keys(last.rcvs).forEach((rcvKey) => {
+                const [to, rcvSession] = rcvKey.split('|');
+                if (to === from || rcvSession !== session) return;
+                const stream = Number(session.split(':')[1]);
+                const key = from + '>' + to + ':' + stream;
+                const route = byRoute[key] = byRoute[key] || { key: key, from: Number(from), to: Number(to), stream: stream, sessions: 0, rate: null };
+                const sessionRate = rateOf(pubKey);
+                route.sessions++;
+                if (isNum(sessionRate)) route.rate = (route.rate || 0) + sessionRate;
+                if (!isNum(route.sent) || last.pubs[pubKey] > route.sent) {
+                    route.sent = last.pubs[pubKey];
+                    route.received = last.rcvs[rcvKey];
+                }
+            });
+        });
+        return Object.values(byRoute).sort((a, b) => STREAM_ORDER.indexOf(a.stream) - STREAM_ORDER.indexOf(b.stream) || a.from - b.from || a.to - b.to);
+    }
+
+    function rate(value) {
+        if (!isNum(value)) return '—';
+        if (value < 1) return '0 B/s';
+        return bytes(Math.round(value)) + '/s';
+    }
+
+    function faded(memberId) {
+        return state.selected != null && String(state.selected) !== String(memberId);
+    }
+
+    function renderTimetable(data) {
+        const wrap = $('timetable');
+        const width = Math.max(wrap.clientWidth, 320);
+        const height = 240, left = 70, right = 16, top = 22, bottom = 8;
+        const last = readings[readings.length - 1];
+        const samples = last ? readings.filter((s) => s.t >= last.t - state.windowMs) : [];
+        const filling = last && last.t - readings[0].t < state.windowMs;
+        if (samples.length < 2) {
+            wrap.innerHTML = '<p class="state">The timetable draws from the second reading on: one row every 2 s while this page is open.</p>';
+            $('timetable-note').textContent = '';
+            return;
+        }
+        const now = last.t;
+        const windowMs = state.windowMs;
+        const values = [];
+        samples.forEach((s) => {
+            if (isNum(s.commit)) values.push(s.commit);
+            Object.values(s.members).forEach((m) => { if (isNum(m.pos)) values.push(m.pos); });
+        });
+        const dataLo = Math.min(...values), dataHi = Math.max(...values);
+        const minSpan = 4096;
+        let lo = dataLo, hi = dataHi;
+        if (hi - lo < minSpan) {
+            const mid = (hi + lo) / 2;
+            lo = mid - minSpan / 2;
+            hi = mid + minSpan / 2;
+        }
+        const span = hi - lo;
+        lo -= span * 0.03;
+        hi += span * 0.03;
+        const x = (pos) => left + (pos - lo) / (hi - lo) * (width - left - right);
+        const y = (t) => top + (now - t) / windowMs * (height - top - bottom);
+        const parts = [];
+        const step = windowMs <= 60000 ? 10000 : windowMs <= 300000 ? 30000 : 120000;
+        for (let tick = Math.floor(now / step) * step; tick >= now - windowMs; tick -= step) {
+            const ty = y(tick).toFixed(1);
+            parts.push('<line x1="' + left + '" y1="' + ty + '" x2="' + (width - right) + '" y2="' + ty + '" stroke="#b5b5b5" stroke-width="1" stroke-dasharray="1 4"/>');
+            const d = new Date(tick);
+            const clock = [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+            parts.push('<text x="' + (left - 8) + '" y="' + (Number(ty) + 4) + '" font-size="11" fill="#555555" text-anchor="end" font-family="Menlo, SF Mono, monospace">' + clock + '</text>');
+        }
+        parts.push('<text x="' + left + '" y="12" font-size="11" fill="#555555" font-family="Menlo, SF Mono, monospace">' + esc(num(Math.round(lo + span * 0.03))) + '</text>');
+        parts.push('<text x="' + (width - right) + '" y="12" font-size="11" fill="#555555" text-anchor="end" font-family="Menlo, SF Mono, monospace">' + esc(num(Math.round(hi - span * 0.03))) + '</text>');
+        parts.push('<clipPath id="plot"><rect x="' + left + '" y="' + top + '" width="' + (width - left - right) + '" height="' + (height - top - bottom) + '"/></clipPath>');
+        const opened = readings[0].t;
+        if (opened > now - windowMs) {
+            const yOpen = y(opened);
+            parts.push('<rect x="' + left + '" y="' + yOpen.toFixed(1) + '" width="' + (width - left - right) + '" height="' + (height - bottom - yOpen).toFixed(1) + '" fill="#f4f4f4"/>');
+            if (height - bottom - yOpen > 18) parts.push('<text x="' + (left + 8) + '" y="' + (yOpen + 15).toFixed(1) + '" font-size="11" fill="#555555">before this page opened</text>');
+        }
+        parts.push('<line x1="' + left + '" y1="' + top + '" x2="' + (width - right) + '" y2="' + top + '" stroke="#141414" stroke-width="1.5"/>');
+        for (let i = 1; i < samples.length; i++) {
+            if (samples[i].t - samples[i - 1].t > 3 * REFRESH_MS) {
+                const y0 = y(samples[i].t), y1 = y(samples[i - 1].t);
+                parts.push('<rect x="' + left + '" y="' + y0.toFixed(1) + '" width="' + (width - left - right) + '" height="' + Math.max(1, y1 - y0).toFixed(1) + '" fill="#eeeeee"/>');
+                if (y1 - y0 > 14) parts.push('<text x="' + (left + 8) + '" y="' + (y0 + 13).toFixed(1) + '" font-size="11" fill="#555555">no reading</text>');
+            }
+            if (samples[i].term !== samples[i - 1].term && isNum(samples[i].term)) {
+                const ty = y(samples[i].t).toFixed(1);
+                parts.push('<line x1="' + left + '" y1="' + ty + '" x2="' + (width - right) + '" y2="' + ty + '" stroke="#141414" stroke-width="1.5"/>');
+                parts.push('<text x="' + (width - right) + '" y="' + (Number(ty) - 4) + '" font-size="11" font-weight="700" fill="#141414" text-anchor="end">election · term ' + esc(samples[i].term) + '</text>');
+            }
+        }
+        const trace = (point) => {
+            let path = '', open = false, prev = null;
+            samples.forEach((s) => {
+                const pos = point(s);
+                const broken = prev && s.t - prev.t > 3 * REFRESH_MS;
+                if (!isNum(pos) || broken) open = false;
+                if (isNum(pos)) {
+                    path += (open ? ' L' : ' M') + x(pos).toFixed(1) + ' ' + y(s.t).toFixed(1);
+                    open = true;
+                }
+                prev = s;
+            });
+            return path;
+        };
+        parts.push('<g clip-path="url(#plot)">');
+        parts.push('<path d="' + trace((s) => s.commit) + '" fill="none" stroke="#141414" stroke-width="1.5" stroke-dasharray="5 4"/>');
+        const ids = members(data).map((m) => m.memberId);
+        ids.forEach((id, index) => {
+            const offset = (index - (ids.length - 1) / 2) * 4;
+            const d = trace((s) => s.members[id] && isNum(s.members[id].pos) ? s.members[id].pos + offset * (hi - lo) / (width - left - right) : null);
+            parts.push('<path d="' + d + '" fill="none" stroke="' + memberColor(id) + '" stroke-width="' + (String(state.selected) === String(id) ? 3.5 : 2.5) + '" stroke-linejoin="round"'
+                + (faded(id) ? ' opacity="0.2"' : '') + '/>');
+            parts.push('<path data-member="' + esc(id) + '" d="' + d + '" fill="none" stroke="transparent" stroke-width="12" style="cursor:pointer"><title>Node ' + esc(id) + '</title></path>');
+        });
+        parts.push('</g>');
+        wrap.innerHTML = '<svg role="img" aria-label="Recorded log position of each validator over the last ' + (windowMs / 60000) + (windowMs === 60000 ? ' minute' : ' minutes') + '" viewBox="0 0 ' + width + ' ' + height + '" height="' + height + '" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">' + parts.join('') + '</svg>';
+        const moved = Math.round(span);
+        $('timetable-note').innerHTML = 'Log positions ' + esc(num(Math.round(lo + span * 0.03))) + ' to ' + esc(num(Math.round(hi - span * 0.03)))
+            + (moved > 1 ? ' (' + esc(bytes(moved)) + ' in this window)' : ' · no log traffic in this window')
+            + '. Dashed: commit position. Members that share a position run side by side.'
+            + (filling ? ' The shaded part is before this page opened: the chart keeps readings from page open only.' : '');
+    }
+
+    function stationLayout(ids, width, height) {
+        const places = {};
+        const triangle = [[0.17, 0.16], [0.83, 0.16], [0.5, 0.84]];
+        ids.forEach((id, index) => {
+            if (ids.length === 3) {
+                places[id] = { x: width * triangle[index][0], y: height * triangle[index][1] };
+            } else {
+                const angle = (-90 + 360 * index / ids.length) * Math.PI / 180;
+                places[id] = { x: width / 2 + (width / 2 - 80) * Math.cos(angle), y: height / 2 + (height / 2 - 40) * Math.sin(angle) };
+            }
+        });
+        return places;
+    }
+
+    function departures(rateValue) {
+        if (!isNum(rateValue) || rateValue < 1) return 0;
+        return Math.min(10, Math.max(1, Math.ceil(Math.log2(1 + rateValue / 128))));
+    }
+
+    function renderNetwork(data) {
+        const wrap = $('network');
+        const width = Math.max(wrap.clientWidth, 320);
+        const height = 320;
+        const all = members(data);
+        const ids = all.map((m) => m.memberId);
+        const places = stationLayout(ids, width, height);
+        links = buildLinks();
+        const pairs = {};
+        links.forEach((link) => {
+            const pair = Math.min(link.from, link.to) + '-' + Math.max(link.from, link.to);
+            (pairs[pair] = pairs[pair] || []).push(link);
+        });
+        const parts = [];
+        dotLayer = [];
+        Object.values(pairs).forEach((pairLinks) => {
+            pairLinks.forEach((link, index) => {
+                const a = places[link.from], b = places[link.to];
+                if (!a || !b) return;
+                const lowFirst = link.from < link.to;
+                const [p, q] = lowFirst ? [a, b] : [b, a];
+                const length = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+                const nx = -(q.y - p.y) / length, ny = (q.x - p.x) / length;
+                const offset = (index - (pairLinks.length - 1) / 2) * 9;
+                const start = { x: a.x + nx * offset, y: a.y + ny * offset };
+                const end = { x: b.x + nx * offset, y: b.y + ny * offset };
+                const color = memberColor(link.from);
+                const log = link.stream === 100;
+                const selected = state.selectedLink === link.key;
+                const dim = (state.selected != null && !(String(state.selected) === String(link.from) || String(state.selected) === String(link.to)))
+                    || (state.selectedLink && !selected);
+                parts.push('<line class="net-track" data-link="' + esc(link.key) + '" x1="' + start.x.toFixed(1) + '" y1="' + start.y.toFixed(1) + '" x2="' + end.x.toFixed(1) + '" y2="' + end.y.toFixed(1)
+                    + '" stroke="' + color + '" stroke-width="' + (log ? 4 : selected ? 2.5 : 1.75) + '"' + (link.stream === 101 ? ' stroke-dasharray="6 4"' : '')
+                    + (dim ? ' opacity="0.18"' : '') + '><title>Node ' + link.from + ' to Node ' + link.to + ' · ' + TRACKED_STREAMS[link.stream] + ' ' + link.stream + ' · ' + rate(link.rate) + '</title></line>');
+                const count = departures(link.rate);
+                for (let i = 0; i < count; i++) {
+                    dotLayer.push({ start: start, end: end, phase: i / count, color: color, size: log ? 6 : 4, dim: dim });
+                }
+            });
+        });
+        parts.push('<g id="dots"></g>');
+        all.forEach((m) => {
+            const place = places[m.memberId];
+            const leader = String(m.role).toUpperCase() === 'LEADER';
+            const w = 118, h = 52;
+            const x0 = place.x - w / 2, y0 = place.y - h / 2;
+            parts.push('<g class="net-station" data-member="' + esc(m.memberId) + '" style="cursor:pointer"' + (faded(m.memberId) ? ' opacity="0.35"' : '') + '>'
+                + (m.self ? '<rect x="' + (x0 - 5) + '" y="' + (y0 - 5) + '" width="' + (w + 10) + '" height="' + (h + 10) + '" fill="#ffffff" stroke="#141414" stroke-width="2"/>' : '')
+                + '<rect x="' + x0 + '" y="' + y0 + '" width="' + w + '" height="' + h + '" fill="' + (leader ? '#141414' : '#ffffff') + '" stroke="#141414" stroke-width="2"/>'
+                + '<rect x="' + (x0 + 10) + '" y="' + (y0 + 10) + '" width="18" height="18" fill="' + memberColor(m.memberId) + '"' + (leader ? ' stroke="#ffffff" stroke-width="1.5"' : '') + '/>'
+                + '<text x="' + (x0 + 19) + '" y="' + (y0 + 23) + '" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">' + esc(m.memberId) + '</text>'
+                + '<text x="' + (x0 + 36) + '" y="' + (y0 + 24) + '" font-size="15" font-weight="700" fill="' + (leader ? '#ffffff' : '#141414') + '">Node ' + esc(m.memberId) + '</text>'
+                + '<text x="' + (x0 + 10) + '" y="' + (y0 + 44) + '" font-size="12" fill="' + (leader ? '#d6d6d6' : '#555555') + '">' + esc(title(m.role)) + (m.reachable ? '' : ' · no answer') + '</text>'
+                + '<title>Node ' + esc(m.memberId) + (m.self ? ' (this validator)' : '') + ', ' + esc(title(m.role)) + '</title></g>');
+        });
+        wrap.innerHTML = '<svg role="img" aria-label="Aeron streams between validators" viewBox="0 0 ' + width + ' ' + height + '" height="' + height + '" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">' + parts.join('') + '</svg>';
+        const dots = wrap.querySelector('#dots');
+        dotLayer.forEach((dot) => {
+            const el = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+            el.setAttribute('width', dot.size);
+            el.setAttribute('height', dot.size);
+            el.setAttribute('fill', dot.color);
+            if (dot.dim) el.setAttribute('opacity', '0.18');
+            dots.appendChild(el);
+            dot.el = dot.el || el;
+        });
+        moveDots(performance.now());
+        const missing = all.filter((m) => !m.self && m.reachable && !m.streams).map((m) => 'Node ' + m.memberId);
+        const unreachable = all.filter((m) => !m.reachable).map((m) => 'Node ' + m.memberId);
+        $('network-note').textContent = (links.length ? 'Departures are evenly spaced; more departures mean more bytes per second (the scale doubles per departure).' : 'No stream counters to draw yet.')
+            + (missing.length ? ' ' + missing.join(', ') + ' runs a build without stream readings.' : '')
+            + (unreachable.length ? ' ' + unreachable.join(', ') + ' did not answer.' : '')
+            + (readings.length < 3 ? ' Rates appear after the third reading.' : '');
+        renderLinks();
+    }
+
+    function moveDots(time) {
+        const travel = 2400;
+        dotLayer.forEach((dot) => {
+            const f = reduceMotion || state.paused ? dot.phase : ((time / travel) + dot.phase) % 1;
+            const px = dot.start.x + (dot.end.x - dot.start.x) * f - dot.size / 2;
+            const py = dot.start.y + (dot.end.y - dot.start.y) * f - dot.size / 2;
+            dot.el.setAttribute('x', px.toFixed(1));
+            dot.el.setAttribute('y', py.toFixed(1));
+        });
+    }
+
+    function animate(time) {
+        if (!reduceMotion && !state.paused && dotLayer.length) moveDots(time);
+        requestAnimationFrame(animate);
+    }
+
+    function renderLinks() {
+        if (!links.length) {
+            $('links').innerHTML = '<tr><td colspan="6" class="muted">No links matched yet: a link needs the sender\'s publication and the receiver\'s image of the same session.</td></tr>';
+            return;
+        }
+        $('links').innerHTML = links.map((link) => '<tr data-link="' + esc(link.key) + '"' + (state.selectedLink === link.key ? ' class="selected"' : '') + '>'
+            + '<td class="nowrap">' + swatch(link.from) + 'Node ' + link.from + ' → Node ' + link.to + '</td>'
+            + '<td class="nowrap">' + esc(title(TRACKED_STREAMS[link.stream])) + ' <span class="muted">' + link.stream + (link.sessions > 1 ? ' · ' + link.sessions + ' sessions' : '') + '</span></td>'
+            + '<td class="r">' + num(link.sent) + '</td><td class="r">' + num(link.received) + '</td>'
+            + '<td class="r">' + bytes(Math.max(0, link.sent - link.received)) + '</td>'
+            + '<td class="r nowrap">' + rate(link.rate) + '</td></tr>').join('');
+    }
+
+    function select(kind, value) {
+        if (kind === 'member') {
+            state.selected = String(state.selected) === String(value) ? null : value;
+            state.selectedLink = null;
+        } else {
+            state.selectedLink = state.selectedLink === value ? null : value;
+            state.selected = null;
+        }
+        if (state.data) {
+            renderTimetable(state.data);
+            renderNetwork(state.data);
+            renderMembers(state.data);
+        }
+    }
+
+    function renderMembers(data) {
+        const commit = data.cluster ? data.cluster.commitPosition : null;
+        const rows = members(data).map((m) => {
+            const behind = m.reachable && isNum(posOf(m)) && isNum(commit) ? Math.max(0, commit - posOf(m)) : null;
+            return '<tr data-member="' + esc(m.memberId) + '" class="' + (!m.reachable ? 'sev-degraded' : '') + (String(state.selected) === String(m.memberId) ? ' selected' : '') + '">'
+                + '<td class="nowrap">' + swatch(m.memberId) + 'Node ' + esc(m.memberId) + (m.self ? ' <span class="muted">· this validator</span>' : '') + '</td>'
+                + '<td' + (String(m.role).toUpperCase() === 'LEADER' ? ' class="key"' : '') + '>' + esc(title(m.role)) + '</td>'
+                + '<td class="r">' + (m.reachable ? num(posOf(m)) : '<span class="muted">no answer</span>') + '</td>'
+                + '<td class="r">' + (behind == null ? '—' : bytes(behind)) + '</td>'
+                + '<td class="mono wrap">' + (m.url ? '<a class="link" href="' + esc(m.url) + '/aeron">' + esc(String(m.url).replace(/^https?:\/\//, '')) + '</a>' : '—') + (m.error ? '<div class="muted">' + esc(m.error) + '</div>' : '') + '</td>'
+                + '</tr>';
+        });
+        $('members').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="5" class="muted">No members reported by the consensus engine.</td></tr>';
+    }
+
+    function renderWatch(data) {
+        const watch = data.watch || [];
+        if (!watch.length) {
+            $('watch').innerHTML = '<tr><td><span class="sev text-go">' + ICONS.ok + 'All clear</span></td><td class="r">0</td><td>No errors, loss, timeouts or duty-cycle stalls since this driver started.</td></tr>';
+            return;
+        }
+        $('watch').innerHTML = watch.map((item) => '<tr class="sev-' + esc(item.severity) + '">'
+            + '<td><span class="sev">' + (ICONS[item.severity] || ICONS.notice) + esc(item.label) + '</span></td>'
+            + '<td class="r">' + (isNum(item.value) ? num(item.value) : esc(title(item.value))) + '</td>'
+            + '<td>' + esc(item.reading) + '</td></tr>').join('');
+    }
+
+    function factRows(rows) {
+        return '<div class="scroll-x"><table class="tt facts-table"><thead><tr><th scope="col">Fact</th><th scope="col" class="r">Value</th><th scope="col" class="explain">What it means</th></tr></thead><tbody>'
+            + rows.map((row) => '<tr' + (row[3] ? ' class="sev-' + row[3] + '"' : '') + '><td class="key">' + esc(row[0]) + '<span class="explain-inline">' + esc(row[2]) + '</span></td><td class="r nowrap">' + row[1] + '</td><td class="explain">' + esc(row[2]) + '</td></tr>').join('')
+            + '</tbody></table></div>';
+    }
+
+    const PANELS = {
+        health: (data) => {
+            const c = data.cluster || {};
+            const flag = (value, bad) => isNum(value) && value > 0 ? bad : null;
+            return '<div class="cols"><div>' + factRows([
+                ['Role', esc(title(c.role)), 'This node in Raft: leader, follower or candidate.'],
+                ['Consensus module state', esc(title(c.consensusModuleState)), 'Active appends ingress and timers to the log; snapshot pauses it while services save state.', c.consensusModuleState && c.consensusModuleState !== 'ACTIVE' ? 'degraded' : null],
+                ['Election state', esc(title(c.electionState)), 'Closed means no election is running.', c.electionState && c.electionState !== 'CLOSED' ? 'degraded' : null],
+                ['Control toggle', esc(title(c.controlToggle)), 'How ClusterTool asks for a snapshot, suspend, resume or shutdown; neutral when idle.'],
+                ['Leadership term', num(c.leadershipTermId), 'Raft term: rises by one with every election.'],
+                ['Commit position', num(c.commitPosition), 'Log bytes a majority has recorded; only these are final.'],
+                ['Elections', num(c.electionCount), 'Elections since this node started, including the first one.'],
+                ['Snapshots', num(c.snapshotCount), 'State snapshots taken; recovery replays the log from the latest one.']
+            ]) + '</div><div>' + factRows([
+                ['Consensus module errors', num(c.errors), 'Errors and cluster warnings counted by the consensus module.', flag(c.errors, 'degraded')],
+                ['Service errors', num(c.serviceErrors), 'Exceptions thrown by the validator while applying the log.', flag(c.serviceErrors, 'critical')],
+                ['Session timeouts', num(c.clientTimeouts), 'Client sessions the cluster closed after they went quiet.', flag(c.clientTimeouts, 'degraded')],
+                ['Invalid requests', num(c.invalidRequests), 'Ingress messages the cluster rejected.'],
+                ['Consensus module worst cycle', duration(c.maxCycleTimeNs), 'Longest single duty cycle; ' + num(c.cycleTimeThresholdExceeded) + ' over the threshold.', flag(c.cycleTimeThresholdExceeded, 'notice')],
+                ['Service worst cycle', duration(c.serviceMaxCycleTimeNs), 'Longest single duty cycle of the validator state machine; ' + num(c.serviceCycleTimeThresholdExceeded) + ' over the threshold.', flag(c.serviceCycleTimeThresholdExceeded, 'notice')]
+            ]) + '</div></div>';
+        },
+        transport: (data) => {
+            const driver = (data.driver || []).slice().sort((a, b) => a.id - b.id);
+            const streams = data.streams || [];
+            return '<div class="cols"><div><div class="section-head"><h2>Media driver</h2><p class="lede">System counters of this validator\'s embedded media driver.</p></div>'
+                + '<div class="scroll-x"><table class="tt"><thead><tr><th scope="col" class="r">Id</th><th scope="col">Counter</th><th scope="col" class="r">Value</th></tr></thead><tbody>'
+                + driver.map((d) => '<tr><td class="r muted">' + esc(d.id) + '</td><td>' + esc(d.label) + '</td><td class="r">' + num(d.value) + '</td></tr>').join('')
+                + '</tbody></table></div><div><div class="section-head"><h2>Streams</h2><p class="lede">Positions and limits per publication, subscription and image, as AeronStat prints them.</p></div>'
+                + '<div class="scroll-x"><table class="tt"><thead><tr><th scope="col" class="r">Id</th><th scope="col">Counter</th><th scope="col" class="r">Value</th></tr></thead><tbody>'
+                + (streams.length ? streams.map((s) => '<tr><td class="r muted">' + esc(s.id) + '</td><td class="wrap"><span class="mono">' + esc(s.label) + '</span></td><td class="r nowrap">' + counterValue(s) + '</td></tr>').join('') : '<tr><td colspan="3" class="muted">No stream counters.</td></tr>')
+                + '</tbody></table></div></div>';
+        },
+        archive: (data) => {
+            const a = data.archive || {};
+            const recordings = a.recordings || [];
+            return '<div class="cols"><div><div class="section-head"><h2>Archive</h2><p class="lede">The archive records the cluster log to disk; replay feeds catch-up and recovery.</p></div>' + factRows([
+                ['Recordings', num(recordings.length), 'Streams the archive is recording; the cluster log is one of them.'],
+                ['Bytes written', bytes(a.totalWriteBytes), 'Total bytes the recorder has written to segment files.'],
+                ['Control sessions', num(a.controlSessions), 'Clients connected to the archive, such as the consensus module.'],
+                ['Recording sessions', num(a.recordingSessions), 'Recordings in progress.'],
+                ['Replay sessions', num(a.replaySessions), 'Replays in progress, for catch-up or recovery.'],
+                ['Archive errors', num(a.errors), 'Recording or replay failures.', isNum(a.errors) && a.errors > 0 ? 'critical' : null],
+                ['Worst cycle', duration(a.maxCycleTimeNs), num(a.cycleTimeThresholdExceeded) + ' cycles over the threshold.']
+            ]) + '</div><div><div class="section-head"><h2>Recordings</h2><p class="lede">Each stream the archive is recording, with its recorded position.</p></div><div class="scroll-x"><table class="tt"><thead><tr><th scope="col" class="r">Counter</th><th scope="col">Recording</th><th scope="col" class="r">Position</th></tr></thead><tbody>'
+                + (recordings.length ? recordings.map((r) => '<tr><td class="r muted">' + esc(r.counterId) + '</td><td class="wrap"><span class="mono">' + esc(r.label) + '</span></td><td class="r">' + num(r.position) + '</td></tr>').join('') : '<tr><td colspan="3" class="muted">No active recordings.</td></tr>')
+                + '</tbody></table></div></div>';
+        },
+        terms: (data) => {
+            const log = data.recordingLog || {};
+            const missing = unavailable(log);
+            if (missing) return missing;
+            const terms = log.terms || [];
+            const snapshots = log.snapshots || [];
+            return '<div class="section-head"><h2>Leadership terms</h2><p class="lede">From the recording log: where each term starts and ends in the cluster log.</p></div>'
+                + '<div class="scroll-x"><table class="tt fit"><thead><tr><th scope="col" class="r">Term</th><th scope="col" class="r">From</th><th scope="col" class="r">To</th><th scope="col" class="r">Length</th><th scope="col">Started</th><th scope="col" class="r">Recording</th><th scope="col">Entry</th></tr></thead><tbody>'
+                + (terms.length ? terms.map((t) => '<tr><td class="r key">' + esc(t.leadershipTermId) + '</td><td class="r">' + num(t.termBaseLogPosition) + '</td><td class="r">' + (t.open ? '<span class="muted">open</span>' : num(t.logPosition)) + '</td><td class="r">' + (t.open ? '—' : bytes(t.logPosition - t.termBaseLogPosition)) + '</td><td class="nowrap">' + when(t.timestamp) + '</td><td class="r">' + esc(t.recordingId) + '</td><td>' + (t.valid ? 'Valid' : '<span class="text-critical">Invalid</span>') + '</td></tr>').join('') : '<tr><td colspan="7" class="muted">No terms recorded yet.</td></tr>')
+                + '</tbody></table></div>'
+                + '<div class="section"><div class="section-head"><h2>Snapshots</h2>' + (snapshots.length ? '<p class="lede">Service id −1 is the consensus module\'s own snapshot.</p>' : '') + '</div>'
+                + (snapshots.length ? '<div class="scroll-x"><table class="tt"><thead><tr><th scope="col" class="r">Term</th><th scope="col" class="r">Log position</th><th scope="col" class="r">Service</th><th scope="col">Taken</th><th scope="col" class="r">Recording</th><th scope="col">Entry</th></tr></thead><tbody>'
+                    + snapshots.map((s) => '<tr><td class="r">' + esc(s.leadershipTermId) + '</td><td class="r">' + num(s.logPosition) + '</td><td class="r">' + esc(s.serviceId) + '</td><td class="nowrap">' + when(s.timestamp) + '</td><td class="r">' + esc(s.recordingId) + '</td><td>' + (s.standby ? 'Standby' : (s.valid ? 'Valid' : '<span class="text-critical">Invalid</span>')) + '</td></tr>').join('')
+                    + '</tbody></table></div>' : '<p class="state">No snapshots taken yet: a restart replays the whole log.</p>') + '</div>';
+        },
+        counters: (data) => {
+            const filter = state.filter.trim().toLowerCase();
+            const all = data.counters || [];
+            const shown = filter ? all.filter((c) => (c.label + ' ' + c.type + ' ' + c.id).toLowerCase().includes(filter)) : all;
+            return '<div class="counter-filter"><label class="field"><span>Filter</span><input type="search" id="counter-filter" value="' + esc(state.filter) + '" placeholder="label, type or id" autocomplete="off"></label><span class="muted">' + num(shown.length) + ' of ' + num(all.length) + ' counters</span></div>'
+                + '<div class="scroll-x"><table class="tt"><thead><tr><th scope="col" class="r">Id</th><th scope="col">Type</th><th scope="col">Label</th><th scope="col" class="r">Value</th></tr></thead><tbody>'
+                + (shown.length ? shown.map((c) => '<tr><td class="r muted">' + esc(c.id) + '</td><td class="nowrap">' + esc(title(c.type)) + ' <span class="muted">' + esc(c.typeId) + '</span></td><td class="wrap"><span class="mono">' + esc(c.label) + '</span></td><td class="r nowrap">' + counterValue(c) + '</td></tr>').join('') : '<tr><td colspan="4" class="muted">No counter matches “' + esc(state.filter) + '”.</td></tr>')
+                + '</tbody></table></div>';
+        },
+        errors: (data) => {
+            const errors = data.errors || {};
+            const components = Object.entries(errors.components || {}).map(([name, value]) => esc(name) + ': ' + (isNum(value) ? num(value) : '<span class="text-critical">unreadable</span>')).join(' · ');
+            const entries = errors.entries || [];
+            return '<p class="lede">Each distinct error once, with how often it happened. Logs read: ' + components + '.</p>'
+                + (entries.length ? '<div class="scroll-x"><table class="tt" style="margin-top:12px"><thead><tr><th scope="col">Component</th><th scope="col" class="r">Count</th><th scope="col">Last</th><th scope="col">First</th><th scope="col">Error</th></tr></thead><tbody>'
+                    + entries.map((e) => '<tr><td class="nowrap">' + esc(title(e.component)) + '</td><td class="r">' + num(e.observationCount) + '</td><td class="nowrap">' + when(e.lastObservationMs) + '</td><td class="nowrap">' + when(e.firstObservationMs) + '</td><td class="wrap"><details><summary>' + esc(e.message) + '</summary><pre class="trace">' + esc(e.detail) + '</pre></details></td></tr>').join('')
+                    + '</tbody></table></div>' : '<p class="state">No errors recorded since these components started.</p>');
+        },
+        loss: (data) => {
+            const loss = data.loss || {};
+            const missing = unavailable(loss);
+            if (missing) return missing;
+            const entries = loss.entries || [];
+            return '<p class="lede">Each stream and source where the driver detected lost data, from the loss report.</p>'
+                + (entries.length ? '<div class="scroll-x"><table class="tt" style="margin-top:12px"><thead><tr><th scope="col" class="r">Stream</th><th scope="col" class="r">Session</th><th scope="col">Source</th><th scope="col" class="r">Observations</th><th scope="col" class="r">Bytes lost</th><th scope="col">Last</th><th scope="col">Channel</th></tr></thead><tbody>'
+                    + entries.map((l) => '<tr><td class="r key">' + esc(l.streamId) + '</td><td class="r">' + esc(l.sessionId) + '</td><td class="mono">' + esc(l.source) + '</td><td class="r">' + num(l.observationCount) + '</td><td class="r">' + bytes(l.totalBytesLost) + '</td><td class="nowrap">' + when(l.lastObservationMs) + '</td><td class="wrap"><span class="mono">' + esc(l.channel) + '</span></td></tr>').join('')
+                    + '</tbody></table></div>' : '<p class="state">No loss recorded since this driver started.</p>');
+        }
+    };
+
+    function renderCounts(data) {
+        const counts = {
+            transport: (data.streams || []).length,
+            archive: ((data.archive || {}).recordings || []).length,
+            terms: ((data.recordingLog || {}).terms || []).length,
+            counters: (data.counters || []).length,
+            errors: (data.errors || {}).distinctCount,
+            loss: ((data.loss || {}).entries || []).length
+        };
+        document.querySelectorAll('[data-count]').forEach((el) => {
+            const value = counts[el.dataset.count];
+            el.textContent = isNum(value) ? nf.format(value) : '';
+        });
+    }
+
+    function renderPanel() {
+        const panel = $('panel');
+        document.querySelectorAll('[role="tab"]').forEach((tab) => {
+            const selected = tab.dataset.tab === state.tab;
+            tab.setAttribute('aria-selected', String(selected));
+            tab.tabIndex = selected ? 0 : -1;
+        });
+        panel.setAttribute('aria-labelledby', 'tab-' + state.tab);
+        if (!state.data) {
+            panel.innerHTML = '<p class="state">Reading Aeron counters…</p>';
+            return;
+        }
+        const filter = document.getElementById('counter-filter');
+        const caret = filter && document.activeElement === filter ? filter.selectionStart : null;
+        const open = new Set(Array.from(panel.querySelectorAll('details')).filter((d) => d.open).map((d) => d.textContent.slice(0, 200)));
+        panel.innerHTML = PANELS[state.tab](state.data);
+        panel.querySelectorAll('details').forEach((d) => { if (open.has(d.textContent.slice(0, 200))) d.open = true; });
+        const input = document.getElementById('counter-filter');
+        if (input) {
+            input.addEventListener('input', () => { state.filter = input.value; renderPanel(); });
+            if (caret != null) { input.focus(); input.setSelectionRange(caret, caret); }
+        }
+    }
+
+    function render() {
+        const data = state.data;
+        $('alert').innerHTML = state.error ? '<p class="state error">' + esc(state.error) + '</p>' : '';
+        if (!data) {
+            renderPanel();
+            return;
+        }
+        renderFacts(data);
+        renderLine(data);
+        renderTimetable(data);
+        renderNetwork(data);
+        renderMembers(data);
+        renderWatch(data);
+        renderCounts(data);
+        renderPanel();
+    }
+
+    async function load() {
+        try {
+            const response = await fetch(STAT_URL, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+            if (response.status === 401) {
+                location.href = '/login?next=' + encodeURIComponent(location.pathname + location.hash);
+                return;
+            }
+            const body = await response.json();
+            if (!response.ok) {
+                throw new Error(body.error || body.message || ('HTTP ' + response.status));
+            }
+            state.data = body.data || body;
+            state.sourceMs = body.sourceTimestampMs || state.data.readAtMs;
+            pushSample(state.data);
+            state.error = body.degraded ? 'Showing the last good reading: ' + (body.degradedReason || 'the latest read failed') : null;
+        } catch (error) {
+            state.error = state.data
+                ? 'Could not refresh: ' + error.message + '. Showing the reading from ' + when(state.sourceMs) + '.'
+                : 'Aeron is not readable on this validator: ' + error.message;
+        }
+        render();
+    }
+
+    function selectTab(name, focus) {
+        if (!TABS.includes(name)) return;
+        state.tab = name;
+        history.replaceState(null, '', '#' + name);
+        renderPanel();
+        if (focus) $('tab-' + name).focus();
+    }
+
+    $('tabs').addEventListener('click', (event) => {
+        const tab = event.target.closest('[role="tab"]');
+        if (tab) selectTab(tab.dataset.tab, false);
+    });
+    $('tabs').addEventListener('keydown', (event) => {
+        const index = TABS.indexOf(state.tab);
+        const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: TABS.length - 1 }[event.key];
+        if (next == null) return;
+        event.preventDefault();
+        selectTab(TABS[(next + TABS.length) % TABS.length], true);
+    });
+    $('auto').addEventListener('click', () => {
+        state.paused = !state.paused;
+        $('auto').setAttribute('aria-pressed', String(!state.paused));
+        $('auto').textContent = state.paused ? 'Paused' : 'Auto 2 s';
+    });
+    $('refresh').addEventListener('click', load);
+    window.addEventListener('resize', () => {
+        if (!state.data) return;
+        renderLine(state.data);
+        renderTimetable(state.data);
+        renderNetwork(state.data);
+    });
+    $('windows').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-window]');
+        if (!button) return;
+        state.windowMs = Number(button.dataset.window);
+        document.querySelectorAll('#windows [data-window]').forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+        if (state.data) renderTimetable(state.data);
+    });
+    document.addEventListener('click', (event) => {
+        const member = event.target.closest('#members [data-member], #network [data-member], #timetable [data-member]');
+        const link = event.target.closest('#links [data-link], #network [data-link]');
+        if (member) select('member', member.getAttribute('data-member'));
+        else if (link) select('link', link.getAttribute('data-link'));
+    });
+    requestAnimationFrame(animate);
+    window.addEventListener('hashchange', () => selectTab(location.hash.slice(1), false));
+
+    const initial = location.hash.slice(1);
+    if (TABS.includes(initial)) state.tab = initial;
+    render();
+    load();
+    setInterval(() => {
+        if (!state.paused && !document.hidden) load();
+        else if (state.data) renderFacts(state.data);
+    }, REFRESH_MS);
+})();
+</script>
+</body>
+</html>
