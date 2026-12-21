@@ -36,7 +36,7 @@ organization does not make a resend a new proposal. A delete records its id even
 when its target is already gone, so resending it cannot delete a node created later.
 A proposal that was rejected or failed without effect may be resent.
 
-In mock mode (the default) only the payment is simulated. In every mode the wallet
+In mock mode only the payment is simulated; the mode has no default and must be set. In every mode the wallet
 must be registered and the signature is verified at entry, again before replication,
 and by every member when it applies the proposal.
 

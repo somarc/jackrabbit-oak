@@ -27,6 +27,7 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -92,6 +93,43 @@ public class PaymentModeBindingTest {
         Files.writeString(store.resolve(PaymentModeBinding.FILE_NAME), "garbage\n");
 
         assertRefused(store, BlockchainConfig.Mode.MOCK, "created in payment mode ''");
+    }
+
+    @Test
+    public void aChainBackedModeRefusesAStoreWithContentButNoBinding() throws Exception {
+        Path journal = tempFolder.newFolder("journal").toPath();
+        Files.writeString(journal.resolve("journal.log"), "");
+        Path aeron = tempFolder.newFolder("aeron").toPath();
+        Files.createDirectories(aeron.resolve("aeron-cluster-node-2").resolve("cluster"));
+
+        for (Path store : new Path[] {journal, aeron}) {
+            for (BlockchainConfig.Mode mode : new BlockchainConfig.Mode[] {BlockchainConfig.Mode.LOCAL,
+                    BlockchainConfig.Mode.SEPOLIA}) {
+                assertRefused(store, mode, "holds content but no " + PaymentModeBinding.FILE_NAME);
+            }
+            assertFalse(Files.exists(store.resolve(PaymentModeBinding.FILE_NAME)));
+        }
+    }
+
+    @Test
+    public void anUnboundStoreWithContentStillBindsToMock() throws Exception {
+        Path store = tempFolder.newFolder("store").toPath();
+        Files.writeString(store.resolve("journal.log"), "");
+
+        PaymentModeBinding.bind(store, BlockchainConfig.Mode.MOCK);
+
+        assertEquals("mock", KeystoreCrypto.load(store.resolve(PaymentModeBinding.FILE_NAME)).getProperty("mode"));
+    }
+
+    @Test
+    public void provisionedKeysAreNotContent() throws Exception {
+        Path store = tempFolder.newFolder("store").toPath();
+        Files.writeString(store.resolve("pq-identity.properties"), "");
+        Files.writeString(store.resolve("validator-keystore.properties"), "");
+
+        PaymentModeBinding.bind(store, BlockchainConfig.Mode.LOCAL);
+
+        assertEquals("local", KeystoreCrypto.load(store.resolve(PaymentModeBinding.FILE_NAME)).getProperty("mode"));
     }
 
     private static void assertRefused(Path store, BlockchainConfig.Mode mode, String fragment) throws Exception {
