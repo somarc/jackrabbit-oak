@@ -28,6 +28,7 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.io.ObjectOutputStream;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -232,10 +233,11 @@ public class ProposalQueueCheckpointTest {
         var proposal = new PausedProposal();
         queue.start();
         try {
-            seed(queue, proposal);
+            seed(queue, proposal, proposal("other", ProposalState.PROCESSED, DurabilityState.PENDING));
             queue.updateDurability("paused", DurabilityState.PENDING, null, null);
             assertTrue(proposal.captured.await(5, TimeUnit.SECONDS));
-            queue.updateDurability("paused", DurabilityState.ACKED, "head", null);
+            // The paused proposal's own update would wait for its snapshot; update another one.
+            queue.updateDurability("other", DurabilityState.ACKED, "head", null);
             assertEquals(2L, stat(queue, "persistencePendingChanges"));
             // Make the first completed attempt overrun one configured interval.
             Thread.sleep(50);
@@ -245,7 +247,7 @@ public class ProposalQueueCheckpointTest {
             assertEquals(2L, stat(queue, "persistenceFlushCount"));
             assertTrue(stat(queue, "persistenceFlushOverrunCount") >= 1);
             assertTrue(stat(queue, "persistenceFlushLastNanos") > 0);
-            assertTrue(savedIds(root).isEmpty());
+            assertEquals(Set.of("paused"), savedIds(root));
         } finally {
             proposal.resume.countDown();
             queue.stop();
@@ -260,20 +262,20 @@ public class ProposalQueueCheckpointTest {
         ExecutorService caller = Executors.newSingleThreadExecutor();
         queue.start();
         try {
-            seed(queue, proposal);
+            seed(queue, proposal, proposal("other", ProposalState.PROCESSED, DurabilityState.PENDING));
             queue.updateDurability("paused", DurabilityState.PENDING, null, null);
             assertEquals(0L, stat(queue, "persistenceFlushCount"));
             caller.submit(() -> queue.updateDurability("paused", DurabilityState.PENDING, null, null))
                 .get(3, TimeUnit.SECONDS);
             assertTrue(proposal.captured.await(5, TimeUnit.SECONDS));
             assertEquals("proposal-persist-flusher", proposal.writer);
-            queue.updateDurability("paused", DurabilityState.ACKED, "head", null);
+            queue.updateDurability("other", DurabilityState.ACKED, "head", null);
             var stopped = caller.submit(queue::stop);
             proposal.resume.countDown();
             stopped.get(5, TimeUnit.SECONDS);
             assertEquals(2L, stat(queue, "persistenceFlushCount"));
             assertEquals(0L, stat(queue, "persistencePendingChanges"));
-            assertTrue(savedIds(root).isEmpty());
+            assertEquals(Set.of("paused"), savedIds(root));
         } finally {
             proposal.resume.countDown();
             caller.shutdownNow();
@@ -304,6 +306,86 @@ public class ProposalQueueCheckpointTest {
         } finally {
             queue.stop();
         }
+    }
+
+    @Test
+    public void checkpointNeverSeesALocalDurabilityFailureHalfWay() throws Exception {
+        assertCheckpointWaitsForTerminalTransition(ProposalState.PROCESSED,
+            queue -> queue.updateDurability("racing", DurabilityState.FAILED, null, "retries exhausted"));
+    }
+
+    @Test
+    public void checkpointNeverSeesARejectionHalfWay() throws Exception {
+        assertCheckpointWaitsForTerminalTransition(ProposalState.VERIFIED, queue -> {
+            var reject = ProposalQueueManagerOptimized.class.getDeclaredMethod(
+                "transitionProposalToRejected", QueuedProposal.class, String.class);
+            reject.setAccessible(true);
+            reject.invoke(queue, queue.getProposal("racing"), "rejected");
+        });
+    }
+
+    /**
+     * Holds a terminal transition after it cleared the payload reference and before it wrote the terminal state, runs
+     * a checkpoint meanwhile, then restarts from that checkpoint with no replicated decision.
+     */
+    private void assertCheckpointWaitsForTerminalTransition(ProposalState state, Transition transition)
+            throws Exception {
+        Path root = directory.newFolder().toPath();
+        var racing = new HeldReleaseProposal(state);
+        attach(new ProposalPayloadStore(root.resolve("payloads"), false), racing);
+        // An async writer that is never started: only the explicit checkpoint below reaches the disk.
+        var queue = manager(root, 60_000, 0);
+        seed(queue, racing);
+        queue.updateDurability("racing", DurabilityState.PENDING, null, null);
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        try {
+            racing.hold = true;
+            var transitioned = threads.submit(() -> {
+                transition.run(queue);
+                return null;
+            });
+            assertTrue(racing.held.await(5, TimeUnit.SECONDS));
+            assertNull(racing.getPayloadRef());
+            var checkpointThread = new java.util.concurrent.atomic.AtomicReference<Thread>();
+            var checkpoint = threads.submit(() -> {
+                checkpointThread.set(Thread.currentThread());
+                return invoke(queue, "flushPersistedProposals");
+            });
+            // Fixed: the checkpoint blocks on the proposal. Unfixed: it completes inside the transition's window.
+            assertTrue(waitForCondition(() -> checkpoint.isDone() || blockedOn(checkpointThread.get(), racing),
+                5000, 1));
+            racing.release.countDown();
+            transitioned.get(5, TimeUnit.SECONDS);
+            assertEquals(Boolean.TRUE, checkpoint.get(5, TimeUnit.SECONDS));
+        } finally {
+            racing.release.countDown();
+            threads.shutdownNow();
+        }
+
+        var entries = new ProposalPersistenceStore(root).load();
+        assertNotNull(entries);
+        for (QueuedProposal saved : entries) {
+            assertTrue("checkpointed a terminal transition half-way: " + saved.getState() + " without its payload",
+                saved.getPayloadRef() != null || saved.getState() == ProposalState.REJECTED
+                    || saved.getDurabilityState() != DurabilityState.PENDING);
+        }
+        var restarted = manager(root, 0, 1);
+        restore(restarted);
+        assertNull("restored without its payload", restarted.getProposal("racing"));
+    }
+
+    @FunctionalInterface
+    private interface Transition {
+        void run(ProposalQueueManagerOptimized queue) throws Exception;
+    }
+
+    private static boolean blockedOn(Thread thread, Object monitor) {
+        if (thread == null) {
+            return false;
+        }
+        var info = ManagementFactory.getThreadMXBean().getThreadInfo(thread.getId());
+        return info != null && info.getThreadState() == Thread.State.BLOCKED && info.getLockInfo() != null
+            && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(monitor);
     }
 
     @Test
@@ -540,6 +622,34 @@ public class ProposalQueueCheckpointTest {
 
     private static void awaitDrained(ProposalQueueManagerOptimized queue) throws InterruptedException {
         assertTrue("pending changes drained", waitForCondition(() -> stat(queue, "persistencePendingChanges") == 0, 5000, 5));
+    }
+
+    /** Holds a payload release after the reference is cleared, inside the transition's critical section. */
+    private static final class HeldReleaseProposal extends QueuedProposal {
+        private final CountDownLatch held = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private volatile boolean hold;
+
+        private HeldReleaseProposal(ProposalState state) {
+            super("racing", "racing", System.currentTimeMillis(), Long.MAX_VALUE, state);
+            setWalletAddress(WALLET);
+        }
+
+        @Override
+        public void setPayloadSha256(String payloadSha256) {
+            super.setPayloadSha256(payloadSha256);
+            if (hold && payloadSha256 == null) {
+                held.countDown();
+                try {
+                    if (!release.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("payload release not resumed");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }
+        }
     }
 
     private static final class FailingOnceProposal extends QueuedProposal {

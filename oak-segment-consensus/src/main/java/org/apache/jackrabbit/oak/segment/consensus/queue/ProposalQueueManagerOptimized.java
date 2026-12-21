@@ -1082,10 +1082,12 @@ public class ProposalQueueManagerOptimized {
                 continue;
             }
 
-            proposal.setState(ProposalState.PENDING);
-            proposal.setConfirmedBlock(null);
-            proposal.setRejectionReason(null);
-            proposal.overrideTimeoutTimestamp(nowMs + restoreTimeoutMs);
+            synchronized (proposal) {
+                proposal.setState(ProposalState.PENDING);
+                proposal.setConfirmedBlock(null);
+                proposal.setRejectionReason(null);
+                proposal.overrideTimeoutTimestamp(nowMs + restoreTimeoutMs);
+            }
             unverifiedQueue.offer(proposal);
             restoredPending++;
         }
@@ -1622,16 +1624,22 @@ public class ProposalQueueManagerOptimized {
         proposal.setPayloadSha256(null);
     }
 
+    /**
+     * Callers that release a payload on a terminal transition hold the proposal's monitor across the release and the
+     * state write, so a checkpoint, which snapshots each proposal under its monitor, never sees one without the other.
+     */
     private void cleanupPayload(QueuedProposal proposal) {
         if (proposal == null) {
             return;
         }
-        String payloadRef = proposal.getPayloadRef();
-        long payloadSizeBytes = proposal.getPayloadSizeBytes();
-        if (payloadRef != null && !payloadRef.isEmpty()) {
-            payloadStore.deletePayload(payloadRef, payloadSizeBytes);
+        synchronized (proposal) {
+            String payloadRef = proposal.getPayloadRef();
+            long payloadSizeBytes = proposal.getPayloadSizeBytes();
+            if (payloadRef != null && !payloadRef.isEmpty()) {
+                payloadStore.deletePayload(payloadRef, payloadSizeBytes);
+            }
+            clearPayloadState(proposal);
         }
-        clearPayloadState(proposal);
     }
 
     private boolean hasRestorablePayload(QueuedProposal proposal) {
@@ -1668,9 +1676,11 @@ public class ProposalQueueManagerOptimized {
         if (proposal == null) {
             return;
         }
-        cleanupPayload(proposal);
-        proposal.setState(ProposalState.REJECTED);
-        proposal.setRejectionReason(reason);
+        synchronized (proposal) {
+            cleanupPayload(proposal);
+            proposal.setState(ProposalState.REJECTED);
+            proposal.setRejectionReason(reason);
+        }
         totalRejectedCount.incrementAndGet();
     }
     
@@ -2027,6 +2037,7 @@ public class ProposalQueueManagerOptimized {
     /**
      * A checkpointed proposal that finished before the next checkpoint has already released its payload. The
      * replicated log's decision restores it as processed; without one it is skipped like any missing payload.
+     * Runs before the proposal is tracked, so no checkpoint can see it yet.
      */
     private boolean takeDecisionForReleasedPayload(QueuedProposal proposal) {
         if (payloadStore.hasPayload(proposal.getPayloadRef())) {
@@ -2302,9 +2313,11 @@ public class ProposalQueueManagerOptimized {
                         proposal.getWalletAddress(), proposal.getPath());
                     
                     long verifiedAtMs = System.currentTimeMillis();
-                    proposal.setState(ProposalState.VERIFIED);
-                    proposal.setConfirmedBlock(proof.getBlockNumber());
-                    proposal.setVerifiedTimestampMs(verifiedAtMs);
+                    synchronized (proposal) {
+                        proposal.setState(ProposalState.VERIFIED);
+                        proposal.setConfirmedBlock(proof.getBlockNumber());
+                        proposal.setVerifiedTimestampMs(verifiedAtMs);
+                    }
                     long persistStartNs = System.nanoTime();
                     persistProposals();
                     long persistNanos = System.nanoTime() - persistStartNs;

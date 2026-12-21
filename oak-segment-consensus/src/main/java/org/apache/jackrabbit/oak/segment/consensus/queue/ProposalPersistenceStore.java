@@ -95,8 +95,14 @@ final class ProposalPersistenceStore {
         try {
             List<StoredProposal> manifest = new ArrayList<>();
             for (QueuedProposal proposal : proposals) {
-                if (proposal != null && include.test(proposal)) {
-                    manifest.add(StoredProposal.from(proposal));
+                if (proposal == null) {
+                    continue;
+                }
+                // Terminal transitions write state and payload fields under this monitor.
+                synchronized (proposal) {
+                    if (include.test(proposal)) {
+                        manifest.add(StoredProposal.from(proposal));
+                    }
                 }
             }
             Path tempFile = storeFile.resolveSibling(storeFile.getFileName() + ".tmp");
