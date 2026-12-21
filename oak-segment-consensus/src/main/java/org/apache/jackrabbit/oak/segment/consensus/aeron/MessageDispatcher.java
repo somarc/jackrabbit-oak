@@ -146,9 +146,9 @@ public class MessageDispatcher {
      * become the state of a member in another. So does a charter for another mode. Null turns the check off.
      * <p>
      * Entries without a stamp were written before stamping: a mock member still applies them. A chain-backed member
-     * rejects them, and a write or delete whose admission stamp is missing or unknown. Every member writes both
-     * stamps, so such an entry was not admitted by a member, and its legacy signature binds neither the chain nor
-     * the path.
+     * stops on them, and on a write or delete whose admission stamp is missing or unknown: every member writes both
+     * stamps, so such an entry came from a build from before stamping, and its legacy signature binds neither the
+     * chain nor the path.
      */
     public void setPaymentMode(String paymentMode) {
         this.paymentMode = paymentMode;
@@ -158,8 +158,8 @@ public class MessageDispatcher {
     /**
      * Whether this member requires the signed admission envelope. While it does, a write or delete stamped
      * {@code "admission":"legacy"} stops this member instead of being applied, so a leader configured more loosely
-     * cannot weaken admission. Entries without the stamp (written before stamping) are applied, except by a
-     * chain-backed member ({@link #setPaymentMode}).
+     * cannot weaken admission. Entries without the stamp (written before stamping) are applied, except that a
+     * chain-backed member stops on them ({@link #setPaymentMode}).
      */
     public void setEnvelopeRequired(BooleanSupplier envelopeRequired) {
         this.envelopeRequired = envelopeRequired != null ? envelopeRequired : () -> false;
@@ -435,9 +435,7 @@ public class MessageDispatcher {
             return false;
         }
         requireSamePaymentMode(stringField(json, "paymentMode"), what);
-        if (isUnstampedOnChain(json, true, what)) {
-            return false;
-        }
+        requireStampsOnChain(json, true, what);
         requireAdmission(stringField(json, "admission"), what);
         if (isStaleTerm(longField(json, "term"))) {
             return false;
@@ -474,9 +472,7 @@ public class MessageDispatcher {
             return false;
         }
         requireSamePaymentMode(stringField(json, "paymentMode"), what);
-        if (isUnstampedOnChain(json, true, what)) {
-            return false;
-        }
+        requireStampsOnChain(json, true, what);
         requireAdmission(stringField(json, "admission"), what);
         if (isStaleTerm(longField(json, "term"))) {
             return false;
@@ -528,9 +524,7 @@ public class MessageDispatcher {
             return false;
         }
         requireSamePaymentMode(stringField(json, "paymentMode"), what);
-        if (isUnstampedOnChain(json, false, what)) {
-            return false;
-        }
+        requireStampsOnChain(json, false, what);
         try {
             apply.accept(json, entry);
         } catch (RuntimeException e) {
@@ -585,24 +579,31 @@ public class MessageDispatcher {
     }
 
     /**
-     * On a chain-backed member, rejects an entry without the stamps every member writes: the payment mode and, for a
-     * write or delete, its admission. The result depends only on the entry, so every member rejects it alike. A
-     * {@code legacy} admission stamp is left to {@link #requireAdmission}: only a misconfigured member writes one.
+     * On a chain-backed member, an entry without the stamps every member writes (the payment mode and, for a write or
+     * delete, its admission) stops this member like a stamp of another mode. Every member stamps what it appends, so
+     * such an entry was written by a build from before payment stamps; skipping it would let this member diverge from
+     * members that applied it. The result depends on the entry and this member's payment mode, which is the same on
+     * every running member (a member in another mode stops on the first stamped entry), and on nothing node-local.
+     * Entries below the replay floor never reach this check. A {@code legacy} admission stamp is left to
+     * {@link #requireAdmission}.
      */
-    private boolean isUnstampedOnChain(Map<String, Object> json, boolean mutation, String what) {
+    private void requireStampsOnChain(Map<String, Object> json, boolean mutation, String what) {
         if (!chainBacked) {
-            return false;
+            return;
         }
         String admission = stringField(json, "admission");
         String missing = stringField(json, "paymentMode") == null ? "payment mode stamp"
             : mutation && !OakEnvelope.ADMISSION_ENVELOPE.equals(admission)
                 && !OakEnvelope.ADMISSION_LEGACY.equals(admission) ? "admission stamp" : null;
         if (missing == null) {
-            return false;
+            return;
         }
-        log.warn("❌ Rejected {} without a {}: a member in payment mode '{}' applies only commands its members "
-            + "admitted and stamped", what, missing, paymentMode);
-        return true;
+        String reason = "This member runs in payment mode '" + paymentMode + "' but the " + what + " has no "
+            + missing + ": it was appended by a build from before payment stamps. A chain-backed member never applies "
+            + "an unstamped command, so it stops; recreate the store and Aeron log of every member if they were "
+            + "written before payment stamps, and run the same build on every member.";
+        log.error("❌ {}", reason);
+        throw new ReplicatedApplyException(reason, null);
     }
 
     /** A charter for another payment mode never becomes this member's charter, stamped or not: it stops. */

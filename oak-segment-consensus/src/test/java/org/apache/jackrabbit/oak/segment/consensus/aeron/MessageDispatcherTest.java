@@ -20,11 +20,13 @@ import org.agrona.DirectBuffer;
 import org.agrona.concurrent.AgentTerminationException;
 import org.apache.jackrabbit.oak.segment.consensus.queue.ProposalState;
 import org.apache.jackrabbit.oak.segment.consensus.queue.QueuedProposal;
+import org.apache.jackrabbit.oak.segment.consensus.security.OakEnvelope;
 import org.apache.jackrabbit.oak.segment.consensus.security.TestEnvelopes;
 import org.apache.jackrabbit.oak.segment.consensus.service.AppliedLogPosition;
 import org.apache.jackrabbit.oak.segment.consensus.service.MutationAuditMetadata;
 import org.apache.jackrabbit.oak.segment.consensus.validation.MutationRejectedException;
 import org.junit.Test;
+import org.junit.function.ThrowingRunnable;
 import org.mockito.Mockito;
 
 import java.nio.charset.StandardCharsets;
@@ -144,25 +146,27 @@ public class MessageDispatcherTest {
     }
 
     @Test
-    public void aChainBackedMemberRejectsCommandsNoMemberStamped() {
+    public void aChainBackedMemberStopsOnCommandsNoMemberStamped() {
         for (String mode : List.of("local", "sepolia")) {
             List<String> applied = new ArrayList<>();
             MessageDispatcher dispatcher = new MessageDispatcher(recording(applied));
             dispatcher.setPaymentMode(mode);
             for (AeronEncodedMessage command : mockAdmittedCommands(new AeronIngressWritePayloadBuilder())) {
-                assertFalse(mode + ": " + command.json, dispatch(dispatcher, command.templateId, command.json));
+                assertStopsUnstamped(mode, "payment mode stamp",
+                    () -> dispatch(dispatcher, command.templateId, command.json));
             }
             MessageDispatcher stores = storeCommandDispatcher(applied);
             stores.setPaymentMode(mode);
             for (AeronEncodedMessage command : storeCommands(new AeronIngressControlPayloadBuilder(), mode)) {
-                assertFalse(mode + ": " + command.json, dispatchAt(stores, command.templateId, command.json, 64));
+                assertStopsUnstamped(mode, "payment mode stamp",
+                    () -> dispatchAt(stores, command.templateId, command.json, 64));
             }
             assertTrue(mode + ": nothing unstamped is applied", applied.isEmpty());
         }
     }
 
     @Test
-    public void aChainBackedMemberRejectsAWriteOrDeleteWithoutAnAdmissionStamp() {
+    public void aChainBackedMemberStopsOnAWriteOrDeleteWithoutAnAdmissionStamp() {
         List<String> applied = new ArrayList<>();
         MessageDispatcher dispatcher = new MessageDispatcher(recording(applied));
         dispatcher.setPaymentMode("sepolia");
@@ -172,10 +176,91 @@ public class MessageDispatcherTest {
 
         for (String admission : List.of("", ",\"admission\":\"envelope-v2\"")) {
             String command = "{" + fields + admission + "}";
-            assertFalse(command, dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_WRITE_PROPOSAL, command));
-            assertFalse(command, dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_DELETE_PROPOSAL, command));
+            assertStopsUnstamped("sepolia", "admission stamp",
+                () -> dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_WRITE_PROPOSAL, command));
+            assertStopsUnstamped("sepolia", "admission stamp",
+                () -> dispatch(dispatcher, SimpleMessageHeader.TEMPLATE_ID_DELETE_PROPOSAL, command));
         }
         assertTrue("a legacy signature never applies on a chain-backed member", applied.isEmpty());
+    }
+
+    @Test
+    public void aChainBackedMemberAppliesStoreCommandsItsMembersStamped() {
+        for (String mode : List.of("local", "sepolia")) {
+            List<String> applied = new ArrayList<>();
+            MessageDispatcher dispatcher = storeCommandDispatcher(applied);
+            dispatcher.setPaymentMode(mode);
+
+            for (AeronEncodedMessage command : storeCommands(new AeronIngressControlPayloadBuilder(mode), mode)) {
+                assertTrue(mode + ": " + command.json, dispatchAt(dispatcher, command.templateId, command.json, 64));
+            }
+            assertEquals(List.of("charter", "directory", "release"), applied);
+        }
+    }
+
+    @Test
+    public void aChainBackedMemberAppliesAMixedBatchItsMembersStampedAndStopsAtAnUnstampedItem() {
+        List<String> applied = new ArrayList<>();
+        MessageDispatcher dispatcher = new MessageDispatcher(recording(applied));
+        dispatcher.setPaymentMode("local");
+        dispatcher.setEnvelopeRequired(() -> true);
+        AeronIngressWritePayloadBuilder leader = new AeronIngressWritePayloadBuilder("local");
+        QueuedProposal write = batchItem("p1", "/oak-chain/test/a", QueuedProposal.ProposalType.WRITE,
+            TestEnvelopes.textWrite("m"));
+        QueuedProposal delete = batchItem("p2", "/oak-chain/test/b", QueuedProposal.ProposalType.DELETE,
+            TestEnvelopes.delete("/oak-chain/test/b"));
+
+        AeronEncodedMessage batch = leader.buildWriteBatch(List.of(write, delete), null);
+        assertTrue(batch.json, dispatchAt(dispatcher, batch.templateId, batch.json, 64));
+        assertEquals(List.of("write", "delete"), applied);
+
+        AeronEncodedMessage unstamped = new AeronIngressWritePayloadBuilder().buildWriteBatch(List.of(write), null);
+        String mixed = batch.json.substring(0, batch.json.length() - 2) + ","
+            + unstamped.json.substring("{\"batch\":[".length());
+        assertStopsUnstamped("local", "payment mode stamp",
+            () -> dispatchAt(dispatcher, SimpleMessageHeader.TEMPLATE_ID_WRITE_BATCH, mixed, 128));
+        assertEquals("the stamped items before it applied", List.of("write", "delete", "write", "delete"), applied);
+    }
+
+    @Test
+    public void aChainBackedMemberSkipsUnstampedEntriesItAlreadyApplied() {
+        List<String> applied = new ArrayList<>();
+        MessageDispatcher dispatcher = new MessageDispatcher(recording(applied));
+        dispatcher.setPaymentMode("sepolia");
+        dispatcher.setReplayFloor(new AppliedLogPosition(128, 0, 1));
+        for (AeronEncodedMessage command : mockAdmittedCommands(new AeronIngressWritePayloadBuilder())) {
+            assertTrue(command.json, dispatchAt(dispatcher, command.templateId, command.json, 64));
+        }
+        MessageDispatcher stores = storeCommandDispatcher(applied);
+        stores.setPaymentMode("sepolia");
+        stores.setReplayFloor(new AppliedLogPosition(128, 0, 1));
+        for (AeronEncodedMessage command : storeCommands(new AeronIngressControlPayloadBuilder(), "sepolia")) {
+            assertTrue(command.json, dispatchAt(stores, command.templateId, command.json, 64));
+        }
+        assertTrue("entries below the replay floor are neither applied nor checked", applied.isEmpty());
+    }
+
+    private static void assertStopsUnstamped(String mode, String missing, ThrowingRunnable dispatch) {
+        MessageDispatcher.ReplicatedApplyException error =
+            assertThrows(MessageDispatcher.ReplicatedApplyException.class, dispatch);
+        assertTrue(error.getMessage(), error.getMessage().contains("runs in payment mode '" + mode + "'"));
+        assertTrue(error.getMessage(), error.getMessage().contains("has no " + missing));
+        assertTrue(error.getMessage(), error.getMessage().contains("before payment stamps"));
+    }
+
+    private static QueuedProposal batchItem(String id, String path, QueuedProposal.ProposalType type,
+                                            OakEnvelope envelope) {
+        QueuedProposal item = new QueuedProposal(id, "0xtx", 1L, 2L, ProposalState.PENDING);
+        item.setWalletAddress(TestEnvelopes.WALLET);
+        item.setPath(path);
+        item.setType(type);
+        if (type == QueuedProposal.ProposalType.WRITE) {
+            item.setContentType("page");
+            item.setMessage("m");
+        }
+        item.setSignature("0xsig");
+        item.setEnvelope(envelope);
+        return item;
     }
 
     @Test

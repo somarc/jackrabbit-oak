@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.consensus.server;
 
+import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendTuningConfig;
@@ -31,14 +32,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 public class GlobalStoreServerStartupValidationTest {
@@ -61,8 +62,29 @@ public class GlobalStoreServerStartupValidationTest {
 
         assertTrue(error.getMessage(), error.getMessage().contains("rpc.url"));
         assertFalse("store directory must not be created", Files.exists(storeDir));
-        verify(factory).createEthereumWallet(anyString());
-        verifyNoMoreInteractions(factory);
+        verifyNoInteractions(factory);
+    }
+
+    @Test
+    public void testStartRejectsAChainBackedModeWithoutIngressAuthenticationBeforeAnyFileOrKey() throws Exception {
+        config.set(BlockchainConfigTuningConfig.class, "mode", "local");
+        config.set(BlockchainConfigTuningConfig.class, "rpc.url", "http://127.0.0.1:8545");
+        config.set(BlockchainConfigTuningConfig.class, "contract.address", "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef");
+        config.set(AeronClusterConfig.class, "ingressAuth", "off");
+        BlockchainConfig.reset();
+        Path root = tempFolder.newFolder("chain-root").toPath();
+        Path storeDir = root.resolve("segmentstore-local");
+        GlobalStoreServer server = newServer(storeDir);
+        GlobalStoreServerComponentFactory factory = serverFactory(server);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, server::start);
+
+        assertTrue(error.getMessage(), error.getMessage().contains("requires Aeron ingress authentication"));
+        assertFalse("store directory must not be created", Files.exists(storeDir));
+        try (java.util.stream.Stream<Path> created = Files.list(root)) {
+            assertEquals("a refused start writes nothing", 0L, created.count());
+        }
+        verifyNoInteractions(factory);
     }
 
     @Test
@@ -75,8 +97,7 @@ public class GlobalStoreServerStartupValidationTest {
 
         assertTrue(error.getMessage(), error.getMessage().contains("The payment mode is not configured"));
         assertFalse("store directory must not be created", Files.exists(storeDir));
-        verify(factory).createEthereumWallet(anyString());
-        verifyNoMoreInteractions(factory);
+        verifyNoInteractions(factory);
     }
 
     @Test

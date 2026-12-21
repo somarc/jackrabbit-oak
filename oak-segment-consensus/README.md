@@ -231,7 +231,7 @@ The main settings, by PID (`…` is `org.apache.jackrabbit.oak.segment.`):
 | | `nodeId`, `hostnames` | `0`, `[]` (this member alone) | This validator's index in `hostnames`, one host per member; the count sets the cluster size on a fresh start. |
 | | `basePort` | `9000` | Aeron uses UDP ports `basePort + 100 × nodeId + 1…7`. |
 | | `selfUrl`, `peerUrls` | `http://localhost:<port>`, `[]` | This validator's HTTP URL and its peers'. Every member must be configured with the same URL set; genesis records it. |
-| | `ingressAuth` | `off` | `ml-dsa-65` admits an Aeron ingress session only from a trusted member that proves its ML-DSA-65 key; see [Security](#security). Use the same value on every validator; anything but `off` or `ml-dsa-65` fails startup. `local` and `sepolia` require `ml-dsa-65`: a chain-backed validator with `off` fails startup. |
+| | `ingressAuth` | `off` | `ml-dsa-65` admits an Aeron ingress session only from a trusted member that proves its ML-DSA-65 key; see [Security](#security). Use the same value on every validator; anything but `off` or `ml-dsa-65` fails startup. `local` and `sepolia` require `ml-dsa-65`: a chain-backed validator with `off` fails startup before it writes any file or loads a key. |
 | | `ingressAuthIdentity`, `ingressAuthTrustedKeys` | `<store>/pq-identity.properties`, `<store>/../pq-trusted-keys.txt` | This member's ML-DSA-65 identity, sealed like the wallet keystore, and one `<label> <base64 public key>` line per member, the same file on every member. |
 | | `socketSendBufferBytes`, `socketReceiveBufferBytes` | `16384`, `0` (the initial window) | Media driver socket buffers. The receive buffer must be at least `aeron.rcv.initial.window.length`, or Aeron refuses to start. |
 | | `mediaDriverTimeoutMs` | `60000` | Media driver liveness timeout (`driverTimeoutMs`). It also bounds how long a restart waits for a killed driver's directory; see [Restarting after a crash](#restarting-after-a-crash). |
@@ -259,7 +259,7 @@ The main settings, by PID (`…` is `org.apache.jackrabbit.oak.segment.`):
 | | `retained.generations` | `2` | GC generations cleanup keeps. At least `2`. Sets how long remote readers can read an old head. |
 | | `force.timeout.seconds` | `0` (no forced compaction) | How long Oak may block writers to finish a compaction that cannot catch up with concurrent commits. Keep it at `0` or a few seconds: replicated writes apply on Aeron's service thread and wait for the store. |
 | | `estimation.size.delta.bytes`, `memory.threshold.percent` | `1073741824`, `15` | Oak's guards: a run compacts only when the store grew by more than the delta since the last full GC (`0` always compacts), and stops when free heap drops below the threshold (`0` turns the check off). |
-| `…consensus.config.BlockchainConfigTuningConfig` | `mode` | none: must be set | `mock` simulates payments; every other check is the same as in the chain-backed modes. `local` (chain id 31337, epochs from the local clock) and `sepolia` (chain id 11155111) verify payments on chain and need the RPC URL and contract address. `mainnet` (chain id 1) is rejected in this version. Any other value, or none, fails startup. The first start records the mode and chain id in `<store>/payment-mode.properties`; a later start in another mode fails. `local` and `sepolia` also need `ingressAuth` `ml-dsa-65`. Checked before the store, HTTP or Aeron start. |
+| `…consensus.config.BlockchainConfigTuningConfig` | `mode` | none: must be set | `mock` simulates payments; every other check is the same as in the chain-backed modes. `local` (chain id 31337, epochs from the local clock) and `sepolia` (chain id 11155111) verify payments on chain and need the RPC URL and contract address. `mainnet` (chain id 1) is rejected in this version. Any other value, or none, fails startup. The first start records the mode and chain id in `<store>/payment-mode.properties`; a later start in another mode fails. `local` and `sepolia` also need `ingressAuth` `ml-dsa-65`, and refuse a store that holds content but no binding (see [Security](#security)). Checked before the store, keystore, HTTP or Aeron start. |
 | | `rpc.url` | none | Absolute `http(s)`/`ws(s)` URL with a host. At bridge start `eth_chainId` must equal the mode's chain id; a mismatch or an unreachable endpoint fails startup. Reported only as set or unset: provider URLs carry API keys. |
 | | `contract.address` | example address | Deployed Oak payment contract. The zero and example addresses are rejected; the address must hold code. Only logs emitted by this address are accepted. Ignored in `mock`, whose simulated payments name the zero address; every payment response and `/v1/blockchain/config` carry `"settlement": "simulated"` in mock and `"chain"` otherwise. |
 | | `contract.codehash` | none | keccak256 of the contract's deployed code (`eth_getCode`). A mismatch fails startup. Optional for `local` and `sepolia` (a warning prints the observed hash); required for `mainnet`. |
@@ -390,13 +390,34 @@ waited, and the process exits. Stop that process instead of deleting the file.
   explicitly; an unset mode is refused rather than read as `mock`. The first start
   writes `<store>/payment-mode.properties` (mode and chain id), and a start in any other
   mode fails before the store opens, so content admitted with simulated payments cannot
-  become the state of a chain-backed validator. Deleting that file rebinds the store; it
-  guards against mistakes, not against the operator. The leader stamps every replicated
+  become the state of a chain-backed validator. Deleting that file rebinds the store, except
+  that a chain-backed mode refuses an unbound store that holds content (below); it guards
+  against mistakes, not against the operator. The leader stamps every replicated
   command that changes the store (writes, deletes, charter, directory update, binary
-  release) with its `paymentMode`, and a member in another mode stops instead of
-  applying it. Entries without the stamp, written by older versions, still apply in
-  `mock`; a chain-backed member rejects them, alike on every member, since no member
-  admitted them.
+  release) with its `paymentMode`, and writes and deletes also with their `admission`;
+  a member in another mode stops instead of applying it. Entries without the stamps,
+  written by older versions, still apply in `mock`. A chain-backed member stops on
+  them as on another mode's stamp: every member of this version stamps what it appends,
+  so skipping such an entry would let a member that replays it diverge from members
+  that applied it. Entries below a member's applied watermark are not replayed, so a
+  restart of a store that already applied them is unaffected.
+- **Upgrading a chain-backed cluster from before payment stamps.** `local` and
+  `sepolia` stores and Aeron logs written before payment stamps (versions before
+  2026-12-17) hold unstamped entries: recreate the store and log of every member
+  instead of upgrading them, and do not roll such a cluster member by member. A
+  chain-backed start refuses a store that holds content (`journal.log` or an
+  `aeron-cluster-node-*` directory) but no `payment-mode.properties`; a store created in
+  the short window after the binding and before the stamps opens, and stops at its first
+  unstamped entry above its applied watermark.
+- **The log trusts its members.** Ingress authentication keeps out hosts that are not
+  members, not a member that misbehaves. A trusted member, or anyone holding its
+  ML-DSA-65 key, can still append an entry stamped for another payment mode, stamped
+  `legacy` where envelopes are required, or unstamped in a chain-backed mode. Every
+  member in the cluster's mode stops on it, and because the entry stays above each
+  member's applied watermark, stops again on every restart until the stores and log are
+  recreated: safety is kept, liveness is not. Genesis and durability reports
+  (`SEGMENT_PERSISTED`) carry no stamp by design: genesis is authored from the canonical
+  content and the configured member set, and a durability report changes no content.
 
 See the repository [security policy](../SECURITY.md).
 
@@ -471,7 +492,7 @@ binary) without reading it, the path against the derived one, and the
 turns off only the signature recovery. A member that requires envelopes stops on
 an entry stamped `legacy`, as on a payment-mode mismatch. Entries without the
 stamp, written by older versions, still apply with the legacy check in `mock`; a
-chain-backed member rejects a write or delete without it, so the legacy signature,
+chain-backed member stops on a write or delete without it, so the legacy signature,
 which binds neither the chain nor the path, never applies there.
 
 The legacy form (a `personal_sign` over the write's `message` or the delete's

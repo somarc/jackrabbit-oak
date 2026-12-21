@@ -131,12 +131,13 @@ public class GlobalStoreServer {
         // - Cluster wallet: Payment destination (read-only awareness)
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         
+        // Preflight first: a refused configuration leaves no store directory, keystore or loaded key behind.
+        File storeDir = startupPreflightCoordinator.prepare(storeDirectory);
+
         WalletStartupCoordinator.StartupResult walletStartup =
             walletStartupCoordinator.initialize(storeDirectory, components());
         this.wallet = walletStartup.wallet();
         final String finalClusterWallet = walletStartup.clusterWalletAddress();
-        
-        File storeDir = startupPreflightCoordinator.prepare(storeDirectory);
         
         // Initialize Oak FileStore
         log.info("Initializing Oak FileStore...");
