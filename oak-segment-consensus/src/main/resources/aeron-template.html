@@ -329,7 +329,7 @@
             const cx = x(commit);
             const behind = reachable.filter((m) => posOf(m) < commit);
             const missing = members(data).length - reachable.length;
-            const aspect = behind.length === 0 && missing === 0 ? '#1f8a4c' : '#e8a33d';
+            const aspect = behind.length === 0 && missing === 0 ? '#1b8046' : '#e8a33d';
             parts.push('<line x1="' + cx.toFixed(1) + '" y1="' + (lineY - 50) + '" x2="' + cx.toFixed(1) + '" y2="' + (lineY - 14) + '" stroke="#141414" stroke-width="2"/>');
             parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + (lineY - 50) + '" r="7" fill="' + aspect + '" stroke="#141414" stroke-width="2"/>');
             parts.push('<text x="' + (cx - 14).toFixed(1) + '" y="' + (lineY - 46) + '" font-size="12" font-weight="700" fill="#141414" text-anchor="end">commit ' + esc(num(commit)) + '</text>');

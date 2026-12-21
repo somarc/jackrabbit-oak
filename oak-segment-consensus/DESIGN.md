@@ -11,7 +11,7 @@ colors:
   ink-hover: "#333333"
   lamp-grey: "#9a9a9a"
   signal: "#d8232a"
-  go: "#1f8a4c"
+  go: "#1b8046"
   amber: "#e8a33d"
   amber-ink: "#7a4a00"
   amber-wash: "#fdf1dd"
@@ -184,7 +184,7 @@ A monochrome timetable with one signal red, a green and amber lamp pair, and fiv
 - Chart greys (SVG only): alternate term zones #e6e6e6 / #d2d2d2, dotted time grid #b5b5b5 (dash 1 4), "no reading" band #eeeeee.
 
 ### State
-- **Go** (#1f8a4c): the commit signal when every member is at it, the healthy posture lamp, "All clear".
+- **Go** (#1b8046): the commit signal when every member is at it, the healthy posture lamp, "All clear".
 - **Amber** (#e8a33d), **Amber Ink** (#7a4a00) on **Amber Wash** (#fdf1dd): degraded (commit signal with a member behind or missing, unreachable member rows, degraded watch rows, stale reading, warn posture).
 - **Critical** (#b3141b) on **Critical Wash** (#fbe9ea): critical rows, invalid terms, error states; always red text plus an icon, never colour alone.
 - **Notice Wash** (#eef3fa): informational watch rows.
@@ -208,7 +208,7 @@ A monochrome timetable with one signal red, a green and amber lamp pair, and fiv
 - **Headline** (700, 28px, 1.2): the selected route in the API Browser.
 - **Metric** (700, 22px; 18px under 720px): Dashboard consensus values; 18px posture label; 16px API Browser metric values.
 - **Title** (700, 16px, -0.005em): section heads under the 3px rule, the brand name.
-- **Body** (400, 14px, 1.45): prose and table cells; ledes capped at 75ch. Buttons 600 13px; tabs 600 14px; nav links 500 14px; notes 13px.
+- **Body** (400, 14px, 1.45): prose and table cells; ledes capped at 62ch (about 80 Helvetica characters) and set with text-wrap: pretty. Buttons 600 13px; tabs 600 14px; nav links 500 14px; notes 13px.
 - **Label** (700, 12px): table-head bars, metric keys, domain labels.
 - **Badge** (700, 11px, 0.08em, uppercase): the payment-mode badge only.
 - **Mono** (12.5px; 12px in traces; 11px on chart axes).

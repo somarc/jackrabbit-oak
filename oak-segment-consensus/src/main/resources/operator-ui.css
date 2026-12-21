@@ -23,7 +23,7 @@
     --muted: #555555;
     --faint: #6b6b6b;
     --signal: #d8232a;
-    --go: #1f8a4c;
+    --go: #1b8046;
     --amber: #e8a33d;
     --amber-ink: #7a4a00;
     --amber-wash: #fdf1dd;
@@ -220,7 +220,8 @@ code,
 .lede {
     margin: 0;
     color: var(--muted);
-    max-width: 75ch;
+    max-width: 62ch;
+    text-wrap: pretty;
 }
 
 .cols {
