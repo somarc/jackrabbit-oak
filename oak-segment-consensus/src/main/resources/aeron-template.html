@@ -372,7 +372,7 @@
     const TRACKED_STREAMS = { 100: 'log', 108: 'consensus', 101: 'ingress' };
     const STREAM_ORDER = [100, 108, 101];
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const history = [];
+    const readings = [];
     let links = [];
     let dotLayer = [];
 
@@ -382,7 +382,7 @@
 
     function pushSample(data) {
         const t = state.sourceMs || data.readAtMs;
-        if (history.length && history[history.length - 1].t === t) return;
+        if (readings.length && readings[readings.length - 1].t === t) return;
         const cluster = data.cluster || {};
         const sample = { t: t, term: cluster.leadershipTermId, commit: cluster.commitPosition, members: {}, pubs: {}, rcvs: {} };
         members(data).forEach((m) => {
@@ -394,14 +394,14 @@
                 if (c.typeId === 5) sample.rcvs[key] = c.value;
             });
         });
-        history.push(sample);
-        while (history.length && history[0].t < t - HISTORY_MS) history.shift();
+        readings.push(sample);
+        while (readings.length && readings[0].t < t - HISTORY_MS) readings.shift();
     }
 
     function rateOf(key) {
-        const last = history[history.length - 1];
-        for (let i = history.length - 2; i >= 0; i--) {
-            const earlier = history[i];
+        const last = readings[readings.length - 1];
+        for (let i = readings.length - 2; i >= 0; i--) {
+            const earlier = readings[i];
             if (last.t - earlier.t >= 3500 && isNum(earlier.pubs[key])) {
                 return Math.max(0, (last.pubs[key] - earlier.pubs[key]) * 1000 / (last.t - earlier.t));
             }
@@ -410,7 +410,7 @@
     }
 
     function buildLinks() {
-        const last = history[history.length - 1];
+        const last = readings[readings.length - 1];
         if (!last) return [];
         const byRoute = {};
         Object.keys(last.pubs).forEach((pubKey) => {
@@ -447,23 +447,29 @@
         const wrap = $('timetable');
         const width = Math.max(wrap.clientWidth, 320);
         const height = 240, left = 70, right = 16, top = 22, bottom = 8;
-        const last = history[history.length - 1];
-        const samples = last ? history.filter((s) => s.t >= last.t - state.windowMs) : [];
-        const filling = last && last.t - history[0].t < state.windowMs;
+        const last = readings[readings.length - 1];
+        const samples = last ? readings.filter((s) => s.t >= last.t - state.windowMs) : [];
+        const filling = last && last.t - readings[0].t < state.windowMs;
         if (samples.length < 2) {
             wrap.innerHTML = '<p class="state">The timetable draws from the second reading on: one row every 2 s while this page is open.</p>';
             $('timetable-note').textContent = '';
             return;
         }
         const now = last.t;
-        const windowMs = Math.min(state.windowMs, Math.max(60000, now - history[0].t));
+        const windowMs = state.windowMs;
         const values = [];
         samples.forEach((s) => {
             if (isNum(s.commit)) values.push(s.commit);
             Object.values(s.members).forEach((m) => { if (isNum(m.pos)) values.push(m.pos); });
         });
-        let lo = Math.min(...values), hi = Math.max(...values);
-        if (hi - lo < 1) lo = hi - 1;
+        const dataLo = Math.min(...values), dataHi = Math.max(...values);
+        const minSpan = 4096;
+        let lo = dataLo, hi = dataHi;
+        if (hi - lo < minSpan) {
+            const mid = (hi + lo) / 2;
+            lo = mid - minSpan / 2;
+            hi = mid + minSpan / 2;
+        }
         const span = hi - lo;
         lo -= span * 0.03;
         hi += span * 0.03;
@@ -480,6 +486,13 @@
         }
         parts.push('<text x="' + left + '" y="12" font-size="11" fill="#555555" font-family="Menlo, SF Mono, monospace">' + esc(num(Math.round(lo + span * 0.03))) + '</text>');
         parts.push('<text x="' + (width - right) + '" y="12" font-size="11" fill="#555555" text-anchor="end" font-family="Menlo, SF Mono, monospace">' + esc(num(Math.round(hi - span * 0.03))) + '</text>');
+        parts.push('<clipPath id="plot"><rect x="' + left + '" y="' + top + '" width="' + (width - left - right) + '" height="' + (height - top - bottom) + '"/></clipPath>');
+        const opened = readings[0].t;
+        if (opened > now - windowMs) {
+            const yOpen = y(opened);
+            parts.push('<rect x="' + left + '" y="' + yOpen.toFixed(1) + '" width="' + (width - left - right) + '" height="' + (height - bottom - yOpen).toFixed(1) + '" fill="#f4f4f4"/>');
+            if (height - bottom - yOpen > 18) parts.push('<text x="' + (left + 8) + '" y="' + (yOpen + 15).toFixed(1) + '" font-size="11" fill="#555555">before this page opened</text>');
+        }
         parts.push('<line x1="' + left + '" y1="' + top + '" x2="' + (width - right) + '" y2="' + top + '" stroke="#141414" stroke-width="1.5"/>');
         for (let i = 1; i < samples.length; i++) {
             if (samples[i].t - samples[i - 1].t > 3 * REFRESH_MS) {
@@ -507,20 +520,23 @@
             });
             return path;
         };
+        parts.push('<g clip-path="url(#plot)">');
         parts.push('<path d="' + trace((s) => s.commit) + '" fill="none" stroke="#141414" stroke-width="1.5" stroke-dasharray="5 4"/>');
         const ids = members(data).map((m) => m.memberId);
         ids.forEach((id, index) => {
             const offset = (index - (ids.length - 1) / 2) * 4;
-            parts.push('<path d="' + trace((s) => s.members[id] && isNum(s.members[id].pos) ? s.members[id].pos + offset * (hi - lo) / (width - left - right) : null)
-                + '" fill="none" stroke="' + memberColor(id) + '" stroke-width="' + (String(state.selected) === String(id) ? 3.5 : 2.5) + '" stroke-linejoin="round"'
-                + (faded(id) ? ' opacity="0.2"' : '') + '><title>Node ' + esc(id) + '</title></path>');
+            const d = trace((s) => s.members[id] && isNum(s.members[id].pos) ? s.members[id].pos + offset * (hi - lo) / (width - left - right) : null);
+            parts.push('<path d="' + d + '" fill="none" stroke="' + memberColor(id) + '" stroke-width="' + (String(state.selected) === String(id) ? 3.5 : 2.5) + '" stroke-linejoin="round"'
+                + (faded(id) ? ' opacity="0.2"' : '') + '/>');
+            parts.push('<path data-member="' + esc(id) + '" d="' + d + '" fill="none" stroke="transparent" stroke-width="12" style="cursor:pointer"><title>Node ' + esc(id) + '</title></path>');
         });
-        wrap.innerHTML = '<svg role="img" aria-label="Applied position of each validator over the last ' + Math.max(1, Math.round(windowMs / 60000)) + ' minutes" viewBox="0 0 ' + width + ' ' + height + '" height="' + height + '" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">' + parts.join('') + '</svg>';
+        parts.push('</g>');
+        wrap.innerHTML = '<svg role="img" aria-label="Recorded log position of each validator over the last ' + (windowMs / 60000) + (windowMs === 60000 ? ' minute' : ' minutes') + '" viewBox="0 0 ' + width + ' ' + height + '" height="' + height + '" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">' + parts.join('') + '</svg>';
         const moved = Math.round(span);
         $('timetable-note').innerHTML = 'Log positions ' + esc(num(Math.round(lo + span * 0.03))) + ' to ' + esc(num(Math.round(hi - span * 0.03)))
             + (moved > 1 ? ' (' + esc(bytes(moved)) + ' in this window)' : ' · no log traffic in this window')
             + '. Dashed: commit position. Members that share a position run side by side.'
-            + (filling ? ' Showing the readings since this page opened; the chart fills to the chosen window.' : '');
+            + (filling ? ' The shaded part is before this page opened: the chart keeps readings from page open only.' : '');
     }
 
     function stationLayout(ids, width, height) {
@@ -614,7 +630,7 @@
         $('network-note').textContent = (links.length ? 'Departures are evenly spaced; more departures mean more bytes per second (the scale doubles per departure).' : 'No stream counters to draw yet.')
             + (missing.length ? ' ' + missing.join(', ') + ' runs a build without stream readings.' : '')
             + (unreachable.length ? ' ' + unreachable.join(', ') + ' did not answer.' : '')
-            + (history.length < 3 ? ' Rates appear after the third reading.' : '');
+            + (readings.length < 3 ? ' Rates appear after the third reading.' : '');
         renderLinks();
     }
 
@@ -906,7 +922,7 @@
         if (state.data) renderTimetable(state.data);
     });
     document.addEventListener('click', (event) => {
-        const member = event.target.closest('#members [data-member], #network [data-member]');
+        const member = event.target.closest('#members [data-member], #network [data-member], #timetable [data-member]');
         const link = event.target.closest('#links [data-link], #network [data-link]');
         if (member) select('member', member.getAttribute('data-member'));
         else if (link) select('link', link.getAttribute('data-link'));

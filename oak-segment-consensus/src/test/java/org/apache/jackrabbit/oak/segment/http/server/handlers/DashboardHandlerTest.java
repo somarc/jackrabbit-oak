@@ -404,6 +404,8 @@ public class DashboardHandlerTest {
         assertTrue(html.contains("'/v1/aeron/stat'"));
         assertSharedHeader(html, "/aeron", "Aeron");
         assertFalse(html.contains("{{"));
+        // The tabs call window.history; a page-level binding named history would shadow it.
+        assertFalse(html.matches("(?s).*\\b(const|let|var) history\\b.*"));
     }
 
     @Test
