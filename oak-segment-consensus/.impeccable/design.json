@@ -1,0 +1,541 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-21T12:24:06+00:00",
+  "title": "Design System: Oak Segment Consensus operator UI",
+  "extensions": {
+    "colorMeta": {
+      "ink": {
+        "role": "primary",
+        "displayName": "Ink",
+        "canonical": "var(--ink) = #141414",
+        "tonalRamp": [
+          "#262626",
+          "#454545",
+          "#636363",
+          "#828282",
+          "#a1a1a1",
+          "#bfbfbf",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "var(--paper) = #ffffff",
+        "tonalRamp": [
+          "#262626",
+          "#454545",
+          "#636363",
+          "#828282",
+          "#a1a1a1",
+          "#bfbfbf",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "zebra": {
+        "role": "neutral",
+        "displayName": "Zebra",
+        "canonical": "var(--zebra) = #f4f4f4",
+        "tonalRamp": [
+          "#262626",
+          "#454545",
+          "#636363",
+          "#828282",
+          "#a1a1a1",
+          "#bfbfbf",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "var(--rule) = #d6d6d6",
+        "tonalRamp": [
+          "#262626",
+          "#454545",
+          "#636363",
+          "#828282",
+          "#a1a1a1",
+          "#bfbfbf",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "canonical": "var(--muted) = #555555",
+        "tonalRamp": [
+          "#262626",
+          "#454545",
+          "#636363",
+          "#828282",
+          "#a1a1a1",
+          "#bfbfbf",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "faint": {
+        "role": "neutral",
+        "displayName": "Faint",
+        "canonical": "var(--faint) = #6b6b6b",
+        "tonalRamp": [
+          "#262626",
+          "#454545",
+          "#636363",
+          "#828282",
+          "#a1a1a1",
+          "#bfbfbf",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "ink-hover": {
+        "role": "neutral",
+        "displayName": "Ink Hover",
+        "canonical": "#333333",
+        "tonalRamp": [
+          "#262626",
+          "#454545",
+          "#636363",
+          "#828282",
+          "#a1a1a1",
+          "#bfbfbf",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "lamp-grey": {
+        "role": "neutral",
+        "displayName": "Lamp Grey",
+        "canonical": "#9a9a9a",
+        "tonalRamp": [
+          "#262626",
+          "#454545",
+          "#636363",
+          "#828282",
+          "#a1a1a1",
+          "#bfbfbf",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "signal": {
+        "role": "primary",
+        "displayName": "Signal Red",
+        "canonical": "var(--signal) = #d8232a",
+        "tonalRamp": [
+          "#371617",
+          "#761317",
+          "#ab1c21",
+          "#dc282f",
+          "#e55d62",
+          "#ed9195",
+          "#f5c2c4",
+          "#f8eded"
+        ]
+      },
+      "go": {
+        "role": "state",
+        "displayName": "Go",
+        "canonical": "var(--go) = #1f8a4c",
+        "tonalRamp": [
+          "#183524",
+          "#19703e",
+          "#24a259",
+          "#33d175",
+          "#65dc97",
+          "#97e8b9",
+          "#c5f2d8",
+          "#edf7f1"
+        ]
+      },
+      "amber": {
+        "role": "state",
+        "displayName": "Amber",
+        "canonical": "var(--amber) = #e8a33d",
+        "tonalRamp": [
+          "#382a14",
+          "#7b4f0f",
+          "#b27315",
+          "#e59520",
+          "#ebaf56",
+          "#f1c98d",
+          "#f7e1bf",
+          "#f8f3ec"
+        ]
+      },
+      "amber-ink": {
+        "role": "state",
+        "displayName": "Amber Ink",
+        "canonical": "var(--amber-ink) = #7a4a00",
+        "tonalRamp": [
+          "#3d2b0f",
+          "#8a5400",
+          "#c77900",
+          "#ff9d05",
+          "#ffb542",
+          "#ffcd80",
+          "#ffe3b8",
+          "#faf4eb"
+        ]
+      },
+      "amber-wash": {
+        "role": "state",
+        "displayName": "Amber Wash",
+        "canonical": "var(--amber-wash) = #fdf1dd",
+        "tonalRamp": [
+          "#3b2b12",
+          "#825408",
+          "#bc7a0b",
+          "#f19e13",
+          "#f5b64d",
+          "#f8cd87",
+          "#fbe3bc",
+          "#f9f4eb"
+        ]
+      },
+      "critical": {
+        "role": "state",
+        "displayName": "Critical",
+        "canonical": "var(--critical) = #b3141b",
+        "tonalRamp": [
+          "#391416",
+          "#7c0e13",
+          "#b3141b",
+          "#e61e27",
+          "#ec555c",
+          "#f28c91",
+          "#f8bfc1",
+          "#f8eced"
+        ]
+      },
+      "critical-wash": {
+        "role": "state",
+        "displayName": "Critical Wash",
+        "canonical": "var(--critical-wash) = #fbe9ea",
+        "tonalRamp": [
+          "#361618",
+          "#75151a",
+          "#a81f26",
+          "#d92c35",
+          "#e25f67",
+          "#eb9398",
+          "#f4c3c5",
+          "#f8edee"
+        ]
+      },
+      "notice-wash": {
+        "role": "state",
+        "displayName": "Notice Wash",
+        "canonical": "var(--notice-wash) = #eef3fa",
+        "tonalRamp": [
+          "#1a2433",
+          "#1f3f6a",
+          "#2d5a9a",
+          "#3e77c6",
+          "#6d98d4",
+          "#9cb9e2",
+          "#c8d8ef",
+          "#eef2f6"
+        ]
+      },
+      "member-blue": {
+        "role": "member",
+        "displayName": "Member Blue",
+        "canonical": "var(--m0) = #1f5fae",
+        "tonalRamp": [
+          "#162536",
+          "#154075",
+          "#1e5ca9",
+          "#2b79d9",
+          "#5f9ae2",
+          "#93bbec",
+          "#c2d9f4",
+          "#edf2f8"
+        ]
+      },
+      "member-ink": {
+        "role": "member",
+        "displayName": "Member Ink",
+        "canonical": "var(--m1) = #141414",
+        "tonalRamp": [
+          "#262626",
+          "#454545",
+          "#636363",
+          "#828282",
+          "#a1a1a1",
+          "#bfbfbf",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "member-violet": {
+        "role": "member",
+        "displayName": "Member Violet",
+        "canonical": "var(--m2) = #6b4fa3",
+        "tonalRamp": [
+          "#241e2e",
+          "#3d2d5d",
+          "#584186",
+          "#7457ad",
+          "#9680c1",
+          "#b8a9d5",
+          "#d7cfe8",
+          "#f1f0f5"
+        ]
+      },
+      "member-teal": {
+        "role": "member",
+        "displayName": "Member Teal",
+        "canonical": "var(--m3) = #0f7a6e",
+        "tonalRamp": [
+          "#143834",
+          "#0f7b6f",
+          "#16b1a0",
+          "#20e4ce",
+          "#57eada",
+          "#8df1e6",
+          "#bff7f1",
+          "#ecf8f7"
+        ]
+      },
+      "member-umber": {
+        "role": "member",
+        "displayName": "Member Umber",
+        "canonical": "var(--m4) = #9a5b13",
+        "tonalRamp": [
+          "#382714",
+          "#7b480f",
+          "#b16916",
+          "#e48921",
+          "#eaa657",
+          "#f1c38e",
+          "#f7ddbf",
+          "#f8f3ec"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Page title."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Selected route in the API Browser."
+      },
+      "metric": {
+        "displayName": "Metric",
+        "purpose": "Dashboard consensus values."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section heads under the 3px rule; brand name."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Prose and table cells."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Table-head bars, metric keys, domain labels."
+      },
+      "badge": {
+        "displayName": "Badge",
+        "purpose": "Payment-mode badge only, uppercase."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Endpoints, channels, paths, counter labels, bodies, chart axes."
+      }
+    },
+    "shadows": [
+      {
+        "name": "tab-active-rule",
+        "value": "inset 0 -4px #d8232a",
+        "purpose": "Active header tab underline (a rule, not depth)."
+      },
+      {
+        "name": "row-selected-rule",
+        "value": "inset 0 -2px #141414",
+        "purpose": "Selected member or link row (a rule, not depth)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-standard",
+        "value": "150ms ease-out",
+        "purpose": "Colour and background transitions on buttons, tabs, nav, filters, chevrons."
+      },
+      {
+        "name": "departure-travel",
+        "value": "2400ms linear per track crossing (requestAnimationFrame)",
+        "purpose": "Network graph departures; count = min(10, ceil(log2(1 + bytesPerSecond / 128)))."
+      },
+      {
+        "name": "refresh",
+        "value": "2000ms polling, paused while hidden",
+        "purpose": "Aeron readings; stale after 3 intervals."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "prefers-reduced-motion: reduce",
+        "purpose": "Removes all transitions; departures hold their evenly spaced phase positions."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow",
+        "value": "720px"
+      },
+      {
+        "name": "header-tight",
+        "value": "920px"
+      },
+      {
+        "name": "dashboard-metrics",
+        "value": "1000px"
+      },
+      {
+        "name": "single-column",
+        "value": "1100px"
+      },
+      {
+        "name": "page-max",
+        "value": "1440px"
+      }
+    ],
+    "scope": {
+      "in": [
+        "operator-ui.css",
+        "shared-header.css",
+        "shared-header.html",
+        "aeron-template.html",
+        "dashboard-template.html",
+        "api-browser-template.html"
+      ],
+      "out": [
+        "explorer-template.html (CRX/OC homage)",
+        "config-console-template.html (Felix Web Console homage)"
+      ]
+    },
+    "constraints": [
+      "Offline: no web fonts, CDN or remote assets; system Helvetica Neue and Menlo stacks; inline SVG icons."
+    ]
+  },
+  "components": [
+    {
+      "name": "Header Bar",
+      "kind": "nav",
+      "refersTo": "header-bar",
+      "description": "Ink bar with the red brand mark, tabs with the red active underline, and the payment-mode badge.",
+      "html": "<header class=\"ds-topbar\"><a class=\"ds-brand\" href=\"#\"><span class=\"ds-mark\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5\"/></svg></span>Blockchain AEM</a><nav class=\"ds-nav\"><a href=\"#\">Dashboard</a><a href=\"#\">CRX/OC</a><a href=\"#\" class=\"ds-active\" aria-current=\"page\">Aeron</a><a href=\"#\">API Browser</a><a href=\"#\">Config</a></nav><span class=\"ds-badge\">Mock</span></header>",
+      "css": ":host{--ink:#141414;--paper:#ffffff;--zebra:#f4f4f4;--rule:#d6d6d6;--muted:#555555;--signal:#d8232a;--go:#1f8a4c;--amber:#e8a33d;--amber-ink:#7a4a00;--amber-wash:#fdf1dd;--critical:#b3141b;--critical-wash:#fbe9ea;--m0:#1f5fae;--m2:#6b4fa3;font:14px/1.45 \"Helvetica Neue\",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-topbar{display:flex;align-items:stretch;gap:24px;height:52px;padding:0 32px;background:#141414;color:#fff}.ds-brand{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font-weight:700;font-size:16px}.ds-mark{display:grid;place-items:center;width:26px;height:26px;background:#d8232a}.ds-mark svg{width:17px;height:17px;stroke:#fff;stroke-width:2.2;stroke-linejoin:round;fill:none}.ds-nav{display:flex;flex:1}.ds-nav a{display:flex;align-items:center;padding:0 16px;color:#bdbdbd;font-weight:500;text-decoration:none;transition:color 150ms ease-out}.ds-nav a:hover{color:#fff}.ds-nav a:focus-visible,.ds-brand:focus-visible{outline:2px solid #fff;outline-offset:-6px}.ds-nav a.ds-active{color:#fff;box-shadow:inset 0 -4px #d8232a}.ds-badge{align-self:center;padding:0 9px;min-height:24px;display:inline-flex;align-items:center;background:#e8a33d;color:#141414;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}"
+    },
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Square ink-bordered button; pressed and primary fill ink.",
+      "html": "<button class=\"ds-btn\" aria-pressed=\"true\">Auto 2 s</button> <button class=\"ds-btn\">Refresh</button> <button class=\"ds-btn\" disabled>Send</button>",
+      "css": ":host{--ink:#141414;--paper:#ffffff;--zebra:#f4f4f4;--rule:#d6d6d6;--muted:#555555;--signal:#d8232a;--go:#1f8a4c;--amber:#e8a33d;--amber-ink:#7a4a00;--amber-wash:#fdf1dd;--critical:#b3141b;--critical-wash:#fbe9ea;--m0:#1f5fae;--m2:#6b4fa3;font:14px/1.45 \"Helvetica Neue\",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);font:600 13px/1.2 \"Helvetica Neue\",Helvetica,Arial,sans-serif;cursor:pointer;transition:background 150ms ease-out,color 150ms ease-out}.ds-btn:hover{background:var(--zebra)}.ds-btn:focus-visible{outline:2px solid var(--signal);outline-offset:2px}.ds-btn:active,.ds-btn[aria-pressed=\"true\"]{background:var(--ink);color:var(--paper)}.ds-btn:disabled{opacity:.45;cursor:default}"
+    },
+    {
+      "name": "Segmented Control",
+      "kind": "custom",
+      "refersTo": "segmented-button",
+      "description": "Merged buttons for one choice, e.g. the timetable window.",
+      "html": "<div class=\"ds-seg\" role=\"group\" aria-label=\"Time window\"><button class=\"ds-btn\" aria-pressed=\"false\">1 min</button><button class=\"ds-btn\" aria-pressed=\"true\">5 min</button><button class=\"ds-btn\" aria-pressed=\"false\">15 min</button></div>",
+      "css": ":host{--ink:#141414;--paper:#ffffff;--zebra:#f4f4f4;--rule:#d6d6d6;--muted:#555555;--signal:#d8232a;--go:#1f8a4c;--amber:#e8a33d;--amber-ink:#7a4a00;--amber-wash:#fdf1dd;--critical:#b3141b;--critical-wash:#fbe9ea;--m0:#1f5fae;--m2:#6b4fa3;font:14px/1.45 \"Helvetica Neue\",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);font:600 13px/1.2 \"Helvetica Neue\",Helvetica,Arial,sans-serif;cursor:pointer;transition:background 150ms ease-out,color 150ms ease-out}.ds-btn:hover{background:var(--zebra)}.ds-btn:focus-visible{outline:2px solid var(--signal);outline-offset:2px}.ds-btn:active,.ds-btn[aria-pressed=\"true\"]{background:var(--ink);color:var(--paper)}.ds-btn:disabled{opacity:.45;cursor:default}.ds-seg{display:flex}.ds-seg .ds-btn{padding:4px 10px;font-size:12px}.ds-seg .ds-btn+.ds-btn{margin-left:-1.5px}"
+    },
+    {
+      "name": "Tabs",
+      "kind": "nav",
+      "refersTo": "tab",
+      "description": "Tab strip closed by a 3px ink rule; selected tab is ink-filled.",
+      "html": "<div class=\"ds-tabs\" role=\"tablist\"><button role=\"tab\" aria-selected=\"true\">Health</button><button role=\"tab\" aria-selected=\"false\">Transport<span class=\"ds-count\">42</span></button><button role=\"tab\" aria-selected=\"false\">Error log<span class=\"ds-count\">0</span></button></div>",
+      "css": ":host{--ink:#141414;--paper:#ffffff;--zebra:#f4f4f4;--rule:#d6d6d6;--muted:#555555;--signal:#d8232a;--go:#1f8a4c;--amber:#e8a33d;--amber-ink:#7a4a00;--amber-wash:#fdf1dd;--critical:#b3141b;--critical-wash:#fbe9ea;--m0:#1f5fae;--m2:#6b4fa3;font:14px/1.45 \"Helvetica Neue\",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-tabs{display:flex;flex-wrap:wrap;border-bottom:3px solid var(--ink)}.ds-tabs [role=tab]{padding:8px 18px;border:0;background:none;color:var(--muted);font:600 14px/1.3 \"Helvetica Neue\",Helvetica,Arial,sans-serif;cursor:pointer;transition:background 150ms ease-out,color 150ms ease-out}.ds-tabs [role=tab]:hover{color:var(--ink);background:var(--zebra)}.ds-tabs [role=tab]:focus-visible{outline:2px solid var(--signal);outline-offset:2px}.ds-tabs [role=tab]:active,.ds-tabs [role=tab][aria-selected=true]{background:var(--ink);color:var(--paper)}.ds-count{margin-left:6px;font-weight:400;opacity:.8}"
+    },
+    {
+      "name": "Ruled Strip",
+      "kind": "custom",
+      "refersTo": null,
+      "description": "Wrapping metadata row, each item opened by a 1px rule; stale item goes amber.",
+      "html": "<ul class=\"ds-facts\"><li>Aeron <b>1.53.0</b></li><li>Leader <b>Node 0</b></li><li>Term <b>4</b></li><li class=\"ds-stale\">Read <b>9 s</b> ago \u00b7 stale</li></ul>",
+      "css": ":host{--ink:#141414;--paper:#ffffff;--zebra:#f4f4f4;--rule:#d6d6d6;--muted:#555555;--signal:#d8232a;--go:#1f8a4c;--amber:#e8a33d;--amber-ink:#7a4a00;--amber-wash:#fdf1dd;--critical:#b3141b;--critical-wash:#fbe9ea;--m0:#1f5fae;--m2:#6b4fa3;font:14px/1.45 \"Helvetica Neue\",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-facts{display:flex;flex-wrap:wrap;gap:4px 0;margin:0 0 0 -13px;padding:0;list-style:none;color:var(--muted);overflow:hidden}.ds-facts>*{margin-left:-1px;padding:0 14px 0 13px;border-left:1px solid var(--rule)}.ds-facts b{color:var(--ink);font-weight:600}.ds-stale{color:var(--amber-ink);background:var(--amber-wash)}"
+    },
+    {
+      "name": "Timetable Table with Severity Rows",
+      "kind": "card",
+      "refersTo": "table-head",
+      "description": "Ink head bar, ruled zebra rows, washed severity rows with icon and words.",
+      "html": "<table class=\"ds-tt\"><thead><tr><th>Signal</th><th class=\"ds-r\">Since start</th><th>Reading</th></tr></thead><tbody><tr class=\"ds-critical\"><td><span class=\"ds-sev\"><svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"6.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\"/><path d=\"M5.5 5.5l5 5M10.5 5.5l-5 5\" stroke=\"currentColor\" stroke-width=\"1.75\"/></svg>Errors</span></td><td class=\"ds-r\">3</td><td>Distinct errors in the error log.</td></tr><tr class=\"ds-degraded\"><td><span class=\"ds-sev\"><svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" aria-hidden=\"true\"><path d=\"M8 1.8l6.6 12H1.4z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linejoin=\"round\"/><path d=\"M8 6.2v3.6M8 11.2v1.4\" stroke=\"currentColor\" stroke-width=\"1.75\"/></svg>Loss</span></td><td class=\"ds-r\">1</td><td>Gaps reported by the loss report.</td></tr><tr><td>Timeouts</td><td class=\"ds-r\">0</td><td>Client timeouts since start.</td></tr></tbody></table>",
+      "css": ":host{--ink:#141414;--paper:#ffffff;--zebra:#f4f4f4;--rule:#d6d6d6;--muted:#555555;--signal:#d8232a;--go:#1f8a4c;--amber:#e8a33d;--amber-ink:#7a4a00;--amber-wash:#fdf1dd;--critical:#b3141b;--critical-wash:#fbe9ea;--m0:#1f5fae;--m2:#6b4fa3;font:14px/1.45 \"Helvetica Neue\",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-tt{width:100%;border-collapse:collapse}.ds-tt th{padding:7px 10px;background:var(--ink);color:var(--paper);font-size:12px;font-weight:700;text-align:left}.ds-tt td{padding:8px 10px;border-bottom:1px solid var(--rule);vertical-align:top}.ds-tt tbody tr:nth-child(even) td{background:var(--zebra)}.ds-r{text-align:right}.ds-tt th.ds-r{text-align:right}.ds-tt tr.ds-critical td{background:var(--critical-wash)}.ds-tt tr.ds-degraded td{background:var(--amber-wash)}.ds-sev{display:inline-flex;align-items:center;gap:8px}.ds-critical .ds-sev{color:var(--critical)}.ds-degraded .ds-sev{color:var(--amber-ink)}"
+    },
+    {
+      "name": "Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Square ink-bordered input.",
+      "html": "<input class=\"ds-input\" placeholder=\"Filter counters\">",
+      "css": ":host{--ink:#141414;--paper:#ffffff;--zebra:#f4f4f4;--rule:#d6d6d6;--muted:#555555;--signal:#d8232a;--go:#1f8a4c;--amber:#e8a33d;--amber-ink:#7a4a00;--amber-wash:#fdf1dd;--critical:#b3141b;--critical-wash:#fbe9ea;--m0:#1f5fae;--m2:#6b4fa3;font:14px/1.45 \"Helvetica Neue\",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-input{min-width:280px;padding:6px 10px;border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);font:14px/1.3 \"Helvetica Neue\",Helvetica,Arial,sans-serif;border-radius:0}.ds-input:hover{background:var(--zebra)}.ds-input:focus-visible{outline:2px solid var(--signal);outline-offset:2px}"
+    },
+    {
+      "name": "Replication Log Line",
+      "kind": "custom",
+      "refersTo": null,
+      "description": "Signature: the log as a railway line with term zones, member trains and the commit signal.",
+      "html": "<svg class=\"ds-line\" viewBox=\"0 0 600 150\" role=\"img\" aria-label=\"Commit 1,200 \u00b7 Node 2 is 300 B behind\" font-family=\"Helvetica Neue, Helvetica, Arial, sans-serif\"><rect x=\"12\" y=\"26\" width=\"300\" height=\"18\" fill=\"#e6e6e6\"/><rect x=\"312\" y=\"26\" width=\"276\" height=\"18\" fill=\"#d8232a\"/><text x=\"318\" y=\"18\" font-size=\"12\" font-weight=\"700\" fill=\"#141414\">Term 4 \u00b7 leader Node 0</text><line x1=\"12\" y1=\"112\" x2=\"588\" y2=\"112\" stroke=\"#141414\" stroke-width=\"6\"/><circle cx=\"12\" cy=\"112\" r=\"9\" fill=\"#fff\" stroke=\"#141414\" stroke-width=\"3\"/><circle cx=\"312\" cy=\"112\" r=\"7\" fill=\"#fff\" stroke=\"#141414\" stroke-width=\"3\"/><line x1=\"588\" y1=\"62\" x2=\"588\" y2=\"98\" stroke=\"#141414\" stroke-width=\"2\"/><circle cx=\"588\" cy=\"62\" r=\"7\" fill=\"#e8a33d\" stroke=\"#141414\" stroke-width=\"2\"/><text x=\"574\" y=\"66\" font-size=\"12\" font-weight=\"700\" fill=\"#141414\" text-anchor=\"end\">commit 1,200</text><rect x=\"558\" y=\"96\" width=\"34\" height=\"32\" fill=\"#fff\" stroke=\"#141414\" stroke-width=\"2\"/><rect x=\"562\" y=\"100\" width=\"26\" height=\"24\" fill=\"#1f5fae\"/><text x=\"575\" y=\"117\" font-size=\"12\" font-weight=\"700\" fill=\"#fff\" text-anchor=\"middle\">0</text><rect x=\"526\" y=\"100\" width=\"26\" height=\"24\" fill=\"#141414\"/><text x=\"539\" y=\"117\" font-size=\"12\" font-weight=\"700\" fill=\"#fff\" text-anchor=\"middle\">1</text><rect x=\"420\" y=\"100\" width=\"26\" height=\"24\" fill=\"#6b4fa3\"/><text x=\"433\" y=\"117\" font-size=\"12\" font-weight=\"700\" fill=\"#fff\" text-anchor=\"middle\">2</text></svg>",
+      "css": ":host{--ink:#141414;--paper:#ffffff;--zebra:#f4f4f4;--rule:#d6d6d6;--muted:#555555;--signal:#d8232a;--go:#1f8a4c;--amber:#e8a33d;--amber-ink:#7a4a00;--amber-wash:#fdf1dd;--critical:#b3141b;--critical-wash:#fbe9ea;--m0:#1f5fae;--m2:#6b4fa3;font:14px/1.45 \"Helvetica Neue\",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-line{display:block;width:100%;height:auto;overflow:visible}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Railway Timetable",
+    "overview": "**Creative North Star: \"The Railway Timetable\"**\n\nThe replication log is a railway line and the validators are trains on it. The pages read like a Swiss timetable: white paper, black ink bars over every table head and across the top, 1px rules, zebra rows, tabular figures, and one signal red. The world refuses the category's dark neon tile dashboard: no cards, glows, gradients, drop shadows or rounded corners anywhere in scope.\n\nEvery value on screen comes from a named API or Aeron counter, so the system is built for reading, not decoration. Density serves the builder; a plain-language lede under each section head and a caption under each drawing serve a demo audience. The Aeron page carries the three signature drawings (the log line, the graphical timetable, the network graph); Dashboard and API Browser speak the same table, strip and rule language without drawings.\n\nPages render offline: system Helvetica Neue and Menlo, all CSS and JS inline in one template per page (shared CSS is substituted in at `{{OPERATOR_UI_STYLES}}` and `{{SHARED_HEADER_STYLES}}`), icons as inline SVG paths, nothing from a web font or CDN.",
+    "keyCharacteristics": [
+      "White ground, ink bars, square corners, 1px rules, zebra rows.",
+      "One signal red, held to the brand mark, the active header tab and the current term.",
+      "Member liveries, fixed per member id, reused in every drawing and swatch.",
+      "Helvetica Neue with tabular figures for prose and numbers; Menlo only for endpoints, channels, paths, counter labels and axis figures.",
+      "Live and read-only: every section opens with a heavy rule, a title and a plain-language lede."
+    ],
+    "rules": [
+      {
+        "name": "The One Signal Rule",
+        "body": "Signal red marks where you are and what is current: the brand mark, the active header tab, the current term. Its only other use is a signal at stop: the no-quorum posture lamp, a failed response's status dot, the DELETE method (badge and selected method) and the MAINNET payment-mode badge. Hovers and focus rings are ink, never red. Danger in a reading is Critical (#b3141b), a different red that always travels with an icon and a wash.",
+        "section": "colors"
+      },
+      {
+        "name": "The Amber Means Degraded Rule",
+        "body": "Amber appears only when something is behind, missing, stale or warning; healthy is green, unknown is grey. Two cautions share it: the MOCK payment-mode badge (no real chain behind the writes) and a request in flight in the API Browser.",
+        "section": "colors"
+      },
+      {
+        "name": "The Livery Rule",
+        "body": "A member keeps one colour on every drawing and table on the page, so a demo audience can follow Node 1 from the line to the timetable to the network without a legend.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "**Do** open every section with the 3px ink rule, a 16px title and a plain-language lede.",
+      "**Do** use the ink head bar (#141414, 12px 700 white) and zebra rows (#f4f4f4) for every table of readings.",
+      "**Do** colour members only by `memberId mod 5` through the five liveries, the same in every drawing.",
+      "**Do** pair every critical or degraded colour with an icon and words, and every drawing with a caption sentence.",
+      "**Do** keep all assets inline and the fonts on the Helvetica Neue and Menlo system stacks.",
+      "**Do** honour `prefers-reduced-motion` by holding moving elements still while keeping their information."
+    ],
+    "donts": [
+      "**Don't** use rounded corners, drop shadows, gradients, glows, cards or a dark ground.",
+      "**Don't** spend signal red (#d8232a) beyond the brand mark, the active header tab, the current term and a signal at stop (no quorum, a failed response, DELETE, MAINNET); never on hover or focus.",
+      "**Don't** use amber (#e8a33d) for anything that is not degraded, except the MOCK badge and a request in flight.",
+      "**Don't** set prose in Menlo; mono is for endpoints, channels, paths, counters and axis figures.",
+      "**Don't** load web fonts, CDN scripts or remote images.",
+      "**Don't** restyle the CRX/OC or Config bodies from this system."
+    ]
+  }
+}

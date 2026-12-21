@@ -73,11 +73,11 @@ a.link {
 }
 
 a.link:hover {
-    color: var(--signal);
+    text-decoration-thickness: 2px;
 }
 
 :focus-visible {
-    outline: 2px solid var(--signal);
+    outline: 2px solid var(--ink);
     outline-offset: 2px;
 }
 
