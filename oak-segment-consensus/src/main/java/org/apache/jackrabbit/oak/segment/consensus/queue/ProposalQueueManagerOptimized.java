@@ -38,19 +38,24 @@ import org.apache.jackrabbit.oak.spi.state.NodeState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -108,16 +113,19 @@ public class ProposalQueueManagerOptimized {
     private final Object persistenceLock = new Object();
     private final long persistenceFlushIntervalMs;
     private final int persistenceFlushBatch;
+    private final boolean compactCheckpoints;
+    private final boolean privatePayloadSpool;
     private final long payloadInlineMaxBytes;
     private final long payloadSpillSoftPending;
     private final long payloadSpillMaxBytes;
     private final long hardMaxPendingProposals;
     private final AtomicLong persistencePendingChanges =
         new AtomicLong(0);
-    private final AtomicBoolean persistenceFlushInProgress =
+    private final AtomicBoolean persistenceFlushRequested =
         new AtomicBoolean(false);
-    private volatile boolean persistenceDirty = false;
-    private ScheduledExecutorService persistenceScheduler;
+    private volatile ScheduledExecutorService persistenceScheduler;
+    static final long FINAL_CHECKPOINT_TIMEOUT_MS = 5_000L;
+    volatile long finalCheckpointTimeoutMs = FINAL_CHECKPOINT_TIMEOUT_MS;
     
     // Dependencies
     private final EvmBridge evmBridge;
@@ -175,10 +183,12 @@ public class ProposalQueueManagerOptimized {
     private final AtomicLong enqueuePersistCount = new AtomicLong(0);
     private final AtomicLong enqueuePersistLastMs = new AtomicLong(0);
 
-    // Metrics: persistence flush timing (async mode)
+    // Metrics: successful checkpoint timing and failed publication attempts
     private final AtomicLong persistenceFlushNanos = new AtomicLong(0);
     private final AtomicLong persistenceFlushCount = new AtomicLong(0);
-    private final AtomicLong persistenceFlushLastMs = new AtomicLong(0);
+    private final AtomicLong persistenceFlushLastNanos = new AtomicLong(0);
+    private final AtomicLong persistenceFlushOverrunCount = new AtomicLong(0);
+    private final AtomicLong persistenceFlushFailureCount = new AtomicLong(0);
     private final AtomicLong payloadInlineRetainedCount = new AtomicLong(0);
     private final AtomicLong payloadDiskOnlyCount = new AtomicLong(0);
     private final AtomicLong payloadRestoreMissingCount = new AtomicLong(0);
@@ -281,6 +291,9 @@ public class ProposalQueueManagerOptimized {
         );
         this.persistenceFlushIntervalMs = resolved.persistenceFlushIntervalMs();
         this.persistenceFlushBatch = resolved.persistenceFlushBatch();
+        this.compactCheckpoints = resolved.compactCheckpoints();
+        this.privatePayloadSpool = persistenceStore != null && resolved.payloadSpillDir().isBlank()
+            && !Files.isSymbolicLink(resolvePayloadSpillDirectory(persistenceDir, resolved));
         this.counterRotationIntervalMs = resolved.counterRotationIntervalMs();
         this.payloadInlineMaxBytes = resolved.payloadInlineMaxBytes();
         this.payloadSpillSoftPending = resolved.payloadSpillSoftPending();
@@ -292,27 +305,31 @@ public class ProposalQueueManagerOptimized {
     /**
      * Start tri-agent architecture with adaptive verified release.
      */
-    public void start() {
+    public synchronized void start() {
         if (running) {
             log.warn("ProposalQueueManager already started");
             return;
         }
-        
+        if (persistenceStore != null && persistenceFlushIntervalMs <= 0 && persistenceFlushBatch > 1) {
+            throw new IllegalStateException("persistence.flush.interval.ms must be positive when "
+                + "persistence.flush.batch is " + persistenceFlushBatch + " (got " + persistenceFlushIntervalMs
+                + "); an interval of 0 needs a batch of 0 or 1, which checkpoints synchronously");
+        }
+
         running = true;
         restorePersistedProposals();
 
         if (persistenceStore != null && isAsyncPersistenceEnabled()) {
-            persistenceScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            var scheduler = new ScheduledThreadPoolExecutor(1, r -> {
                 Thread t = new Thread(r, "proposal-persist-flusher");
                 t.setDaemon(true);
                 return t;
             });
-            persistenceScheduler.scheduleAtFixedRate(
-                this::flushPersistedProposals,
-                persistenceFlushIntervalMs,
-                persistenceFlushIntervalMs,
-                TimeUnit.MILLISECONDS
-            );
+            scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+            persistenceScheduler = scheduler;
+            // checkpointSafely never throws, so an Error cannot cancel the periodic task.
+            scheduler.scheduleWithFixedDelay(this::checkpointSafely,
+                persistenceFlushIntervalMs, persistenceFlushIntervalMs, TimeUnit.MILLISECONDS);
         }
         agentRuntime.start(
             this::createBackoffIdleStrategy,
@@ -576,8 +593,12 @@ public class ProposalQueueManagerOptimized {
         stats.put("enqueuePersistLastMs", enqueuePersistLastMs.get());
         stats.put("persistenceFlushAvgMs", persistenceFlushCount.get() == 0 ? 0 :
             (persistenceFlushNanos.get() / 1_000_000.0) / persistenceFlushCount.get());
-        stats.put("persistenceFlushLastMs", persistenceFlushLastMs.get());
+        long flushLastNanos = persistenceFlushLastNanos.get();
+        stats.put("persistenceFlushLastMs", TimeUnit.NANOSECONDS.toMillis(flushLastNanos));
+        stats.put("persistenceFlushLastNanos", flushLastNanos);
         stats.put("persistenceFlushCount", persistenceFlushCount.get());
+        stats.put("persistenceFlushOverrunCount", persistenceFlushOverrunCount.get());
+        stats.put("persistenceFlushFailureCount", persistenceFlushFailureCount.get());
         stats.put("persistencePendingChanges", persistencePendingChanges.get());
         stats.put("persistenceAsyncEnabled", isAsyncPersistenceEnabled());
         stats.put("payloadInlineMaxBytes", payloadInlineMaxBytes);
@@ -1006,9 +1027,20 @@ public class ProposalQueueManagerOptimized {
         if (persistenceStore == null) {
             return;
         }
-        List<QueuedProposal> proposals = persistenceStore.load();
-        if (proposals.isEmpty()) {
+        ProposalPersistenceStore.Checkpoint checkpoint = persistenceStore.loadCheckpoint();
+        if (checkpoint == null) {
             return;
+        }
+        List<QueuedProposal> proposals = checkpoint.proposals();
+        if (compactCheckpoints && privatePayloadSpool && allProposals.isEmpty() && checkpoint.skipped() == 0) {
+            // Only a fully understood checkpoint authorizes deleting files it does not reference.
+            Set<String> referenced = new HashSet<>();
+            for (QueuedProposal proposal : proposals) {
+                if (proposal.getPayloadRef() != null) {
+                    referenced.add(proposal.getPayloadRef());
+                }
+            }
+            payloadStore.discardUnreferencedPayloads(referenced);
         }
         long nowMs = System.currentTimeMillis();
         int restoredPending = 0;
@@ -1018,26 +1050,23 @@ public class ProposalQueueManagerOptimized {
         int skippedTerminal = 0;
         int skippedMissingPayload = 0;
         for (QueuedProposal proposal : proposals) {
-            if (proposal == null) {
-                continue;
-            }
-            if (proposal.getState() == ProposalState.REJECTED) {
+            if (isTerminalProposal(proposal)) {
                 cleanupPayload(proposal);
                 skippedTerminal++;
                 continue;
             }
-            if (proposal.getState() == ProposalState.PROCESSED && isTerminalDurability(proposal.getDurabilityState())) {
-                cleanupPayload(proposal);
-                skippedTerminal++;
-                continue;
-            }
-            if (!hasRestorablePayload(proposal)) {
+            boolean finishedSinceCheckpoint = takeDecisionForReleasedPayload(proposal);
+            if (!finishedSinceCheckpoint && !hasRestorablePayload(proposal)) {
                 skippedMissingPayload++;
                 continue;
             }
             allProposals.put(proposal.getProposalId(), proposal);
             registerProposalWalletMapping(proposal);
 
+            if (finishedSinceCheckpoint) {
+                restoredDecided++;
+                continue;
+            }
             if (proposal.getState() == ProposalState.PROCESSED) {
                 if (takeReplicatedDecision(proposal)) {
                     restoredDecided++;
@@ -1053,15 +1082,18 @@ public class ProposalQueueManagerOptimized {
                 continue;
             }
 
-            proposal.setState(ProposalState.PENDING);
-            proposal.setConfirmedBlock(null);
-            proposal.setRejectionReason(null);
-            proposal.overrideTimeoutTimestamp(nowMs + restoreTimeoutMs);
+            synchronized (proposal) {
+                proposal.setState(ProposalState.PENDING);
+                proposal.setConfirmedBlock(null);
+                proposal.setRejectionReason(null);
+                proposal.overrideTimeoutTimestamp(nowMs + restoreTimeoutMs);
+            }
             unverifiedQueue.offer(proposal);
             restoredPending++;
         }
         if (restoredProcessedPending > 0 || restoredDecided > 0 || skippedTerminal > 0 || skippedMissingPayload > 0) {
-            persistProposalsNow();
+            persistencePendingChanges.incrementAndGet();
+            flushPersistedProposals();
         }
         if (restoredPending > 0 || restoredVerified > 0 || restoredProcessedPending > 0 || restoredDecided > 0
             || skippedTerminal > 0 || skippedMissingPayload > 0) {
@@ -1080,48 +1112,85 @@ public class ProposalQueueManagerOptimized {
         if (persistenceStore == null) {
             return;
         }
+        long pending = persistencePendingChanges.incrementAndGet();
         if (!isAsyncPersistenceEnabled()) {
-            persistProposalsNow();
-            return;
-        }
-        persistencePendingChanges.incrementAndGet();
-        persistenceDirty = true;
-        if (persistenceFlushBatch > 0 && persistencePendingChanges.get() >= persistenceFlushBatch) {
             flushPersistedProposals();
+        } else if (persistenceFlushBatch > 0 && pending >= persistenceFlushBatch) {
+            requestPersistenceFlush();
         }
     }
 
-    private void persistProposalsNow() {
-        synchronized (persistenceLock) {
-            persistenceStore.save(allProposals.values());
+    private void requestPersistenceFlush() {
+        ScheduledExecutorService scheduler = persistenceScheduler;
+        if (scheduler == null || !persistenceFlushRequested.compareAndSet(false, true)) {
+            return;
         }
+        scheduleRequestedFlush(scheduler, 0);
     }
 
-    private void flushPersistedProposals() {
-        if (persistenceStore == null) {
-            return;
-        }
-        if (!persistenceDirty) {
-            return;
-        }
-        if (!persistenceFlushInProgress.compareAndSet(false, true)) {
-            return;
-        }
+    private void scheduleRequestedFlush(ScheduledExecutorService scheduler, long delayMs) {
         try {
-            if (!persistenceDirty) {
-                return;
+            scheduler.schedule(() -> runRequestedFlush(scheduler), delayMs, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException stopped) {
+            persistenceFlushRequested.set(false);
+        }
+    }
+
+    private void runRequestedFlush(ScheduledExecutorService scheduler) {
+        boolean retrying = false;
+        try {
+            // Keep the request while a failed save waits one interval, so batch triggers do not spin on it.
+            if (!checkpointSafely() && persistenceScheduler == scheduler) {
+                scheduleRequestedFlush(scheduler, persistenceFlushIntervalMs);
+                retrying = true;
+            }
+        } finally {
+            if (!retrying) {
+                persistenceFlushRequested.set(false);
+                if (persistenceScheduler == scheduler && persistenceFlushBatch > 0
+                        && persistencePendingChanges.get() >= persistenceFlushBatch) {
+                    requestPersistenceFlush();
+                }
+            }
+        }
+    }
+
+    private boolean checkpointSafely() {
+        try {
+            return flushPersistedProposals();
+        } catch (Throwable t) {
+            persistenceFlushFailureCount.incrementAndGet();
+            log.error("Proposal checkpoint failed", t);
+            return false;
+        }
+    }
+
+    private boolean flushPersistedProposals() {
+        synchronized (persistenceLock) {
+            long pending = persistencePendingChanges.get();
+            if (pending == 0) {
+                return true;
             }
             long start = System.nanoTime();
-            persistProposalsNow();
+            if (!persistenceStore.save(allProposals.values(), this::includeInCheckpoint)) {
+                persistenceFlushFailureCount.incrementAndGet();
+                return false;
+            }
             long nanos = System.nanoTime() - start;
             persistenceFlushNanos.addAndGet(nanos);
+            persistenceFlushLastNanos.set(nanos);
+            if (persistenceFlushIntervalMs > 0 && nanos > TimeUnit.MILLISECONDS.toNanos(persistenceFlushIntervalMs)) {
+                persistenceFlushOverrunCount.incrementAndGet();
+            }
             persistenceFlushCount.incrementAndGet();
-            persistenceFlushLastMs.set(nanos / 1_000_000L);
-            persistencePendingChanges.set(0);
-            persistenceDirty = false;
-        } finally {
-            persistenceFlushInProgress.set(false);
+            // Only acknowledge the changes present before taking this snapshot.
+            persistencePendingChanges.addAndGet(-pending);
+            return true;
         }
+    }
+
+    private boolean includeInCheckpoint(QueuedProposal proposal) {
+        return !compactCheckpoints || !isTerminalProposal(proposal);
     }
 
     private boolean isAsyncPersistenceEnabled() {
@@ -1131,19 +1200,30 @@ public class ProposalQueueManagerOptimized {
     /**
      * Stop agents and cleanup.
      */
-    public void stop() {
+    public synchronized void stop() {
         running = false;
         agentRuntime.stop(log);
 
-        if (persistenceScheduler != null) {
-            persistenceScheduler.shutdown();
+        ScheduledExecutorService scheduler = persistenceScheduler;
+        persistenceScheduler = null;
+        if (scheduler != null) {
+            var finalCheckpoint = scheduler.submit(this::checkpointSafely);
+            scheduler.shutdown();
             try {
-                persistenceScheduler.awaitTermination(5, TimeUnit.SECONDS);
+                if (!finalCheckpoint.get(finalCheckpointTimeoutMs, TimeUnit.MILLISECONDS)) {
+                    log.warn("Final proposal checkpoint was not saved");
+                }
+            } catch (TimeoutException e) {
+                log.warn("Final proposal checkpoint still running after {} ms; stopping without it",
+                    finalCheckpointTimeoutMs);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                log.warn("Interrupted while waiting for the final proposal checkpoint");
+            } catch (ExecutionException e) {
+                log.warn("Final proposal checkpoint did not complete: {}", e.toString());
+            } finally {
+                persistenceFlushRequested.set(false);
             }
-            flushPersistedProposals();
-            persistenceScheduler = null;
         }
         persistCounterState();
         if (payloadStore != null) {
@@ -1367,7 +1447,7 @@ public class ProposalQueueManagerOptimized {
         if (proposal == null) {
             return;
         }
-        proposal.setDurabilityState(state, durableHead, error);
+        setDurability(proposal, state, durableHead, error);
         persistProposals();
     }
     
@@ -1544,16 +1624,22 @@ public class ProposalQueueManagerOptimized {
         proposal.setPayloadSha256(null);
     }
 
+    /**
+     * Callers that release a payload on a terminal transition hold the proposal's monitor across the release and the
+     * state write, so a checkpoint, which snapshots each proposal under its monitor, never sees one without the other.
+     */
     private void cleanupPayload(QueuedProposal proposal) {
         if (proposal == null) {
             return;
         }
-        String payloadRef = proposal.getPayloadRef();
-        long payloadSizeBytes = proposal.getPayloadSizeBytes();
-        if (payloadRef != null && !payloadRef.isEmpty()) {
-            payloadStore.deletePayload(payloadRef, payloadSizeBytes);
+        synchronized (proposal) {
+            String payloadRef = proposal.getPayloadRef();
+            long payloadSizeBytes = proposal.getPayloadSizeBytes();
+            if (payloadRef != null && !payloadRef.isEmpty()) {
+                payloadStore.deletePayload(payloadRef, payloadSizeBytes);
+            }
+            clearPayloadState(proposal);
         }
-        clearPayloadState(proposal);
     }
 
     private boolean hasRestorablePayload(QueuedProposal proposal) {
@@ -1577,7 +1663,12 @@ public class ProposalQueueManagerOptimized {
         if (proposal == null) {
             return;
         }
-        proposal.setState(ProposalState.PROCESSED);
+        synchronized (proposal) {
+            if (isTerminalDurability(proposal.getDurabilityState())) {
+                cleanupPayload(proposal);
+            }
+            proposal.setState(ProposalState.PROCESSED);
+        }
         totalFinalizedCount.incrementAndGet();
     }
 
@@ -1585,9 +1676,11 @@ public class ProposalQueueManagerOptimized {
         if (proposal == null) {
             return;
         }
-        proposal.setState(ProposalState.REJECTED);
-        proposal.setRejectionReason(reason);
-        cleanupPayload(proposal);
+        synchronized (proposal) {
+            cleanupPayload(proposal);
+            proposal.setState(ProposalState.REJECTED);
+            proposal.setRejectionReason(reason);
+        }
         totalRejectedCount.incrementAndGet();
     }
     
@@ -1862,8 +1955,17 @@ public class ProposalQueueManagerOptimized {
     }
 
     private boolean recoverProcessedProposalForRetry(QueuedProposal proposal, long nowMs, String reason) {
-        if (proposal == null
-            || proposal.getState() != ProposalState.PROCESSED
+        if (proposal == null) {
+            return false;
+        }
+        // Serialized with terminal transitions, which release the payload a replay needs.
+        synchronized (proposal) {
+            return requeueProcessedProposal(proposal, nowMs, reason);
+        }
+    }
+
+    private boolean requeueProcessedProposal(QueuedProposal proposal, long nowMs, String reason) {
+        if (proposal.getState() != ProposalState.PROCESSED
             || proposal.getDurabilityState() != DurabilityState.PENDING) {
             return false;
         }
@@ -1902,7 +2004,7 @@ public class ProposalQueueManagerOptimized {
         if (decision == null) {
             return false;
         }
-        proposal.setDurabilityState(decision.durable ? DurabilityState.ACKED : DurabilityState.FAILED,
+        setDurability(proposal, decision.durable ? DurabilityState.ACKED : DurabilityState.FAILED,
             decision.durableHead, decision.error);
         log.info("Durability of {} taken from the replicated log: {}", proposal.getProposalId(),
             proposal.getDurabilityState());
@@ -1914,12 +2016,54 @@ public class ProposalQueueManagerOptimized {
      * only its durability confirmation failed.
      */
     private void failProcessedDurability(QueuedProposal proposal, String reason) {
-        proposal.setDurabilityState(DurabilityState.FAILED, null, reason);
+        setDurability(proposal, DurabilityState.FAILED, null, reason);
         log.warn("Durability FAILED for processed proposal {}: {}", proposal.getProposalId(), reason);
     }
 
-    private boolean isTerminalDurability(DurabilityState durabilityState) {
-        return durabilityState == DurabilityState.ACKED || durabilityState == DurabilityState.FAILED;
+    /**
+     * Nothing reads a proposal's payload once it is terminal, so a processed proposal releases its spilled payload
+     * before its final durability becomes visible. Checkpoints then stay bounded by unfinished proposals for any
+     * spool, and a same-id resubmission cannot store its payload before this one is deleted.
+     */
+    private void setDurability(QueuedProposal proposal, DurabilityState state, String durableHead, String error) {
+        synchronized (proposal) {
+            if (proposal.getState() == ProposalState.PROCESSED && isTerminalDurability(state)) {
+                cleanupPayload(proposal);
+            }
+            proposal.setDurabilityState(state, durableHead, error);
+        }
+    }
+
+    /**
+     * A checkpointed proposal that finished before the next checkpoint has already released its payload. The
+     * replicated log's decision restores it as processed; without one it is skipped like any missing payload.
+     * Runs before the proposal is tracked, so no checkpoint can see it yet.
+     */
+    private boolean takeDecisionForReleasedPayload(QueuedProposal proposal) {
+        if (payloadStore.hasPayload(proposal.getPayloadRef())) {
+            return false;
+        }
+        ReplicatedDurability.Decision decision = replicatedDurability.find(proposal.getProposalId());
+        if (decision == null) {
+            return false;
+        }
+        clearPayloadState(proposal);
+        proposal.setState(ProposalState.PROCESSED);
+        proposal.setDurabilityState(decision.durable ? DurabilityState.ACKED : DurabilityState.FAILED,
+            decision.durableHead, decision.error);
+        log.info("Restored {} as finished since the last checkpoint: {}", proposal.getProposalId(),
+            proposal.getDurabilityState());
+        return true;
+    }
+
+    private static boolean isTerminalDurability(DurabilityState durability) {
+        return durability == DurabilityState.ACKED || durability == DurabilityState.FAILED;
+    }
+
+    private boolean isTerminalProposal(QueuedProposal proposal) {
+        ProposalState state = proposal.getState();
+        return state == ProposalState.REJECTED
+            || (state == ProposalState.PROCESSED && isTerminalDurability(proposal.getDurabilityState()));
     }
 
     private long getProcessedPendingReferenceTimestamp(QueuedProposal proposal, long nowMs) {
@@ -2169,9 +2313,11 @@ public class ProposalQueueManagerOptimized {
                         proposal.getWalletAddress(), proposal.getPath());
                     
                     long verifiedAtMs = System.currentTimeMillis();
-                    proposal.setState(ProposalState.VERIFIED);
-                    proposal.setConfirmedBlock(proof.getBlockNumber());
-                    proposal.setVerifiedTimestampMs(verifiedAtMs);
+                    synchronized (proposal) {
+                        proposal.setState(ProposalState.VERIFIED);
+                        proposal.setConfirmedBlock(proof.getBlockNumber());
+                        proposal.setVerifiedTimestampMs(verifiedAtMs);
+                    }
                     long persistStartNs = System.nanoTime();
                     persistProposals();
                     long persistNanos = System.nanoTime() - persistStartNs;
