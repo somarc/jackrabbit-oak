@@ -89,7 +89,7 @@ public @interface ProposalQueueTuningConfig {
 
     @AttributeDefinition(
         name = "Persistence Flush Interval (ms)",
-        description = "Async persistence flush interval. 0 disables interval-based flush."
+        description = "Async checkpoint interval. 0 means synchronous checkpoints and requires a batch of 0 or 1."
     )
     long persistence_flush_interval_ms() default ProposalQueueTuning.DEFAULT_PERSISTENCE_FLUSH_INTERVAL_MS;
 
@@ -98,6 +98,12 @@ public @interface ProposalQueueTuningConfig {
         description = "Flush after this many pending changes. 0 disables batch-based flush."
     )
     int persistence_flush_batch() default ProposalQueueTuning.DEFAULT_PERSISTENCE_FLUSH_BATCH;
+
+    @AttributeDefinition(
+        name = "Compact Proposal Checkpoints",
+        description = "Omit finished (terminal) proposals from queue checkpoints."
+    )
+    boolean persistence_compact_checkpoints() default true;
 
     @AttributeDefinition(
         name = "Max Pending Messages",
