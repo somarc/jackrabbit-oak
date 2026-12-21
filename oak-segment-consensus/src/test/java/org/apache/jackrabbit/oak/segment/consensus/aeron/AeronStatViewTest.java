@@ -135,7 +135,8 @@ public class AeronStatViewTest {
         assertEquals(77, streams.get(0).get("sessionId"));
         assertEquals(108, streams.get(0).get("streamId"));
         assertEquals("aeron:udp?endpoint=127.0.0.1:9103", streams.get(0).get("channel"));
-        assertNull(AeronStatView.read(counters).get(0).sessionId());
+        assertNull(AeronStatView.read(counters).get(1).sessionId());
+        assertEquals(Integer.valueOf(0), AeronStatView.read(counters).get(0).sessionId());
         assertEquals("CLUSTER_COMMIT_POSITION", AeronStatView.typeName(AeronCounters.CLUSTER_COMMIT_POSITION_TYPE_ID));
         assertEquals("TYPE_9999", AeronStatView.typeName(9999));
     }
