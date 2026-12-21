@@ -21,8 +21,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Locale;
 import java.util.function.Supplier;
 
+import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig;
+import org.apache.jackrabbit.oak.segment.consensus.aeron.IngressAuth;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainRuntimeValidator;
@@ -66,6 +69,7 @@ final class StartupPreflightCoordinator {
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException("Invalid federation configuration: " + e.getMessage(), e);
         }
+        requireIngressAuthentication(configuration, blockchainConfig.getMode());
 
         Path storePath = Paths.get(storeDirectory);
         if (!Files.exists(storePath)) {
@@ -86,6 +90,20 @@ final class StartupPreflightCoordinator {
         if (!configured) {
             throw new IllegalStateException("The payment mode is not configured: set mode of "
                 + ValidatorConfiguration.pid(BlockchainConfigTuningConfig.class) + " to mock, local or sepolia");
+        }
+    }
+
+    /**
+     * Members apply the replicated log without verifying payment again, so in a chain-backed mode only an
+     * authenticated member may append to it.
+     */
+    private static void requireIngressAuthentication(ValidatorConfiguration configuration, BlockchainConfig.Mode mode) {
+        String ingressAuth = configuration.get(AeronClusterConfig.class).ingressAuth().trim().toLowerCase(Locale.ROOT);
+        if (mode.isChainBacked() && !IngressAuth.MODE_ML_DSA_65.equals(ingressAuth)) {
+            throw new IllegalStateException("Payment mode '" + mode.getKey() + "' requires Aeron ingress "
+                + "authentication: set ingressAuth of " + ValidatorConfiguration.pid(AeronClusterConfig.class) + " to "
+                + IngressAuth.MODE_ML_DSA_65 + " on every member (it is '" + ingressAuth + "'). Members apply the "
+                + "replicated log without verifying payment again, so an unauthenticated session must not append to it.");
         }
     }
 }
