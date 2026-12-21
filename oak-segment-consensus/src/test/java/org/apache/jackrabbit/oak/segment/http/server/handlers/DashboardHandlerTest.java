@@ -389,6 +389,49 @@ public class DashboardHandlerTest {
     }
 
     @Test
+    public void testHandleAeronUiRendersCockpitWithAeronTabActive() throws Exception {
+        StringWriter body = new StringWriter();
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(response.getWriter()).thenReturn(new PrintWriter(body));
+
+        new DashboardHandler(newContext()).handleAeronUI(response);
+
+        verify(response).setStatus(HttpServletResponse.SC_OK);
+        verify(response).setContentType("text/html; charset=UTF-8");
+        String html = body.toString();
+        assertTrue(html.contains("Aeron | Blockchain AEM Validator"));
+        assertTrue(html.contains("Replication log"));
+        assertTrue(html.contains("'/v1/aeron/stat'"));
+        assertSharedHeader(html, "/aeron", "Aeron");
+        assertFalse(html.contains("{{"));
+    }
+
+    @Test
+    public void testOperatorPagesRenderOfflineWithTheSharedStylesheet() throws Exception {
+        DashboardHandler handler = new DashboardHandler(newContext());
+        for (String html : Arrays.asList(renderDashboard(handler), renderApiBrowser(handler), renderAeron(handler))) {
+            assertFalse(html.contains("fonts.googleapis.com"));
+            assertFalse(html.contains("fonts.gstatic.com"));
+            assertFalse(html.contains("{{OPERATOR_UI_STYLES}}"));
+            assertTrue(html.contains("--signal: #d8232a;"));
+        }
+    }
+
+    @Test
+    public void testApiIndexCataloguesTheAeronCockpitAndStat() throws Exception {
+        StringWriter body = new StringWriter();
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(response.getWriter()).thenReturn(new PrintWriter(body));
+
+        new DashboardHandler(newContext()).handleApiIndex(response, Collections.emptyList());
+
+        String json = body.toString();
+        assertTrue(json.contains("\"path\":\"/v1/aeron/stat\""));
+        assertTrue(json.contains("\"contractVersion\":\"aeron.stat.v1\""));
+        assertTrue(json.contains("\"path\":\"/aeron\""));
+    }
+
+    @Test
     public void testSharedHeaderRendersConsistentBrandAcrossAllSurfaces() throws Exception {
         DashboardHandler handler = new DashboardHandler(newContext());
 
@@ -514,11 +557,20 @@ public class DashboardHandlerTest {
         return body.toString();
     }
 
+    private static String renderAeron(DashboardHandler handler) throws Exception {
+        StringWriter body = new StringWriter();
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(response.getWriter()).thenReturn(new PrintWriter(body));
+        handler.handleAeronUI(response);
+        return body.toString();
+    }
+
     private static void assertSharedHeader(String html, String activeHref, String activeLabel) {
         assertTrue(html.contains("<span class=\"brand-title\">Blockchain AEM</span>"));
         assertTrue(html.contains("href=\"/\""));
         assertTrue(html.contains("href=\"/explorer\""));
         assertTrue(html.contains("href=\"/api-browser\""));
+        assertTrue(html.contains("href=\"/aeron\""));
         assertTrue(html.contains(">" + activeLabel + "</a>"));
         assertTrue(html.contains("href=\"" + activeHref + "\" class=\"nav-link active\" aria-current=\"page\">" + activeLabel + "</a>"));
     }

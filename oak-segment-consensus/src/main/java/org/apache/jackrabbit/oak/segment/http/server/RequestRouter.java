@@ -176,6 +176,7 @@ public class RequestRouter implements AutoCloseable {
         get("/", (req, res, path) -> dashboardHandler.handleDashboard(res));
         get("/explorer", (req, res, path) -> dashboardHandler.handleExplorerUI(res));
         get("/api-browser", (req, res, path) -> dashboardHandler.handleApiBrowserUI(res));
+        get("/aeron", (req, res, path) -> dashboardHandler.handleAeronUI(res));
         get(CONFIG_CONSOLE_PATH, (req, res, path) -> dashboardHandler.handleConfigConsole(res));
         get("/v1/index", (req, res, path) -> dashboardHandler.handleApiIndex(res, declaredRoutes));
 
@@ -287,6 +288,7 @@ public class RequestRouter implements AutoCloseable {
 
         // Validator to validator: leader log position (ADR 025), leader discovery fallback, member identities
         get("/v1/aeron/cluster-state", (req, res, path) -> aeronApiHandler.handleClusterState(res));
+        get("/v1/aeron/stat", (req, res, path) -> aeronApiHandler.handleStat(req, res));
     }
 
     private void publicGet(String path, Handler handler) {
@@ -636,6 +638,7 @@ public class RequestRouter implements AutoCloseable {
         }
         return "/explorer".equals(path)
             || "/api-browser".equals(path)
+            || "/aeron".equals(path)
             || CONFIG_CONSOLE_PATH.equals(path);
     }
 

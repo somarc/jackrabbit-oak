@@ -17,6 +17,8 @@
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
 import com.sun.net.httpserver.HttpServer;
+import io.aeron.Aeron;
+import io.aeron.AeronCounters;
 import io.aeron.cluster.service.Cluster;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronConsensusEngine;
@@ -27,6 +29,8 @@ import org.apache.jackrabbit.oak.segment.file.FileStore;
 import org.apache.jackrabbit.oak.segment.http.server.ServerContext;
 import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
 import org.apache.jackrabbit.oak.spi.state.NodeStore;
+import org.agrona.concurrent.UnsafeBuffer;
+import org.agrona.concurrent.status.CountersManager;
 import org.junit.Test;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -36,7 +40,10 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -224,6 +231,127 @@ public class AeronApiHandlerTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    public void testHandleStatReturnsServiceUnavailableWithoutAeron() throws Exception {
+        StringWriter body = new StringWriter();
+        HttpServletResponse response = responseWithBody(body);
+
+        new AeronApiHandler(newContext()).handleStat(mock(HttpServletRequest.class), response);
+
+        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+        assertTrue(body.toString().contains("\"error\":\"Aeron Cluster consensus not configured\""));
+    }
+
+    @Test
+    public void testLocalScopeAnswersThisValidatorsOwnReadingWithoutAskingPeers() throws Exception {
+        Path dir = Files.createTempDirectory("aeron-stat-local");
+        try {
+            ServerContext context = statContext(dir, Arrays.asList(
+                statMember(0, "FOLLOWER", "http://127.0.0.1:8090"),
+                statMember(1, "LEADER", "http://127.0.0.1:1")));
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getParameter("scope")).thenReturn("local");
+            StringWriter body = new StringWriter();
+
+            new AeronApiHandler(context).handleStat(request, responseWithBody(body));
+
+            String json = body.toString();
+            assertTrue(json.contains("\"member\":{\"memberId\":0,\"role\":\"FOLLOWER\",\"logPosition\":4096}"));
+            assertFalse(json.contains("\"members\""));
+        } finally {
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    @Test
+    public void testStatDataReadsEveryMembersPositionAndPeerStreams() throws Exception {
+        HttpServer current = HttpServer.create(new InetSocketAddress(0), 0);
+        current.createContext("/v1/aeron/stat", exchange -> respond(exchange, "{\"data\":{\"member\":{\"memberId\":1,"
+            + "\"role\":\"LEADER\",\"logPosition\":4096},\"streams\":[{\"id\":3,\"typeId\":12,\"sessionId\":77,"
+            + "\"streamId\":108,\"channel\":\"aeron:udp?endpoint=127.0.0.1:9003\",\"value\":96}]}}"));
+        current.start();
+        HttpServer older = HttpServer.create(new InetSocketAddress(0), 0);
+        older.createContext("/v1/aeron/cluster-state", exchange -> respond(exchange,
+            "{\"memberId\":2,\"role\":\"FOLLOWER\",\"logPosition\":4000}"));
+        older.start();
+        Path dir = Files.createTempDirectory("aeron-stat");
+        try {
+            ServerContext context = statContext(dir, Arrays.asList(
+                statMember(0, "FOLLOWER", "http://127.0.0.1:8090"),
+                statMember(1, "FOLLOWER", "http://127.0.0.1:" + current.getAddress().getPort()),
+                statMember(2, "FOLLOWER", "http://127.0.0.1:" + older.getAddress().getPort()),
+                statMember(3, "FOLLOWER", "http://127.0.0.1:1")));
+
+            Map<String, Object> stat = new AeronApiHandler(context).getStatData();
+
+            assertEquals("aeron.stat.v1", stat.get("contractVersion"));
+            assertEquals(4096L, ((Map<?, ?>) stat.get("cluster")).get("commitPosition"));
+            assertEquals(0, ((Map<?, ?>) stat.get("member")).get("memberId"));
+            List<?> members = (List<?>) stat.get("members");
+            assertEquals(4, members.size());
+            Map<?, ?> self = (Map<?, ?>) members.get(0);
+            assertEquals(true, self.get("self"));
+            assertEquals(4096L, self.get("logPosition"));
+            Map<?, ?> leader = (Map<?, ?>) members.get(1);
+            assertEquals("LEADER", leader.get("role"));
+            assertEquals(true, leader.get("reachable"));
+            assertEquals(4096L, ((Number) leader.get("logPosition")).longValue());
+            Map<?, ?> stream = (Map<?, ?>) ((List<?>) leader.get("streams")).get(0);
+            assertEquals(77L, ((Number) stream.get("sessionId")).longValue());
+            Map<?, ?> olderPeer = (Map<?, ?>) members.get(2);
+            assertEquals(true, olderPeer.get("reachable"));
+            assertEquals(4000L, ((Number) olderPeer.get("logPosition")).longValue());
+            assertNull(olderPeer.get("streams"));
+            Map<?, ?> down = (Map<?, ?>) members.get(3);
+            assertEquals(false, down.get("reachable"));
+            assertNull(down.get("logPosition"));
+            assertNotNull(down.get("error"));
+        } finally {
+            current.stop(0);
+            older.stop(0);
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    private static ServerContext statContext(Path dir, List<Map<String, Object>> members) {
+        CountersManager counters = new CountersManager(
+            new UnsafeBuffer(ByteBuffer.allocateDirect(64 * 1024)), new UnsafeBuffer(ByteBuffer.allocateDirect(16 * 1024)));
+        counters.newCounter("Cluster commit-pos:", AeronCounters.CLUSTER_COMMIT_POSITION_TYPE_ID).set(4096);
+        Aeron aeron = mock(Aeron.class);
+        when(aeron.countersReader()).thenReturn(counters);
+        AeronClusterLauncher launcher = mock(AeronClusterLauncher.class);
+        when(launcher.getAeron()).thenReturn(aeron);
+        when(launcher.getAeronDirectoryName()).thenReturn(dir.toString());
+        when(launcher.getClusterDir()).thenReturn(dir.toFile());
+        Map<String, Object> state = new HashMap<>();
+        state.put("memberId", 0);
+        state.put("role", "FOLLOWER");
+        state.put("logPosition", 4096L);
+        state.put("members", members);
+        AeronConsensusEngine engine = mock(AeronConsensusEngine.class);
+        when(engine.getNativeClusterState()).thenReturn(state);
+        ServerContext context = newContext();
+        context.aeronConsensusEngine = engine;
+        context.aeronClusterLauncher = launcher;
+        return context;
+    }
+
+    private static void respond(com.sun.net.httpserver.HttpExchange exchange, String json) throws java.io.IOException {
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(HttpServletResponse.SC_OK, body.length);
+        try (OutputStream output = exchange.getResponseBody()) {
+            output.write(body);
+        }
+    }
+
+    private static Map<String, Object> statMember(int memberId, String role, String url) {
+        Map<String, Object> member = new HashMap<>();
+        member.put("memberId", memberId);
+        member.put("role", role);
+        member.put("url", url);
+        return member;
     }
 
     @Test

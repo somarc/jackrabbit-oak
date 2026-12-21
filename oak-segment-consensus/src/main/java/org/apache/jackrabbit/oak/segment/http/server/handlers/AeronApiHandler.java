@@ -16,6 +16,8 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
+import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterLauncher;
+import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronStatView;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.IngressAuth;
 import org.apache.jackrabbit.oak.segment.consensus.aeron.LeadershipChange;
 import org.apache.jackrabbit.oak.segment.consensus.server.ServerNetworkUtil;
@@ -27,15 +29,23 @@ import org.apache.jackrabbit.oak.segment.http.server.util.JsonOutputUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Handler for Aeron Cluster-specific API endpoints.
@@ -54,6 +64,16 @@ public class AeronApiHandler {
     private static final int LEADERSHIP_HISTORY_LIMIT = 10;
     private final OpsSnapshotCache clusterSnapshot = new OpsSnapshotCache(1000L, log);
     private final OpsSnapshotCache replicationSnapshot = new OpsSnapshotCache(1000L, log);
+    private final OpsSnapshotCache statSnapshot = new OpsSnapshotCache(1000L, log);
+    private final OpsSnapshotCache localStatSnapshot = new OpsSnapshotCache(1000L, log);
+    private static final String LOCAL_SCOPE = "local";
+    private static final int PEER_PROBE_TIMEOUT_MS = 1000;
+    private static final int PEER_ANSWER_TIMEOUT_MS = 1500;
+    private static final ExecutorService PEER_PROBES = Executors.newFixedThreadPool(4, runnable -> {
+        Thread thread = new Thread(runnable, "aeron-stat-peer-probe");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     public AeronApiHandler(ServerContext context) {
         this.context = context;
@@ -432,6 +452,127 @@ public class AeronApiHandler {
             entries.add(entry);
         }
         return entries;
+    }
+
+    /**
+     * Handle GET /v1/aeron/stat: this validator's Aeron counters, error logs, loss report and recording log
+     * ({@link AeronStatView}) with every member's applied position and, from peers that serve it, their
+     * stream counters. {@code ?scope=local} answers with this validator's own reading only; peers fetch that.
+     */
+    public void handleStat(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        boolean local = LOCAL_SCOPE.equals(request.getParameter("scope"));
+        response.setContentType("application/json");
+        (local ? localStatSnapshot : statSnapshot).serve(response, AeronStatView.CONTRACT_VERSION, true, "aeron",
+            local ? this::getLocalStatData : this::getStatData,
+            e -> ApiErrorUtil.sendJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, e.getMessage()));
+    }
+
+    Map<String, Object> getLocalStatData() {
+        AeronClusterLauncher launcher = context.aeronClusterLauncher;
+        io.aeron.Aeron aeron = launcher != null ? launcher.getAeron() : null;
+        if (aeron == null || context.aeronConsensusEngine == null) {
+            throw new IllegalStateException(NOT_CONFIGURED);
+        }
+        Map<String, Object> stat = AeronStatView.snapshot(aeron.countersReader(),
+            new File(launcher.getAeronDirectoryName()), launcher.getClusterDir(), System.currentTimeMillis());
+        Map<String, Object> self = context.aeronConsensusEngine.getNativeClusterState();
+        Map<String, Object> member = new LinkedHashMap<>();
+        member.put("memberId", self != null ? self.get("memberId") : null);
+        member.put("role", self != null ? self.get("role") : null);
+        member.put("logPosition", self != null ? self.get("logPosition") : null);
+        stat.put("member", member);
+        return stat;
+    }
+
+    Map<String, Object> getStatData() {
+        Map<String, Object> stat = getLocalStatData();
+        stat.put("members", members());
+        return stat;
+    }
+
+    /** Each member's role and applied position: this one from the engine, peers from their own reading. */
+    private List<Map<String, Object>> members() {
+        Map<String, Object> self = context.aeronConsensusEngine.getNativeClusterState();
+        if (self == null || !(self.get("members") instanceof List<?> members)) {
+            return List.of();
+        }
+        List<CompletableFuture<Map<String, Object>>> readings = new ArrayList<>();
+        for (Object member : members) {
+            if (!(member instanceof Map<?, ?> fields)) {
+                continue;
+            }
+            Map<String, Object> position = new LinkedHashMap<>();
+            position.put("memberId", fields.get("memberId"));
+            position.put("url", fields.get("url"));
+            position.put("role", fields.get("role"));
+            boolean isSelf = Objects.equals(fields.get("memberId"), self.get("memberId"));
+            position.put("self", isSelf);
+            if (isSelf || !(fields.get("url") instanceof String url)) {
+                position.put("logPosition", isSelf ? self.get("logPosition") : null);
+                position.put("reachable", isSelf);
+                readings.add(CompletableFuture.completedFuture(position));
+            } else {
+                readings.add(CompletableFuture.supplyAsync(() -> withPeerReading(position, url), PEER_PROBES)
+                    .completeOnTimeout(unreachable(position, "no answer within " + PEER_ANSWER_TIMEOUT_MS + " ms"),
+                        PEER_ANSWER_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            }
+        }
+        return readings.stream().map(CompletableFuture::join).toList();
+    }
+
+    /**
+     * A peer's role, applied position and stream counters from its {@code ?scope=local} reading; a peer
+     * that does not serve it yet (an older build) answers its role and position from its cluster-state.
+     */
+    private static Map<String, Object> withPeerReading(Map<String, Object> position, String url) {
+        try {
+            String base = ServerNetworkUtil.resolveUrlToIP(url);
+            Map<String, Object> answered = new LinkedHashMap<>(position);
+            Map<String, Object> reading = peerJson(base + "/v1/aeron/stat?scope=" + LOCAL_SCOPE);
+            if (reading != null && reading.get("data") instanceof Map<?, ?> data
+                && data.get("member") instanceof Map<?, ?> member) {
+                answered.put("role", member.get("role") != null ? member.get("role") : position.get("role"));
+                answered.put("logPosition", member.get("logPosition"));
+                answered.put("streams", data.get("streams"));
+            } else {
+                Map<String, Object> state = peerJson(base + "/v1/aeron/cluster-state");
+                if (state == null) {
+                    return unreachable(position, "no Aeron reading");
+                }
+                answered.put("role", state.getOrDefault("role", position.get("role")));
+                answered.put("logPosition", state.get("logPosition"));
+            }
+            answered.put("reachable", true);
+            return answered;
+        } catch (Exception e) {
+            return unreachable(position, e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+        }
+    }
+
+    /** The peer's JSON answer, or {@code null} when it does not serve the route. */
+    private static Map<String, Object> peerJson(String url) throws IOException {
+        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        conn.setConnectTimeout(PEER_PROBE_TIMEOUT_MS);
+        conn.setReadTimeout(PEER_PROBE_TIMEOUT_MS);
+        AuthTokenValidator.authorizePeerRequest(conn);
+        int code = conn.getResponseCode();
+        if (code == HttpServletResponse.SC_NOT_FOUND) {
+            return null;
+        }
+        if (code != HttpServletResponse.SC_OK) {
+            throw new IOException("HTTP " + code);
+        }
+        try (java.io.InputStream in = conn.getInputStream()) {
+            return JsonParser.parseObject(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    private static Map<String, Object> unreachable(Map<String, Object> position, String reason) {
+        Map<String, Object> unreachable = new LinkedHashMap<>(position);
+        unreachable.put("logPosition", null);
+        unreachable.put("reachable", false);
+        unreachable.put("error", reason);
+        return unreachable;
     }
 
     /**

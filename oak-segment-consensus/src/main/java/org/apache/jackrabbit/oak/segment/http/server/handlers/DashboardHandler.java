@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.oak.segment.http.server.handlers;
 
+import org.apache.jackrabbit.oak.segment.consensus.aeron.AeronStatView;
 import org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningConfig;
 import org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig;
@@ -208,6 +209,8 @@ public class DashboardHandler {
         entry(endpoints, "source", "GET", "/v1/blockchain/config", "Blockchain mode config", "Configuration", "blockchain.config.v1", "/ops/v1/blockchain/config");
 
         entry(endpoints, "internal", "GET", "/v1/aeron/cluster-state", "Aeron cluster state, quorum and leadership history; read by peer validators", "Aeron", null, "/v1/ops/snapshots/cluster");
+        entry(endpoints, "local-diagnostic", "GET", "/v1/aeron/stat", "Aeron counters, cluster and archive state, error logs, loss report, recording log, member positions and peer streams; ?scope=local for this validator's own reading", "Aeron", AeronStatView.CONTRACT_VERSION, null);
+        entry(endpoints, "local-ui", "GET", "/aeron", "Validator-local Aeron cockpit: the replication log, members, watch list and every counter", "Aeron", null, LOCAL_UI_REPLACEMENT);
 
         entry(endpoints, "source", "GET", "/v1/ops/snapshots/health", "Ops health snapshot", "Ops Snapshots", "ops.v1", "/ops/v1/health");
         entry(endpoints, "source", "GET", "/v1/ops/snapshots/runtime", "Ops runtime snapshot", "Ops Snapshots", "ops.runtime.v1", "/ops/v1/runtime/*");
@@ -370,6 +373,11 @@ public class DashboardHandler {
         writeModeAwareTemplate(response, "/api-browser-template.html", "api-browser");
     }
 
+    /** The Aeron cockpit; its data comes from {@code /v1/aeron/stat} and {@code /v1/aeron/cluster-state}. */
+    public void handleAeronUI(HttpServletResponse response) throws IOException {
+        writeModeAwareTemplate(response, "/aeron-template.html", "aeron");
+    }
+
     /**
      * Handle the read-only configuration manager, styled after the Felix Web Console.
      */
@@ -400,6 +408,7 @@ public class DashboardHandler {
         tokens.put("{{MODE_CLASS}}", modeClass);
         tokens.put("{{MODE_LABEL}}", modeLabel);
         tokens.put("{{SHARED_HEADER_STYLES}}", loadTemplate("/shared-header.css"));
+        tokens.put("{{OPERATOR_UI_STYLES}}", loadTemplate("/operator-ui.css"));
         tokens.put("{{SHARED_HEADER}}", buildSharedHeader(activeNav, modeClass, modeLabel));
         return tokens;
     }
@@ -408,6 +417,7 @@ public class DashboardHandler {
         boolean dashboardActive = "dashboard".equals(activeNav);
         boolean explorerActive = "explorer".equals(activeNav);
         boolean apiBrowserActive = "api-browser".equals(activeNav);
+        boolean aeronActive = "aeron".equals(activeNav);
 
         return loadTemplate("/shared-header.html")
             .replace("{{NAV_DASHBOARD_CLASS}}", dashboardActive ? "nav-link active" : "nav-link")
@@ -416,6 +426,8 @@ public class DashboardHandler {
             .replace("{{NAV_EXPLORER_CURRENT}}", explorerActive ? "aria-current=\"page\"" : "")
             .replace("{{NAV_API_BROWSER_CLASS}}", apiBrowserActive ? "nav-link active" : "nav-link")
             .replace("{{NAV_API_BROWSER_CURRENT}}", apiBrowserActive ? "aria-current=\"page\"" : "")
+            .replace("{{NAV_AERON_CLASS}}", aeronActive ? "nav-link active" : "nav-link")
+            .replace("{{NAV_AERON_CURRENT}}", aeronActive ? "aria-current=\"page\"" : "")
             .replace("{{MODE_CLASS}}", modeClass)
             .replace("{{MODE_LABEL}}", modeLabel)
             .replace("{{SIGN_OUT}}", browserSignInEnabled()
