@@ -480,18 +480,22 @@ public class AeronApiHandler {
         member.put("memberId", self != null ? self.get("memberId") : null);
         member.put("role", self != null ? self.get("role") : null);
         member.put("logPosition", self != null ? self.get("logPosition") : null);
+        member.put("appendPosition", ((Map<?, ?>) stat.get("cluster")).get("appendPosition"));
         stat.put("member", member);
         return stat;
     }
 
     Map<String, Object> getStatData() {
         Map<String, Object> stat = getLocalStatData();
-        stat.put("members", members());
+        stat.put("members", members(((Map<?, ?>) stat.get("member")).get("appendPosition")));
         return stat;
     }
 
-    /** Each member's role and applied position: this one from the engine, peers from their own reading. */
-    private List<Map<String, Object>> members() {
+    /**
+     * Each member's role, recorded (append) position and applied position: this one from its own
+     * counters and engine, peers from their own reading.
+     */
+    private List<Map<String, Object>> members(Object selfAppendPosition) {
         Map<String, Object> self = context.aeronConsensusEngine.getNativeClusterState();
         if (self == null || !(self.get("members") instanceof List<?> members)) {
             return List.of();
@@ -509,6 +513,7 @@ public class AeronApiHandler {
             position.put("self", isSelf);
             if (isSelf || !(fields.get("url") instanceof String url)) {
                 position.put("logPosition", isSelf ? self.get("logPosition") : null);
+                position.put("appendPosition", isSelf ? selfAppendPosition : null);
                 position.put("reachable", isSelf);
                 readings.add(CompletableFuture.completedFuture(position));
             } else {
@@ -533,6 +538,7 @@ public class AeronApiHandler {
                 && data.get("member") instanceof Map<?, ?> member) {
                 answered.put("role", member.get("role") != null ? member.get("role") : position.get("role"));
                 answered.put("logPosition", member.get("logPosition"));
+                answered.put("appendPosition", member.get("appendPosition"));
                 answered.put("streams", data.get("streams"));
             } else {
                 Map<String, Object> state = peerJson(base + "/v1/aeron/cluster-state");
@@ -570,6 +576,7 @@ public class AeronApiHandler {
     private static Map<String, Object> unreachable(Map<String, Object> position, String reason) {
         Map<String, Object> unreachable = new LinkedHashMap<>(position);
         unreachable.put("logPosition", null);
+        unreachable.put("appendPosition", null);
         unreachable.put("reachable", false);
         unreachable.put("error", reason);
         return unreachable;

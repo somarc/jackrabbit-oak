@@ -141,6 +141,23 @@ public class AeronStatViewTest {
     }
 
     @Test
+    public void appendPositionIsTheLogRecordingOfTheLogStreamsSession() {
+        streamCounter("rcv-pos: 9 -628763551 100 aeron:udp?alias=log", AeronCounters.DRIVER_RECEIVER_POS_TYPE_ID, -628763551, 100, 6144);
+        streamCounter("rcv-pos: 9 77 108 aeron:udp?endpoint=127.0.0.1:9003", AeronCounters.DRIVER_RECEIVER_POS_TYPE_ID, 77, 108, 96);
+        recording("rec-pos: 1 77 108 other", 77, 96);
+        recording("rec-pos: 0 -628763551 100 aeron:udp?alias=log", -628763551, 6144);
+
+        assertEquals(6144L, AeronStatView.cluster(AeronStatView.read(counters)).get("appendPosition"));
+    }
+
+    @Test
+    public void appendPositionIsAbsentWithoutALogRecording() {
+        streamCounter("rcv-pos: 9 77 108 aeron:udp?endpoint=127.0.0.1:9003", AeronCounters.DRIVER_RECEIVER_POS_TYPE_ID, 77, 108, 96);
+
+        assertNull(AeronStatView.cluster(AeronStatView.read(counters)).get("appendPosition"));
+    }
+
+    @Test
     public void watchOrdersBySeverityAndReadsStallsAgainstTheirWorstCycle() {
         Map<String, Object> cluster = new LinkedHashMap<>();
         cluster.put("errors", 1L);
@@ -290,6 +307,18 @@ public class AeronStatViewTest {
 
     private void counter(String label, int typeId, long value) {
         counters.newCounter(label, typeId).set(value);
+    }
+
+    private void streamCounter(String label, int typeId, int sessionId, int streamId, long value) {
+        counters.newCounter(label, typeId, key -> {
+            key.putInt(StreamCounter.SESSION_ID_OFFSET, sessionId);
+            key.putInt(StreamCounter.STREAM_ID_OFFSET, streamId);
+            key.putStringAscii(StreamCounter.CHANNEL_OFFSET, label);
+        }).set(value);
+    }
+
+    private void recording(String label, int sessionId, long value) {
+        counters.newCounter(label, AeronCounters.ARCHIVE_RECORDING_POSITION_TYPE_ID, key -> key.putInt(8, sessionId)).set(value);
     }
 
     private void systemCounter(SystemCounterDescriptor descriptor, long value) {

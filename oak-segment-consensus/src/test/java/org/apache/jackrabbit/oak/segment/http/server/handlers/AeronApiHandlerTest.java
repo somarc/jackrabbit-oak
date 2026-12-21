@@ -258,7 +258,7 @@ public class AeronApiHandlerTest {
             new AeronApiHandler(context).handleStat(request, responseWithBody(body));
 
             String json = body.toString();
-            assertTrue(json.contains("\"member\":{\"memberId\":0,\"role\":\"FOLLOWER\",\"logPosition\":4096}"));
+            assertTrue(json.contains("\"member\":{\"memberId\":0,\"role\":\"FOLLOWER\",\"logPosition\":4096,\"appendPosition\":null}"));
             assertFalse(json.contains("\"members\""));
         } finally {
             Files.deleteIfExists(dir);
@@ -269,7 +269,7 @@ public class AeronApiHandlerTest {
     public void testStatDataReadsEveryMembersPositionAndPeerStreams() throws Exception {
         HttpServer current = HttpServer.create(new InetSocketAddress(0), 0);
         current.createContext("/v1/aeron/stat", exchange -> respond(exchange, "{\"data\":{\"member\":{\"memberId\":1,"
-            + "\"role\":\"LEADER\",\"logPosition\":4096},\"streams\":[{\"id\":3,\"typeId\":12,\"sessionId\":77,"
+            + "\"role\":\"LEADER\",\"logPosition\":4096,\"appendPosition\":6144},\"streams\":[{\"id\":3,\"typeId\":12,\"sessionId\":77,"
             + "\"streamId\":108,\"channel\":\"aeron:udp?endpoint=127.0.0.1:9003\",\"value\":96}]}}"));
         current.start();
         HttpServer older = HttpServer.create(new InetSocketAddress(0), 0);
@@ -298,6 +298,7 @@ public class AeronApiHandlerTest {
             assertEquals("LEADER", leader.get("role"));
             assertEquals(true, leader.get("reachable"));
             assertEquals(4096L, ((Number) leader.get("logPosition")).longValue());
+            assertEquals(6144L, ((Number) leader.get("appendPosition")).longValue());
             Map<?, ?> stream = (Map<?, ?>) ((List<?>) leader.get("streams")).get(0);
             assertEquals(77L, ((Number) stream.get("sessionId")).longValue());
             Map<?, ?> olderPeer = (Map<?, ?>) members.get(2);

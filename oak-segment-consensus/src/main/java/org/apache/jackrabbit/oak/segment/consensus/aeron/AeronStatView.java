@@ -53,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -76,6 +77,9 @@ public final class AeronStatView {
     static final String CRITICAL = "critical";
 
     private static final int RECORDING_LOG_ALIGNMENT = 64;
+    /** Session id offset in an archive recording-position key ({@code RecordingPos}, whose constant is package-private). */
+    private static final int RECORDING_SESSION_ID_OFFSET = 8;
+    private static final int LOG_STREAM_ID = 100;
     private static final int STANDBY_ENTRY_HEADER_LENGTH = RecordingLog.ENDPOINT_OFFSET + BitUtil.SIZE_OF_INT;
     private static final int MAX_ERROR_DETAIL_CHARS = 4000;
     private static final long CYCLE_STALL_DEGRADED_NS = 100_000_000L;
@@ -138,9 +142,11 @@ public final class AeronStatView {
         List<Counter> counters = new ArrayList<>();
         reader.forEach((CountersReader.MetaData) (id, typeId, keyBuffer, label) -> {
             boolean stream = STREAM_KEYED_TYPES.contains(typeId);
+            boolean recording = typeId == AeronCounters.ARCHIVE_RECORDING_POSITION_TYPE_ID;
             counters.add(new Counter(id, typeId, keyBuffer.capacity() >= BitUtil.SIZE_OF_INT ? keyBuffer.getInt(0) : 0,
                 label, reader.getCounterValue(id),
-                stream ? keyBuffer.getInt(StreamCounter.SESSION_ID_OFFSET) : null,
+                stream ? Integer.valueOf(keyBuffer.getInt(StreamCounter.SESSION_ID_OFFSET))
+                    : recording ? Integer.valueOf(keyBuffer.getInt(RECORDING_SESSION_ID_OFFSET)) : null,
                 stream ? keyBuffer.getInt(StreamCounter.STREAM_ID_OFFSET) : null,
                 stream ? keyBuffer.getStringAscii(StreamCounter.CHANNEL_OFFSET) : null));
         });
@@ -158,6 +164,7 @@ public final class AeronStatView {
             AeronStatView::toggleState));
         cluster.put("leadershipTermId", value(counters, AeronCounters.CLUSTER_LEADERSHIP_TERM_ID_TYPE_ID));
         cluster.put("commitPosition", value(counters, AeronCounters.CLUSTER_COMMIT_POSITION_TYPE_ID));
+        cluster.put("appendPosition", appendPosition(counters));
         cluster.put("electionCount", value(counters, AeronCounters.CLUSTER_ELECTION_COUNT_TYPE_ID));
         cluster.put("snapshotCount", value(counters, AeronCounters.CLUSTER_SNAPSHOT_COUNTER_TYPE_ID));
         cluster.put("errors", value(counters, AeronCounters.CLUSTER_CONSENSUS_MODULE_ERROR_COUNT_TYPE_ID));
@@ -171,6 +178,25 @@ public final class AeronStatView {
         cluster.put("serviceCycleTimeThresholdExceeded",
             value(counters, AeronCounters.CLUSTER_CLUSTERED_SERVICE_CYCLE_TIME_THRESHOLD_EXCEEDED_TYPE_ID));
         return cluster;
+    }
+
+    /**
+     * How far this member has recorded the cluster log: the archive's recording position for the log
+     * stream's session. Raft's commit position is a majority of these.
+     */
+    static Long appendPosition(List<Counter> counters) {
+        Set<Integer> logSessions = new HashSet<>();
+        for (Counter counter : counters) {
+            if (counter.streamId() != null && counter.streamId() == LOG_STREAM_ID) {
+                logSessions.add(counter.sessionId());
+            }
+        }
+        for (Counter counter : counters) {
+            if (counter.typeId() == AeronCounters.ARCHIVE_RECORDING_POSITION_TYPE_ID && logSessions.contains(counter.sessionId())) {
+                return counter.value();
+            }
+        }
+        return null;
     }
 
     public static Map<String, Object> archive(List<Counter> counters) {

@@ -117,7 +117,7 @@
     <section class="section" aria-labelledby="line-title">
         <div class="section-head">
             <h2 id="line-title">Replication log</h2>
-            <p class="lede">One line, drawn to scale in bytes. Each validator is a train at the position its state machine has applied; the signal is the commit position, which a majority has recorded.</p>
+            <p class="lede">One line, drawn to scale in bytes. Each validator is a train at the position it has recorded to its copy of the log; the signal is the commit position, the point a majority has recorded.</p>
         </div>
         <div class="line-wrap" id="line"></div>
         <p class="line-caption" id="line-caption"></p>
@@ -126,7 +126,7 @@
     <section class="section" aria-labelledby="timetable-title">
         <div class="section-head">
             <h2 id="timetable-title">Timetable</h2>
-            <p class="lede">Each validator's applied position over time, newest at the top, the way a railway draws its graphical timetable. A vertical line is a stall, a line falling left is lag, a rule across is an election.</p>
+            <p class="lede">Each validator's recorded log position over time, newest at the top, the way a railway draws its graphical timetable. A vertical line is a stall, a line falling left is lag, a rule across is an election.</p>
             <div class="segmented" role="group" aria-label="Time window" id="windows">
                 <button type="button" class="btn" data-window="60000" aria-pressed="false">1 min</button>
                 <button type="button" class="btn" data-window="300000" aria-pressed="true">5 min</button>
@@ -154,7 +154,7 @@
             <section class="section" aria-labelledby="members-title">
                 <h2 id="members-title">Members</h2>
                 <div class="scroll-x"><table class="tt">
-                    <thead><tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col" class="r">Applied position</th><th scope="col" class="r">Behind commit</th><th scope="col">Validator</th></tr></thead>
+                    <thead><tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col" class="r">Recorded position</th><th scope="col" class="r">Behind commit</th><th scope="col">Validator</th></tr></thead>
                     <tbody id="members"><tr><td colspan="5" class="muted">Reading…</td></tr></tbody>
                 </table></div>
             </section>
@@ -237,6 +237,7 @@
         return seconds < 60 ? seconds + ' s' : Math.round(seconds / 60) + ' min';
     }
 
+    const posOf = (m) => isNum(m.appendPosition) ? m.appendPosition : m.logPosition;
     const memberColor = (id) => MEMBER_COLORS[((Number(id) % MEMBER_COLORS.length) + MEMBER_COLORS.length) % MEMBER_COLORS.length];
     const swatch = (id) => '<span class="sw" style="background:' + memberColor(id) + '">' + esc(id) + '</span>';
     const unavailable = (section) => section && section.unavailable ? '<p class="state">Unavailable: ' + esc(section.unavailable) + '</p>' : null;
@@ -284,8 +285,8 @@
         const commit = isNum(cluster.commitPosition) ? cluster.commitPosition : null;
         const log = data.recordingLog && !data.recordingLog.unavailable ? data.recordingLog : { terms: [] };
         const terms = (log.terms || []).filter((t) => t.valid !== false);
-        const reachable = members(data).filter((m) => m.reachable && isNum(m.logPosition));
-        const positions = reachable.map((m) => m.logPosition);
+        const reachable = members(data).filter((m) => m.reachable && isNum(posOf(m)));
+        const positions = reachable.map(posOf);
         const max = Math.max(1, commit || 0, ...positions, ...terms.map((t) => t.termBaseLogPosition || 0));
         const left = 12, right = 12, lineY = 112;
         const x = (pos) => left + (Math.max(0, pos) / max) * (width - left - right);
@@ -326,7 +327,7 @@
 
         if (commit != null) {
             const cx = x(commit);
-            const behind = reachable.filter((m) => m.logPosition < commit);
+            const behind = reachable.filter((m) => posOf(m) < commit);
             const missing = members(data).length - reachable.length;
             const aspect = behind.length === 0 && missing === 0 ? '#1f8a4c' : '#e8a33d';
             parts.push('<line x1="' + cx.toFixed(1) + '" y1="' + (lineY - 50) + '" x2="' + cx.toFixed(1) + '" y2="' + (lineY - 14) + '" stroke="#141414" stroke-width="2"/>');
@@ -335,12 +336,12 @@
         }
 
         const placed = [];
-        reachable.slice().sort((a, b) => b.logPosition - a.logPosition || Number(a.memberId) - Number(b.memberId)).forEach((m) => {
-            let front = x(m.logPosition);
+        reachable.slice().sort((a, b) => posOf(b) - posOf(a) || Number(a.memberId) - Number(b.memberId)).forEach((m) => {
+            let front = x(posOf(m));
             placed.forEach((other) => { if (front > other - 36) front = other - 36; });
             placed.push(front);
             const tx = Math.max(left, front - 26);
-            parts.push('<g><title>Node ' + esc(m.memberId) + (m.self ? ' (this validator)' : '') + ': ' + esc(num(m.logPosition)) + '</title>'
+            parts.push('<g><title>Node ' + esc(m.memberId) + (m.self ? ' (this validator)' : '') + ': ' + esc(num(posOf(m))) + '</title>'
                 + (m.self ? '<rect x="' + (tx - 4).toFixed(1) + '" y="' + (lineY - 16) + '" width="34" height="32" fill="#ffffff" stroke="#141414" stroke-width="2"/>' : '')
                 + '<rect x="' + tx.toFixed(1) + '" y="' + (lineY - 12) + '" width="26" height="24" fill="' + memberColor(m.memberId) + '"/>'
                 + '<text x="' + (tx + 13).toFixed(1) + '" y="' + (lineY + 5) + '" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">' + esc(m.memberId) + '</text></g>');
@@ -354,13 +355,13 @@
     function lineCaption(data, commit, reachable) {
         const all = members(data);
         const missing = all.filter((m) => !m.reachable);
-        const behind = reachable.filter((m) => commit != null && m.logPosition < commit);
+        const behind = reachable.filter((m) => commit != null && posOf(m) < commit);
         const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'];
         let text = commit == null ? 'Commit position unknown' : 'Commit ' + num(commit);
         if (behind.length === 0 && missing.length === 0 && all.length) {
             text += ' · all ' + (words[all.length] || all.length) + ' members at the signal';
         } else {
-            behind.forEach((m) => { text += ' · Node ' + m.memberId + ' is ' + bytes(commit - m.logPosition) + ' behind'; });
+            behind.forEach((m) => { text += ' · Node ' + m.memberId + ' is ' + bytes(commit - posOf(m)) + ' behind'; });
             missing.forEach((m) => { text += ' · Node ' + m.memberId + ' did not answer'; });
         }
         const note = 'Trains: ' + all.map((m) => 'Node ' + m.memberId + (m.self ? ' (this validator, framed)' : '')).join(', ');
@@ -385,7 +386,7 @@
         const cluster = data.cluster || {};
         const sample = { t: t, term: cluster.leadershipTermId, commit: cluster.commitPosition, members: {}, pubs: {}, rcvs: {} };
         members(data).forEach((m) => {
-            sample.members[m.memberId] = { pos: m.reachable && isNum(m.logPosition) ? m.logPosition : null, role: m.role };
+            sample.members[m.memberId] = { pos: m.reachable && isNum(posOf(m)) ? posOf(m) : null, role: m.role };
             streamsOf(data, m).forEach((c) => {
                 if (!isNum(c.sessionId) || !TRACKED_STREAMS[c.streamId] || String(c.channel).indexOf('aeron:udp') !== 0) return;
                 const key = m.memberId + '|' + c.sessionId + ':' + c.streamId;
@@ -664,11 +665,11 @@
     function renderMembers(data) {
         const commit = data.cluster ? data.cluster.commitPosition : null;
         const rows = members(data).map((m) => {
-            const behind = m.reachable && isNum(m.logPosition) && isNum(commit) ? Math.max(0, commit - m.logPosition) : null;
+            const behind = m.reachable && isNum(posOf(m)) && isNum(commit) ? Math.max(0, commit - posOf(m)) : null;
             return '<tr data-member="' + esc(m.memberId) + '" class="' + (!m.reachable ? 'sev-degraded' : '') + (String(state.selected) === String(m.memberId) ? ' selected' : '') + '">'
                 + '<td class="nowrap">' + swatch(m.memberId) + 'Node ' + esc(m.memberId) + (m.self ? ' <span class="muted">· this validator</span>' : '') + '</td>'
                 + '<td' + (String(m.role).toUpperCase() === 'LEADER' ? ' class="key"' : '') + '>' + esc(title(m.role)) + '</td>'
-                + '<td class="r">' + (m.reachable ? num(m.logPosition) : '<span class="muted">no answer</span>') + '</td>'
+                + '<td class="r">' + (m.reachable ? num(posOf(m)) : '<span class="muted">no answer</span>') + '</td>'
                 + '<td class="r">' + (behind == null ? '—' : bytes(behind)) + '</td>'
                 + '<td class="mono wrap">' + (m.url ? '<a class="link" href="' + esc(m.url) + '/aeron">' + esc(String(m.url).replace(/^https?:\/\//, '')) + '</a>' : '—') + (m.error ? '<div class="muted">' + esc(m.error) + '</div>' : '') + '</td>'
                 + '</tr>';
