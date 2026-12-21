@@ -45,27 +45,42 @@ final class ProposalPersistenceStore {
         }
     }
 
+    /** A readable checkpoint; {@code skipped} counts entries that were not recognised and were left out. */
+    record Checkpoint(List<QueuedProposal> proposals, int skipped) {
+    }
+
     @Nullable
     List<QueuedProposal> load() {
+        Checkpoint checkpoint = loadCheckpoint();
+        return checkpoint != null ? checkpoint.proposals() : null;
+    }
+
+    @Nullable
+    Checkpoint loadCheckpoint() {
         if (!Files.exists(storeFile)) {
             return null;
         }
         try (ObjectInputStream in = new ObjectInputStream(Files.newInputStream(storeFile))) {
             Object data = in.readObject();
             if (!(data instanceof List<?> rawList)) {
+                log.warn("Ignoring proposal checkpoint {}: not a list", storeFile);
                 return null;
             }
             List<QueuedProposal> proposals = new ArrayList<>(rawList.size());
+            int skipped = 0;
             for (Object item : rawList) {
                 if (item instanceof StoredProposal stored) {
                     proposals.add(stored.toQueuedProposal());
                 } else if (item instanceof QueuedProposal legacy) {
                     proposals.add(legacy);
                 } else {
-                    return null;
+                    skipped++;
                 }
             }
-            return proposals;
+            if (skipped > 0) {
+                log.warn("Skipped {} unrecognised entries in proposal checkpoint {}", skipped, storeFile);
+            }
+            return new Checkpoint(proposals, skipped);
         } catch (Exception e) {
             log.warn("Failed to load persisted proposals: {}", e.getMessage());
         }

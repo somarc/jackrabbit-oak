@@ -119,14 +119,18 @@ The queue checkpoint is for recovering unfinished proposals on the same member;
 it does not make an HTTP `202` durable or replace the replicated durability vote.
 The async writer checkpoints on the configured interval or when the batch
 threshold is reached. It retries failed publications without discarding newer
-changes. An interval of `0` with a batch of `0` or `1` keeps synchronous mode.
+changes. An interval of `0` with a batch of `0` or `1` keeps synchronous mode;
+an interval of `0` with a larger batch is rejected at startup. A graceful stop
+waits up to 5 s for the final checkpoint.
 
+A proposal deletes its payload sidecar when it becomes terminal, in any spool.
 `persistence.compact.checkpoints` is on by default. It leaves terminal status in
 memory until the normal retention deadline but omits terminal entries from the
-checkpoint. At startup a readable checkpoint lets the default `payloads/`
-directory reclaim sidecars it does not reference. A custom or symlinked spool
-is not swept: terminal entries that reference its payloads remain in the file
-for targeted cleanup on restore.
+checkpoint. A checkpointed proposal whose sidecar is gone because it finished
+before the next checkpoint is restored with the replicated log's decision, or
+skipped when the log has none. At startup a readable checkpoint
+with no unrecognised entries lets the default `payloads/` directory reclaim
+sidecars it does not reference; a custom or symlinked spool is never swept.
 
 Queue stats expose `persistenceFlushCount` and `persistenceFlushLastNanos` for
 successful publications, `persistenceFlushFailureCount` for failed attempts, and
